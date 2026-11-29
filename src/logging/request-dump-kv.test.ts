@@ -63,14 +63,12 @@ describe("plain-text rows", () => {
     const rows = requestDumpTextRows(dumpView(snap(), { lines: false }), false).map((r) =>
       stripSizeLabels(r.text),
     )
-    expect(rows).toContain("  │     headers: [4 header(s)]")
-    expect(rows).toContain("  │       authorization   Bearer <redacted:10 chars>")
-    expect(rows).toContain(
-      '  │       tool_choice  {"type":"auto","disable_parallel_tool_use":true}',
-    )
-    expect(rows.find((r) => r.startsWith("  │       anthropic-beta"))).toContain("...(+20ch)")
-    expect(rows.indexOf("  │     body: [3 field(s)]")).toBeLessThan(
-      rows.indexOf("  │     messages: [0 message(s)]"),
+    expect(rows).toContain("    headers: [4 header(s)]")
+    expect(rows).toContain("      authorization   Bearer <redacted:10 chars>")
+    expect(rows).toContain('      tool_choice  {"type":"auto","disable_parallel_tool_use":true}')
+    expect(rows.find((r) => r.startsWith("      anthropic-beta"))).toContain("...(+20ch)")
+    expect(rows.indexOf("    body: [3 field(s)]")).toBeLessThan(
+      rows.indexOf("    messages: [0 message(s)]"),
     )
   })
 
@@ -79,10 +77,10 @@ describe("plain-text rows", () => {
       stripRowSizeLabels,
     )
     const texts = rows.map((r) => stripSizeLabels(r.text))
-    expect(texts.find((r) => r.startsWith("  │       anthropic-beta"))).toContain("b".repeat(100))
-    expect(texts).toContain("  │       tool_choice")
-    expect(texts).toContain('  │         ┆   "type": "auto",')
-    expect(rows.find((r) => r.text === "  │       tool_choice")?.data).toEqual({
+    expect(texts.find((r) => r.startsWith("      anthropic-beta"))).toContain("b".repeat(100))
+    expect(texts).toContain("      tool_choice")
+    expect(texts).toContain('        ┆   "type": "auto",')
+    expect(rows.find((r) => r.text === "      tool_choice")?.data).toEqual({
       kind: "field",
       section: "body",
       key: "tool_choice",

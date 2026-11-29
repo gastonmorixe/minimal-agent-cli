@@ -46,6 +46,17 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Changed
 
+- `--debug` in protocol mode (`--json`) no longer mirrors diagnostics to
+  stderr. Print mode still does. Set `MINIMAL_AGENT_LOG_STDERR=1` to mirror
+  them in any mode.
+- The `transport.request-dump` log rows are plain text now: a
+  `request <model> · <facts>` header, no `╭ │ ╰` frame, no close row, no
+  rows for empty source lines (a line of only spaces or tabs stays), and an
+  elided row reads `<n> lines hidden` (`1 line hidden`). Under `--verbose` a
+  part row holds only its label and size, so the text is not written twice.
+  Every row carries `req`, a short id that is the same on all rows of one
+  request. This withdraws the 2026-11-19 promise that the plain rows keep the
+  same text.
 - The XML dump removes each char that XML 1.0 does not allow (`xmlSafe` in
   `escapeXml`): C0 controls other than TAB, LF and CR, U+FFFE, U+FFFF and a
   lone surrogate. This is on all XML output (tool results, assistant text,

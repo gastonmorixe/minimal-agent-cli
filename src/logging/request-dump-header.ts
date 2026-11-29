@@ -1,7 +1,8 @@
 /**
- * The data of the `--debug` request dump header: the dim facts after the
- * model. The frame, the icon and the paint come from the shared tool
- * transcript frame (`ui/tool-transcript/format.ts`).
+ * The data of the `--debug` request dump header: the facts after the model.
+ * The TUI draws them in the shared tool transcript frame
+ * (`ui/tool-transcript/format.ts`). The log dump uses {@link dumpHeaderText},
+ * a plain row with no frame.
  *
  * @module logging/request-dump-header
  */
@@ -37,4 +38,15 @@ export function dumpFacts(view: DumpView): string {
 /** The model text of the header. */
 export function dumpModel(view: DumpView): string {
   return view.model ?? "(default model)"
+}
+
+/** C0, DEL and C1 control characters. A log row holds none. */
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g
+
+/**
+ * The plain header row of a log dump: `request <model> · <facts>`. It has no
+ * frame, no icon and no paint, so a log line holds only data.
+ */
+export function dumpHeaderText(view: DumpView): string {
+  return `${DUMP_FRAME_LABEL} ${dumpModel(view).replace(CONTROL, "")} · ${dumpFacts(view)}`
 }

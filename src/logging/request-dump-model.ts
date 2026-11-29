@@ -17,7 +17,7 @@ import type { RequestSnapshot } from "@minimal-agent/core/host/request-inspector
 import type { SidebandApi } from "@minimal-agent/core/host/sideband"
 import { viewPersistedOutcome } from "@minimal-agent/core/plugin-api"
 
-import { truncHint } from "../ui/style/truncate-hint.ts"
+import { truncHint } from "../infra/trunc-hint.ts"
 import { type DumpKvSection, kvSections } from "./request-dump-kv.ts"
 import { type DumpSize, dumpEstimator, sizeOf, sumSizes, zeroSize } from "./request-dump-size.ts"
 import { schemaParams, type ToolParam } from "./tool-schema.ts"

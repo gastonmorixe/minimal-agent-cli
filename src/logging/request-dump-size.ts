@@ -11,7 +11,7 @@
  */
 
 import { lookupTokenEstimator, type TokenEstimator } from "@minimal-agent/core/host/token-estimate"
-import { formatBytes, formatTokenCount } from "../ui/format/numbers.ts"
+import { formatBytes, formatTokenCount } from "../infra/number-format.ts"
 
 /** The size of one dump part. */
 export interface DumpSize {

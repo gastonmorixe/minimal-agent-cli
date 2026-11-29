@@ -26,6 +26,14 @@ import { type RequestDumpRowData, requestDumpTextRows } from "./request-dump-tex
 /** Diagnostics source of every dump row. */
 export const REQUEST_DUMP_SOURCE = "transport.request-dump"
 
+/**
+ * A short random id for one request. The core event has no request id, so
+ * the dump makes one. It joins the rows of one request in a shared log.
+ */
+export function newRequestId(): string {
+  return crypto.randomUUID().slice(0, 8)
+}
+
 /** Inputs of {@link attachRequestDumpLog}. */
 export interface RequestDumpLogOptions {
   /** The channel to subscribe to. Production: `processRequestInspector()`. */
@@ -37,13 +45,18 @@ export interface RequestDumpLogOptions {
 /**
  * Emit the rows of one request on its diagnostics handle.
  *
- * Each row carries `row` (its index) and the final row carries `last: true`,
- * so a reader can rebuild the whole request.
+ * Each row carries `req` (the short id of the request) and `row` (its index).
+ * The final row carries `last: true`, so a reader can rebuild the request.
  *
  * @param event - The `llm.requestWillSend` event.
  * @param verbose - Verbose rows.
+ * @param req - Short id of the request. Default: a new random id.
  */
-export function emitRequestDump(event: RequestWillSendEvent, verbose: boolean): void {
+export function emitRequestDump(
+  event: RequestWillSendEvent,
+  verbose: boolean,
+  req: string = newRequestId(),
+): void {
   const rows = requestDumpTextRows(
     dumpView(event.request, { lines: verbose, ts: event.ts }),
     verbose,
@@ -51,6 +64,7 @@ export function emitRequestDump(event: RequestWillSendEvent, verbose: boolean): 
   const last = rows.length - 1
   for (let i = 0; i < rows.length; i++) {
     const data = {
+      req,
       row: i,
       ...rows[i].data,
       ...(i === last ? { last: true as const } : {}),

@@ -327,7 +327,7 @@ force-enable; name the right platform or use `all`.
 
 Common environment variables:
 
-- **`DEBUG=1`:** Log request and response debug output as Debug diagnostics (session log file, or stderr with `MINIMAL_AGENT_LOG_STDERR=1`).
+- **`DEBUG=1`:** Log request and response debug output as Debug diagnostics (session log file). `--debug` mirrors them to stderr in print mode only. `MINIMAL_AGENT_LOG_STDERR=1` mirrors them in any mode.
 - **`MINIMAL_AGENT_LOG_STDERR=1`:** Mirror every diagnostic to stderr.
 - **`VERBOSE=1`:** Avoid truncating debug output.
 - **`MINIMAL_AGENT_CONFIG`:** Use a custom config file.
@@ -473,8 +473,9 @@ when a host subscribes, so a run without `--debug` costs nothing. With
 - Every mode writes the plain-text dump as Debug-severity
   `transport.request-dump` rows to the session log file
   (`~/.minimal-agent/logs/ma-session-<sid>.log`).
-- In print and protocol mode, `--debug` also mirrors the rows to stderr.
-  `MINIMAL_AGENT_LOG_STDERR=1` mirrors them in every mode.
+- `--debug` mirrors the rows to stderr in print mode only. Protocol mode
+  (`--json`) keeps stderr clean. `MINIMAL_AGENT_LOG_STDERR=1` mirrors them
+  in any mode.
 
 Add `--verbose` to show the full text of each part, with line gutters,
 instead of the 80-character previews.

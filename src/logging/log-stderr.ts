@@ -24,7 +24,7 @@
  */
 
 import { type DiagnosticBus, type LogEvent, Severity } from "@minimal-agent/core/host/diagnostics"
-import { diagnosticText } from "./diagnostic-text.ts"
+import { diagnosticText, isAttrsFallbackText } from "./diagnostic-text.ts"
 
 export interface StderrMirrorSinkOptions {
   /**
@@ -83,7 +83,9 @@ export class StderrMirrorSink {
 
 function formatLine(e: LogEvent): string {
   const tag = severityTag(e.severity)
-  const sd = e.structuredData ? formatStructuredData(e.structuredData) : ""
+  // The attrs fallback text already holds the attrs. Do not print them twice.
+  const sd =
+    e.structuredData && !isAttrsFallbackText(e) ? formatStructuredData(e.structuredData) : ""
   return `[${tag}] ${e.source}: ${diagnosticText(e)}${sd}\n`
 }
 

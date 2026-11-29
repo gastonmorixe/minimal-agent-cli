@@ -18,13 +18,13 @@
  *
  * The sinks attach by stdio mode (S38). The file and global logs attach in
  * every mode. The scrollback sink does not attach in `protocol` mode, so no
- * human chrome reaches stderr there. `--debug` (or
- * `MINIMAL_AGENT_LOG_STDERR=1`) attaches the plain stderr mirror instead.
+ * human chrome reaches stderr there. `MINIMAL_AGENT_LOG_STDERR=1` attaches the
+ * plain stderr mirror in every mode. `--debug` attaches it in `print` mode only.
  *
  * `--debug` also subscribes the plain-text request dump to core's typed
  * `llm.requestWillSend` channel, in every mode (see
  * `logging/request-dump-log.ts`). Its rows reach the file log, the stderr
- * mirror and the session event log. Without `--debug` nothing subscribes, so
+ * mirror when it is on, and the session event log. Without `--debug` nothing subscribes, so
  * core builds no request event (zero cost).
  *
  * @module host/startup/diagnostic-sinks
@@ -52,7 +52,7 @@ export interface DiagnosticSinkOptions {
   /** How this run uses stdio. Default `interactive` (the old wiring). */
   readonly mode?: StdioMode
   /**
-   * `--debug` is set: mirror diagnostics to stderr outside the TUI, and
+   * `--debug` is set: mirror diagnostics to stderr in `print` mode, and
    * write the plain-text request dump (all modes). `VERBOSE` in `env`
    * makes the dump verbose. The caller passes the parsed `opts.debug`
    * (`--debug` or `DEBUG=1`, see `cli/debug-gate.ts`).
@@ -78,16 +78,17 @@ export interface DiagnosticSinkPlan {
  * Decide which optional sinks attach for a stdio mode. Pure.
  *
  * `protocol` mode gets no scrollback sink. `--debug` adds the stderr mirror
- * in `protocol` and `print` mode. The REPL keeps its TUI surfaces, so
- * `--debug` adds no raw mirror there (a raw fd 2 write would tear the live
- * area). `MINIMAL_AGENT_LOG_STDERR=1` adds the mirror in every mode, as before.
+ * in `print` mode only. In `protocol` mode stderr stays clean for the
+ * protocol client, and the diagnostics go to the file log. The REPL keeps its
+ * TUI surfaces, so `--debug` adds no raw mirror there (a raw fd 2 write would
+ * tear the live area). `MINIMAL_AGENT_LOG_STDERR=1` adds the mirror in every mode, as before.
  * `--debug` adds the request dump subscriber in every mode (the REPL too: its
  * rows go to the session file log, as before). `MINIMAL_AGENT_LOG_STDERR=1`
  * alone adds no dump.
  */
 export function planDiagnosticSinks(opts: DiagnosticSinkOptions): DiagnosticSinkPlan {
   const mode = opts.mode ?? "interactive"
-  const debugMirror = opts.debug === true && mode !== "interactive"
+  const debugMirror = opts.debug === true && mode === "print"
   return {
     scrollback: mode !== "protocol",
     stderrMirror: opts.env.MINIMAL_AGENT_LOG_STDERR === "1" || debugMirror,

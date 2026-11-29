@@ -46,11 +46,30 @@ export function fallback(_source: string, attrs: DiagnosticAttrs): string {
  * returned as is. Otherwise render from the registry, or the fallback.
  */
 export function diagnosticText(e: LogEvent): string {
-  if (e.message !== "") return e.message
+  return resolveDiagnosticText(e).text
+}
+
+/**
+ * The text of {@link diagnosticText}, and `isFallback: true` when that text
+ * is the generic `k=v` fallback of the attrs. One decision gives both
+ * values, so they cannot drift apart.
+ */
+export function resolveDiagnosticText(e: LogEvent): { text: string; isFallback: boolean } {
+  if (e.message !== "") return { text: e.message, isFallback: false }
   const d = e.diagnostic
-  if (d === undefined) return e.message
+  if (d === undefined) return { text: e.message, isFallback: false }
   const render = registry.get(d.source)
-  return render ? render(d.attrs, d.level) : fallback(d.source, d.attrs)
+  if (render) return { text: render(d.attrs, d.level), isFallback: false }
+  return { text: fallback(d.source, d.attrs), isFallback: true }
+}
+
+/**
+ * True when {@link diagnosticText} of the event is the generic `k=v` fallback
+ * of its attrs. Then the text already holds the attrs, so a caller must not
+ * print the structured data a second time.
+ */
+export function isAttrsFallbackText(e: LogEvent): boolean {
+  return resolveDiagnosticText(e).isFallback
 }
 
 /** True when a renderer is registered for the source. */

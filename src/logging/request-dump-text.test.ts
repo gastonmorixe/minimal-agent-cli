@@ -86,23 +86,20 @@ function lines(input: SnapInput, verbose = false): string[] {
 
 const lineRows = (all: readonly RequestDumpTextRow[]) => all.filter((r) => r.data?.kind === "line")
 
-const FOOTER = "  ╰"
-
 const EXPECTED_REQUEST_LINES = [
-  "  ╭ ◆ request  test-model · stream · 1 tools · 2 msgs",
-  "  │   model: test-model",
-  "  │   stream: true",
-  "  │   max_tokens: 100",
-  "  │   request_type: conversation",
-  "  │   Body:",
-  "  │     tools: [1 tool(s)]",
-  "  │       Read: read a file",
-  "  │     system: [1 block(s)]",
-  "  │       block 0 [cached]: system text",
-  "  │     messages: [2 message(s)]",
-  "  │       user: hello",
-  '  │       assistant [← cached prefix ends here]: "hi"',
-  FOOTER,
+  "request test-model · stream · 1 tools · 2 msgs",
+  "  model: test-model",
+  "  stream: true",
+  "  max_tokens: 100",
+  "  request_type: conversation",
+  "  Body:",
+  "    tools: [1 tool(s)]",
+  "      Read: read a file",
+  "    system: [1 block(s)]",
+  "      block 0 [cached]: system text",
+  "    messages: [2 message(s)]",
+  "      user: hello",
+  '      assistant [← cached prefix ends here]: "hi"',
 ]
 
 describe("requestDumpTextRows (compact)", () => {
@@ -124,14 +121,14 @@ describe("requestDumpTextRows (compact)", () => {
       speed: "fast",
     })
     expect(out.slice(0, 6)).toEqual([
-      "  ╭ ◆ request  (default model) · no stream · 0 tools · 0 msgs",
-      "  │   stream: false",
-      "  │   request_type: title",
-      '  │   thinking: {"type":"adaptive","display":"summarized"}',
-      '  │   output_config: {"effort":"high"}',
-      "  │   speed: fast",
+      "request (default model) · no stream · 0 tools · 0 msgs",
+      "  stream: false",
+      "  request_type: title",
+      '  thinking: {"type":"adaptive","display":"summarized"}',
+      '  output_config: {"effort":"high"}',
+      "  speed: fast",
     ])
-    expect(lines({ messages: [], speed: "normal" })).not.toContain("  │   speed: normal")
+    expect(lines({ messages: [], speed: "normal" })).not.toContain("  speed: normal")
   })
 
   it("keeps every row on a single line even when the source text is multi-line", () => {
@@ -146,9 +143,9 @@ describe("requestDumpTextRows (compact)", () => {
     }
     const out = lines(multi)
     expect(out.filter((l) => l.includes("\n"))).toEqual([])
-    const blocks = out.filter((l) => /^ {2}│ {7}block \d/.test(l))
+    const blocks = out.filter((l) => /^ {6}block \d/.test(l))
     expect(blocks).toHaveLength(4)
-    expect(blocks[0]).toBe("  │       block 0: identity")
+    expect(blocks[0]).toBe("      block 0: identity")
     expect(blocks.slice(1).every((l) => l.includes("⏎"))).toBe(true)
   })
 
@@ -160,7 +157,7 @@ describe("requestDumpTextRows (compact)", () => {
       messages: [{ role: "user", content: "hi" }],
     }
     const row = lines(multi).find((l) => l.includes("block 0")) ?? ""
-    expect(row).toBe("  │       block 0: line one ⏎ line two")
+    expect(row).toBe("      block 0: line one ⏎ line two")
   })
 
   it("emits a full continuation row when a preview is capped, and none when verbose", () => {
@@ -172,15 +169,15 @@ describe("requestDumpTextRows (compact)", () => {
       system: [],
     }
     const capped = lines(req, false)
-    const rowIndex = capped.findIndex((l) => l.startsWith("  │       Mode: "))
-    expect(capped[rowIndex]).toBe(`  │       Mode: ${"x".repeat(80)}...(+220ch)`)
-    expect(capped[rowIndex + 1]).toBe(`  │         ${long}`)
+    const rowIndex = capped.findIndex((l) => l.startsWith("      Mode: "))
+    expect(capped[rowIndex]).toBe(`      Mode: ${"x".repeat(80)}...(+220ch)`)
+    expect(capped[rowIndex + 1]).toBe(`        ${long}`)
 
     const verbose = lines(req, true)
     expect(verbose.some((l) => l.includes("...(+"))).toBe(false)
     const withLong = rows(req, true).filter((r) => r.text.includes(long))
-    expect(withLong).toHaveLength(2)
-    expect(withLong.filter((r) => r.text.startsWith("  │       Mode: "))).toHaveLength(1)
+    expect(withLong).toHaveLength(1)
+    expect(withLong.filter((r) => r.text.startsWith("      Mode"))).toHaveLength(0)
     expect(withLong.filter((r) => r.data?.kind === "line" && r.text === long)).toHaveLength(1)
   })
 
@@ -202,9 +199,9 @@ describe("requestDumpTextRows (compact)", () => {
         },
       ],
     })
-    expect(out.slice(-3, -1)).toEqual([
-      "  │       assistant: thinking(4ch) ⟶ tool_use(Bash#abc123){command}",
-      '  │       user: tool_result!(abc123) "ok"',
+    expect(out.slice(-2)).toEqual([
+      "      assistant: thinking(4ch) ⟶ tool_use(Bash#abc123){command}",
+      '      user: tool_result!(abc123) "ok"',
     ])
   })
 
@@ -216,7 +213,7 @@ describe("requestDumpTextRows (compact)", () => {
 })
 
 describe("requestDumpTextRows (verbose)", () => {
-  it("one line row per source line, indentation kept", () => {
+  it("one line row per non-blank source line, indentation and line gaps kept", () => {
     const req: SnapInput = {
       ...REQUEST,
       messages: [],
@@ -224,8 +221,8 @@ describe("requestDumpTextRows (verbose)", () => {
       tools: [],
     }
     const out = lineRows(rows(req, true))
-    expect(out.map((r) => stripSizeLabels(r.text))).toEqual(["a", "  b", "", "c"])
-    expect(out.map((r) => r.data?.line)).toEqual([1, 2, 3, 4])
+    expect(out.map((r) => stripSizeLabels(r.text))).toEqual(["a", "  b", "c"])
+    expect(out.map((r) => r.data?.line)).toEqual([1, 2, 4])
     expect(out.every((r) => r.data?.section === "system" && r.data?.part === 0)).toBe(true)
   })
 
@@ -247,25 +244,25 @@ describe("requestDumpTextRows (verbose)", () => {
 
   it("the full verbose dump of the base request", () => {
     expect(rows(REQUEST, true)).toEqual([
-      { text: "  ╭ ◆ request  test-model · stream · 1 tools · 2 msgs" },
-      { text: "  │   model: test-model" },
-      { text: "  │   stream: true" },
-      { text: "  │   max_tokens: 100" },
-      { text: "  │   request_type: conversation" },
-      { text: "  │   Body:" },
-      { text: "  │     tools: [1 tool(s)]" },
-      { text: "  │       Read: read a file", data: { kind: "part", section: "tools", part: 0 } },
+      { text: "request test-model · stream · 1 tools · 2 msgs" },
+      { text: "  model: test-model" },
+      { text: "  stream: true" },
+      { text: "  max_tokens: 100" },
+      { text: "  request_type: conversation" },
+      { text: "  Body:" },
+      { text: "    tools: [1 tool(s)]" },
+      { text: "      Read", data: { kind: "part", section: "tools", part: 0 } },
       { text: "read a file", data: { section: "tools", part: 0, kind: "line", line: 1 } },
-      { text: "  │     system: [1 block(s)]" },
+      { text: "    system: [1 block(s)]" },
       {
-        text: "  │       block 0 [cached]: system text",
+        text: "      block 0 [cached]",
         data: { kind: "part", section: "system", part: 0 },
       },
       { text: "system text", data: { section: "system", part: 0, kind: "line", line: 1 } },
-      { text: "  │     messages: [2 message(s)]" },
-      { text: "  │       user: hello", data: { kind: "part", section: "messages", part: 0 } },
+      { text: "    messages: [2 message(s)]" },
+      { text: "      user", data: { kind: "part", section: "messages", part: 0 } },
       {
-        text: "  │         block 0 text",
+        text: "        block 0 text",
         data: { kind: "block", section: "messages", part: 0, block: 0, blockType: "text" },
       },
       {
@@ -273,15 +270,14 @@ describe("requestDumpTextRows (verbose)", () => {
         data: { section: "messages", part: 0, block: 0, kind: "line", line: 1 },
       },
       {
-        text: '  │       assistant [← cached prefix ends here]: "hi"',
+        text: "      assistant [← cached prefix ends here]",
         data: { kind: "part", section: "messages", part: 1 },
       },
       {
-        text: "  │         block 0 text",
+        text: "        block 0 text",
         data: { kind: "block", section: "messages", part: 1, block: 0, blockType: "text" },
       },
       { text: "hi", data: { section: "messages", part: 1, block: 0, kind: "line", line: 1 } },
-      { text: FOOTER },
     ])
   })
 
@@ -345,7 +341,7 @@ describe("requestDumpTextRows (verbose)", () => {
     const blocks = rows(req, true).filter((r) => r.data?.kind === "block")
     expect(blocks).toEqual([
       {
-        text: "  │         block 0 tool_use",
+        text: "        block 0 tool_use",
         data: {
           kind: "block",
           section: "messages",
@@ -357,7 +353,7 @@ describe("requestDumpTextRows (verbose)", () => {
         },
       },
       {
-        text: "  │         block 0 tool_result",
+        text: "        block 0 tool_result",
         data: {
           kind: "block",
           section: "messages",
@@ -440,7 +436,7 @@ describe("requestDumpTextRows (verbose)", () => {
     const elided = all.filter((r) => r.data?.kind === "elided")
     expect(elided).toEqual([
       {
-        text: "",
+        text: `${total - MAX_LINE_ROWS} lines hidden`,
         data: {
           section: "messages",
           part: 0,
@@ -466,6 +462,63 @@ describe("requestDumpTextRows (verbose)", () => {
       line: MAX_LINE_ROWS,
     })
     expect(all[at].data).toEqual({ section: "system", part: 0, kind: "elided", hiddenLines: 3 })
+    expect(all[at].text).toBe("3 lines hidden")
+  })
+
+  it("one hidden line reads in the singular", () => {
+    const text = Array.from({ length: MAX_LINE_ROWS + 1 }, (_, i) => `l${i}`).join("\n")
+    const all = rows({ messages: [], system: [{ type: "text", text }] }, true)
+    expect(all.filter((r) => r.data?.kind === "elided").map((r) => r.text)).toEqual([
+      "1 line hidden",
+    ])
+  })
+})
+
+describe("requestDumpTextRows (plain rows)", () => {
+  const MULTI: SnapInput = {
+    ...REQUEST,
+    system: [{ type: "text", text: "# H\n\n- a\n\n- b" }],
+    messages: [{ role: "user", content: "one\n\ntwo" }],
+  }
+
+  it("no row text has a frame or gutter glyph", () => {
+    for (const verbose of [false, true]) {
+      expect(rows(MULTI, verbose).filter((r) => /[╭│╰◆]/.test(r.text))).toEqual([])
+    }
+  })
+
+  it("no row has empty text", () => {
+    for (const verbose of [false, true]) {
+      expect(rows(MULTI, verbose).filter((r) => r.text === "")).toEqual([])
+    }
+  })
+
+  it("verbose part rows hold no collapsed newline marker", () => {
+    const parts = rows(MULTI, true).filter((r) => r.data?.kind === "part")
+    expect(parts.length).toBeGreaterThan(0)
+    expect(parts.filter((r) => r.text.includes("⏎"))).toEqual([])
+  })
+
+  it("a blank source line makes no row, and line numbers keep the gap", () => {
+    const sys = lineRows(rows(MULTI, true)).filter((r) => r.data?.section === "system")
+    expect(sys.map((r) => r.data?.line)).toEqual([1, 3, 5])
+  })
+
+  it("a line of only spaces or tabs stays as verbatim data", () => {
+    const ws: SnapInput = { ...REQUEST, system: [{ type: "text", text: "a\n  \t\nb" }] }
+    const sys = lineRows(rows(ws, true)).filter((r) => r.data?.section === "system")
+    expect(sys.map((r) => [r.data?.line, r.text])).toEqual([
+      [1, "a"],
+      [2, "  \t"],
+      [3, "b"],
+    ])
+  })
+
+  it("the final row of a dump is a real row, also when the last source line is blank", () => {
+    const tail: SnapInput = { ...REQUEST, messages: [{ role: "user", content: "x\n\n" }] }
+    const all = rows(tail, true)
+    expect(all.at(-1)?.text).not.toBe("")
+    expect(all.filter((r) => r.text === "")).toEqual([])
   })
 })
 

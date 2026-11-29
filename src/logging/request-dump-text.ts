@@ -14,9 +14,7 @@
  * @module logging/request-dump-text
  */
 
-import { stripAllTerminalControls } from "../ui/sanitize-scrollback.ts"
-import { dumpFrameHeader } from "../ui/status/debug-dump.ts"
-import { frameBodyRow, frameCloseRow } from "../ui/tool-transcript/format.ts"
+import { dumpHeaderText } from "./request-dump-header.ts"
 import { type DumpKvSection, keyWidth, kvUnit } from "./request-dump-kv.ts"
 import {
   clampWithHint,
@@ -46,6 +44,8 @@ const CACHE_BLOCK_MARK = " [cached]"
  * counts from 1 through the whole part.
  */
 export interface RequestDumpRowData {
+  /** Short id of the request. Every row of one dump has the same id. */
+  readonly req: string
   /** Index of the row in the dump. */
   readonly row: number
   /** Set on the final row of the dump. */
@@ -75,7 +75,7 @@ export interface RequestDumpRowData {
 }
 
 /** The row data before the dump adds `row` and `last`. */
-export type RequestDumpRowDetail = Omit<RequestDumpRowData, "row" | "last">
+export type RequestDumpRowDetail = Omit<RequestDumpRowData, "req" | "row" | "last">
 
 /** One plain-text dump row. */
 export interface RequestDumpTextRow {
@@ -148,6 +148,9 @@ function pushDetail(out: RequestDumpTextRow[], p: DumpPart, block: number | unde
   const at = block === undefined ? {} : { block }
   for (const l of p.lines) {
     if (l.block !== block) continue
+    // An empty source line makes no row. The line numbers keep the gap.
+    // A line of only spaces or tabs stays: it is verbatim data.
+    if (l.text === "") continue
     out.push({
       text: l.text,
       data: { section: p.section, part: p.index, ...at, kind: "line", line: l.line },
@@ -155,9 +158,8 @@ function pushDetail(out: RequestDumpTextRow[], p: DumpPart, block: number | unde
   }
   for (const e of p.elided ?? []) {
     if (e.block !== block) continue
-    // Data only: the count goes out as `hiddenLines`, and the text stays empty.
     out.push({
-      text: "",
+      text: `${e.hiddenLines} ${e.hiddenLines === 1 ? "line" : "lines"} hidden`,
       data: {
         section: p.section,
         part: p.index,
@@ -191,10 +193,17 @@ function pushParams(out: RequestDumpTextRow[], p: DumpPart, verbose: boolean): v
 
 /** The rows of one part: the labelled row, the continuation row, and the verbose rows. */
 function pushPart(out: RequestDumpTextRow[], p: DumpPart, verbose: boolean): void {
-  const preview = verbose ? p.full : clampWithHint(p.full, PREVIEW_CAP)
-  const text = `      ${labelOf(p)}: ${preview}`
-  out.push(verbose ? { text, data: { kind: "part", section: p.section, part: p.index } } : { text })
-  if (p.full !== preview) out.push({ text: `        ${p.full}` })
+  if (verbose) {
+    // Label and size only. The `line` rows below carry the text.
+    out.push({
+      text: `      ${labelOf(p)}`,
+      data: { kind: "part", section: p.section, part: p.index },
+    })
+  } else {
+    const preview = clampWithHint(p.full, PREVIEW_CAP)
+    out.push({ text: `      ${labelOf(p)}: ${preview}` })
+    if (p.full !== preview) out.push({ text: `        ${p.full}` })
+  }
   if (!verbose) {
     pushParams(out, p, false)
     return
@@ -251,7 +260,7 @@ function pushKv(out: RequestDumpTextRow[], section: DumpKvSection, verbose: bool
  * @returns The rows, in order.
  */
 export function requestDumpTextRows(view: DumpView, verbose: boolean): RequestDumpTextRow[] {
-  const out: RequestDumpTextRow[] = [{ text: stripAllTerminalControls(dumpFrameHeader(view)) }]
+  const out: RequestDumpTextRow[] = [{ text: dumpHeaderText(view) }]
   for (const [key, value] of view.fields) out.push({ text: `  ${key}: ${value}` })
   out.push({ text: "  Body:" })
   for (const section of view.kv) pushKv(out, section, verbose)
@@ -261,14 +270,5 @@ export function requestDumpTextRows(view: DumpView, verbose: boolean): RequestDu
     })
     for (const p of section.parts) pushPart(out, p, verbose)
   }
-  // The shared gutter without color, on each labelled row.
-  const gutter = stripAllTerminalControls(frameBodyRow(""))
-  for (let i = 1; i < out.length; i++) {
-    const row = out[i] as RequestDumpTextRow
-    // A verbatim source line (or its elided marker) keeps its exact text.
-    if (row.data?.kind === "line" || row.data?.kind === "elided") continue
-    out[i] = { ...row, text: `${gutter} ${row.text}` }
-  }
-  out.push({ text: stripAllTerminalControls(frameCloseRow()) })
   return out
 }

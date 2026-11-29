@@ -69,6 +69,22 @@ describe("StderrMirrorSink — write format", () => {
     expect(written).toEqual(["[WARN] zz.ls.fixb: k=v\n"])
   })
 
+  it("empty message, fallback text and structuredData: the attrs show once", () => {
+    const written: string[] = []
+    const bus = createDiagnosticBus()
+    const sink = new StderrMirrorSink({ write: (s) => written.push(s) })
+    sink.attach(bus)
+    bus.emit(
+      event({
+        source: "zz.ls.once",
+        message: "",
+        structuredData: { kind: "line", line: 2 },
+        diagnostic: { source: "zz.ls.once", level: "warn", attrs: { kind: "line", line: 2 } },
+      } as Partial<LogEvent>),
+    )
+    expect(written).toEqual(["[WARN] zz.ls.once: kind=line line=2\n"])
+  })
+
   it("(fixe) a message with attrs: the message prints, bytes unchanged", () => {
     const written: string[] = []
     const bus = createDiagnosticBus()

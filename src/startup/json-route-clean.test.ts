@@ -260,12 +260,28 @@ describe("S38: sink plan by stdio mode", () => {
     })
   })
 
-  it("--debug mirrors diagnostics to stderr in protocol and print mode", () => {
-    for (const mode of ["protocol", "print"] as const) {
-      expect(planDiagnosticSinks({ showHeader: false, env, mode, debug: true }).stderrMirror).toBe(
-        true,
-      )
-    }
+  it("--debug adds no stderr mirror in protocol mode, but keeps the dump", () => {
+    expect(planDiagnosticSinks({ showHeader: false, env, mode: "protocol", debug: true })).toEqual({
+      scrollback: false,
+      stderrMirror: false,
+      requestDumpLog: true,
+    })
+  })
+
+  it("--debug mirrors diagnostics to stderr in print mode", () => {
+    expect(planDiagnosticSinks({ showHeader: false, env, mode: "print", debug: true })).toEqual({
+      scrollback: true,
+      stderrMirror: true,
+      requestDumpLog: true,
+    })
+  })
+
+  it("MINIMAL_AGENT_LOG_STDERR=1 adds the mirror in protocol mode with --debug", () => {
+    const logEnv = { MINIMAL_AGENT_LOG_STDERR: "1" }
+    expect(
+      planDiagnosticSinks({ showHeader: false, env: logEnv, mode: "protocol", debug: true })
+        .stderrMirror,
+    ).toBe(true)
   })
 
   it("the REPL keeps the scrollback sink and gets no raw mirror from --debug", () => {
