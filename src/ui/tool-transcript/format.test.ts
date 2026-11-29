@@ -1031,10 +1031,24 @@ describe("clampTranscriptRow — outer-row width clamp for header lines", () => 
     },
   )
 
-  // When the safety clamp does fire (Bash, or a plugin `headerKey` value),
-  // its marker must keep the dim style of the input run.
+  // A Bash header at a known width is laid out by the shell layout engine,
+  // so the safety clamp never fires and no marker is painted.
+  it("lays out a long Bash header with no truncation marker", () => {
+    const cols = 90
+    const rows = formatToolHeaderRows({
+      tool: tu("Bash", { command: `printf ${"very-long-argument".repeat(30)}` }),
+      cols,
+    })
+    for (const row of rows) {
+      expect(row).not.toContain("...(+")
+      expect(displayWidth(row)).toBeLessThanOrEqual(cols)
+    }
+    expect(rows.length).toBeGreaterThan(3)
+  })
+
+  // When the safety clamp does fire (a plugin `headerKey` value), its marker
+  // must keep the dim style of the input run.
   it.each([
-    ["Bash", undefined, { command: `printf ${"very-long-argument".repeat(30)}` }],
     ["Fetch", "url", { url: `https://example.com/${"very-long-segment/".repeat(20)}` }],
   ] as const)(
     "keeps a %s header truncation marker inside the dim input run (BUG #192851)",

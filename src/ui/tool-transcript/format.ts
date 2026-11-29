@@ -25,12 +25,8 @@ import {
   wrapIndented,
 } from "@minimal-agent/core/plugin-api/utils/term-width"
 import type { ToolUseBlock } from "@minimal-agent/core/sdk/messages"
-import {
-  BASH_HEADER_PREFIX_CELLS_DEFAULT,
-  shouldSoftSplit,
-  splitBashSegments,
-} from "../../cli/bash-split.ts"
-import { detectInlineScript, type InlineScript } from "../../cli/inline-script.ts"
+import { BASH_HEADER_PREFIX_CELLS_DEFAULT } from "../../cli/bash-split.ts"
+import { layoutShell } from "../../cli/shell-layout/index.ts"
 import type { AnsiWrapper } from "../../terminal-kit/ansi.ts"
 import { c } from "../style/ansi.ts"
 import { truncHint } from "../style/truncate-hint.ts"
@@ -87,15 +83,10 @@ const HEADER_JSON_MAX = 200
  * Max continuation rows rendered for a multi-line Bash command in the
  * bordered block before collapsing the rest into a `> ... +NL more` row.
  * Generous enough to show typical heredocs / for-loops / function bodies
- * without dominating the screen.
- *
- * An **inline script** (`python -c '…'`, `node -e '…'`, `jq '…'`) raises the
- * budget to {@link BASH_CONT_MAX_LINES_SCRIPT}: its payload is the content
- * worth reading, and a one-line script that unwraps into 20 statements would
- * otherwise show 16 and hide the rest behind a count.
+ * without dominating the screen. It applies only when the width is unknown.
+ * With a known width the shell layout engine caps the rows itself.
  */
 const BASH_CONT_MAX_LINES = 16
-export const BASH_CONT_MAX_LINES_SCRIPT = 30
 
 /**
  * Trim `s` to at most `max` characters, preferring a word boundary so we
@@ -139,9 +130,6 @@ interface BashInputPlan {
  * spend the same 14 cells, so one constant covers both.
  */
 const BASH_ROW_CHROME_CELLS = BASH_HEADER_PREFIX_CELLS_DEFAULT
-
-/** Narrowest header body worth painting; below this we let the row clamp win. */
-const BASH_MIN_BODY_CELLS = 40
 
 /**
  * Trim `s` to `budget` chars at a word boundary and append the canonical
@@ -194,112 +182,46 @@ function elideMiddle(line: string, budget: number): string | null {
  * Decide how a Bash `command` renders: which text stays on the header row and
  * which (if any) rows follow it.
  *
- * Four strategies, tried in order, each keyed on **what the command contains**
- * rather than on how the model happened to format it:
+ * Two paths, keyed on whether the terminal width is known:
  *
- *  1. **Inline script** (`python -c '…'`, `node -e '…'`, `jq '…'`) that
- *     overflows, or carries 3+ statements. The prologue stays on the header
- *     row and each depth-0 statement becomes a `> ` row, so the payload reads
- *     exactly like a genuinely multi-line command. This is the case that
- *     previously lost the whole script to a mid-token cut.
- *  2. **Top-level operators** (`&&`, `||`, `|`, `;`) via
- *     {@link shouldSoftSplit}: lead on the header row, one `↳ <op> …` row per
- *     segment.
- *  3. **Plain overflow** with neither of the above: flow the line at
- *     whitespace with trailing `\` markers, bash's own line-continuation
- *     convention, instead of slicing mid-token.
- *  4. **Everything else**: the existing `\n` path, where the header holds the
- *     first line and the tail lines become `> ` PS2 rows.
- *
- * `cols` non-finite means "width unknown" (non-TTY, piped output, most unit
- * tests) and keeps strategies 1–3 inert, so those callers see a stable
- * single-line header.
+ *  1. **Known width**: the shell layout engine ({@link layoutShell}) lays the
+ *     whole command out by its structure (`&&` chains, pipes, loops, heredocs,
+ *     inline scripts). No character is lost and no row is wider than the
+ *     body width. The rows carry no sigil: the layout indent shows the
+ *     structure. The engine caps the rows at 200.
+ *  2. **Unknown width** (`cols` non-finite: non-TTY, piped output, most unit
+ *     tests): the header holds the first line, shortened to the historical
+ *     500-char budget, and the tail lines become `> ` PS2 rows, capped at
+ *     {@link BASH_CONT_MAX_LINES}. So those callers see a stable header.
  */
 function planBashInput(command: string, cols?: number): BashInputPlan {
+  const effectiveCols = cols ?? process.stdout.columns ?? Number.POSITIVE_INFINITY
+
+  if (Number.isFinite(effectiveCols)) {
+    // One width serves the header and the rows, because the rows are indented
+    // to line up under the `$ ` body. It leaves the frame chrome and the wrap
+    // safety cell that `clampTranscriptRow` keeps, so the clamp never cuts.
+    const width = Math.floor(effectiveCols) - BASH_ROW_CHROME_CELLS - TOOL_PREVIEW_WRAP_SAFETY_WIDTH
+    const laid = layoutShell(command, width)
+    return { body: laid[0]?.text ?? "", rows: laid.slice(1).map((r) => r.text) }
+  }
+
   const nlIdx = command.indexOf("\n")
   const firstLine = nlIdx === -1 ? command : command.slice(0, nlIdx)
   const tailLines = nlIdx === -1 ? [] : command.slice(nlIdx + 1).split("\n")
-  const effectiveCols = cols ?? process.stdout.columns ?? Number.POSITIVE_INFINITY
-  const known = Number.isFinite(effectiveCols)
-
-  // Budgets. With a real width, the header body must fit the row (`cols` minus
-  // the `  ╭ » Bash  $ ` chrome), so the outer `clampTranscriptRow` becomes a
-  // safety net instead of the primary cutter. With no width signal we keep the
-  // historical 500-char budget so non-TTY callers stay deterministic.
-  const budget = known
-    ? Math.max(BASH_MIN_BODY_CELLS, Math.floor(effectiveCols) - BASH_ROW_CHROME_CELLS)
-    : HEADER_BASH_MAX
-  const rowBudget = known
-    ? Math.max(BASH_MIN_BODY_CELLS, Math.floor(effectiveCols) - BASH_ROW_CHROME_CELLS - 2)
-    : HEADER_BASH_MAX
-
-  /** Shorten a single-line fragment for the header: middle-elide, else trim. */
-  const header = (s: string): string => elideMiddle(s, budget) ?? fit(s, budget)
-  /** Shorten a continuation fragment for its row. */
-  const row = (s: string): string => fit(s, rowBudget)
-  const tail = (): string[] => tailLines.map((l) => `> ${row(l)}`)
-
-  // Strategy 1 — inline script payload.
-  const script = known ? detectInlineScript(firstLine) : null
-  if (script !== null) {
-    const overflows = displayWidth(firstLine) + BASH_HEADER_PREFIX_CELLS_DEFAULT > effectiveCols
-    const structured = script.statements.length >= MIN_STRUCTURED_SCRIPT_STATEMENTS
-    if (overflows || structured) {
-      const rows = scriptRows(script).map(row)
-      return {
-        body: header(script.prologue),
-        rows: capRows(rows, tail(), BASH_CONT_MAX_LINES_SCRIPT),
-      }
-    }
-  }
-
-  // Strategy 2 — top-level shell operators.
-  const { lead, rest } = splitBashSegments(firstLine)
-  if (shouldSoftSplit(firstLine, effectiveCols) && rest.length > 0) {
-    const rows = rest.map(({ op, body: seg }) => `↳ ${row(`${op} ${seg}`)}`)
-    return { body: header(lead || firstLine), rows: capRows(rows, tail()) }
-  }
-
-  // Strategy 3 — no decomposition available: shorten honestly (middle-elide
-  // keeps the trailing arguments visible), never slice mid-token.
-  // Strategy 4 — same treatment for the first line of a multi-line command.
-  return { body: header(firstLine), rows: capRows([], tail()) }
+  const budget = HEADER_BASH_MAX
+  const body = elideMiddle(firstLine, budget) ?? fit(firstLine, budget)
+  return { body, rows: capRows(tailLines.map((l) => `> ${fit(l, budget)}`)) }
 }
 
 /**
- * Statements from which an inline script is worth unwrapping even when the
- * one-liner fits the terminal. Mirrors `MULTI_OP_SOFT_SPLIT_MIN`'s reasoning:
- * at three or more parts, a structured shape reads better row-by-row than an
- * inline run-on, regardless of available width.
+ * Clip the rows to `max`, and replace the overflow with one `> ` elision row
+ * that carries the count of lines.
  */
-const MIN_STRUCTURED_SCRIPT_STATEMENTS = 3
-
-/**
- * `> ` rows for an inline script: one per depth-0 statement, with the closing
- * quote (and any shell tail, e.g. `' | head -20`) attached to the last row so
- * the block still reconstructs the original command visually.
- */
-function scriptRows(script: InlineScript): string[] {
-  return script.statements.map((stmt, i) =>
-    i === script.statements.length - 1 ? `> ${stmt}${script.epilogue}` : `> ${stmt}`,
-  )
-}
-
-/**
- * Concatenate the leading rows with the trailing `\n` rows and clip the total
- * to `max`, replacing the overflow with one elision row that carries the count.
- *
- * The elision row reuses the sigil of the last visible row so the eye stays
- * oriented, and reports lines (not characters) because a clipped row budget is
- * a line-count story.
- */
-function capRows(lead: string[], tail: string[], max = BASH_CONT_MAX_LINES): string[] {
-  const combined = [...lead, ...tail]
-  if (combined.length <= max) return combined
-  const visible = combined.slice(0, max)
-  const elided = combined.length - visible.length
-  const sigil = visible[visible.length - 1]?.startsWith("↳ ") ? "↳" : ">"
-  visible.push(`${sigil} ${truncHint(elided, "L")} more`)
+function capRows(rows: string[], max = BASH_CONT_MAX_LINES): string[] {
+  if (rows.length <= max) return rows
+  const visible = rows.slice(0, max)
+  visible.push(`> ${truncHint(rows.length - max, "L")} more`)
   return visible
 }
 

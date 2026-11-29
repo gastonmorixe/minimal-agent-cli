@@ -21,45 +21,43 @@ function tu(name: string, input: Record<string, unknown>): ToolUseBlock {
 }
 
 // ---------------------------------------------------------------------------
-// Regression coverage: 2+ operator pipelines split at WIDE terminals
-//
-// User report (May 2026): two real-world commands rendered without any
-// `↳` rows because they fit horizontally in a typical 130–160 cell
-// iTerm window, even though both have 2+ top-level operators that the
-// user wants to read row-by-row. Width-only predicate left them unsplit.
-// New rule: 2+ operators ⇒ soft-split regardless of overflow.
+// Two real-world commands with 2 top-level operators (`&&`, `|`). The shell
+// layout engine keeps a command on the header row when it fits, and breaks
+// it at the `&&` chain when it does not. The full command is always shown.
 // ---------------------------------------------------------------------------
 
-describe("formatToolInput / formatToolInputContinuation — 2+ operator split at wide cols", () => {
+describe("formatToolInput / formatToolInputContinuation — 2+ operator commands", () => {
   const userCmd1 =
     "cd /Users/dev/Projects/acme/work/acme-supplier-management && cat Makefile 2>/dev/null | head -80"
   const userCmd2 =
     "cd /Users/dev/Projects/acme/work/acme-supplier-management/api && npm run lint 2>&1 | tail -120"
 
-  // Span a few realistic terminal widths. All three must split because
-  // both commands have 2 top-level operators (&&, |) — the multi-op
-  // rule fires regardless of width.
   for (const cols of [120, 140, 160, 200]) {
-    it(`user-reported cmd #1 splits at cols=${cols} (2+ operators)`, () => {
-      expect(formatToolInput(tu("Bash", { command: userCmd1 }), cols)).toBe(
-        "$ cd /Users/dev/Projects/acme/work/acme-supplier-management",
-      )
-      expect(formatToolInputContinuation(tu("Bash", { command: userCmd1 }), cols)).toEqual([
-        "↳ && cat Makefile 2>/dev/null",
-        "↳ | head -80",
-      ])
+    it(`user-reported cmd #1 stays on the header row at cols=${cols} (it fits)`, () => {
+      expect(formatToolInput(tu("Bash", { command: userCmd1 }), cols)).toBe(`$ ${userCmd1}`)
+      expect(formatToolInputContinuation(tu("Bash", { command: userCmd1 }), cols)).toEqual([])
     })
 
-    it(`user-reported cmd #2 splits at cols=${cols} (2+ operators)`, () => {
-      expect(formatToolInput(tu("Bash", { command: userCmd2 }), cols)).toBe(
-        "$ cd /Users/dev/Projects/acme/work/acme-supplier-management/api",
-      )
-      expect(formatToolInputContinuation(tu("Bash", { command: userCmd2 }), cols)).toEqual([
-        "↳ && npm run lint 2>&1",
-        "↳ | tail -120",
-      ])
+    it(`user-reported cmd #2 stays on the header row at cols=${cols} (it fits)`, () => {
+      expect(formatToolInput(tu("Bash", { command: userCmd2 }), cols)).toBe(`$ ${userCmd2}`)
+      expect(formatToolInputContinuation(tu("Bash", { command: userCmd2 }), cols)).toEqual([])
     })
   }
+
+  it("breaks both commands at the && chain when they overflow (cols=80)", () => {
+    expect(formatToolInput(tu("Bash", { command: userCmd1 }), 80)).toBe(
+      "$ cd /Users/dev/Projects/acme/work/acme-supplier-management",
+    )
+    expect(formatToolInputContinuation(tu("Bash", { command: userCmd1 }), 80)).toEqual([
+      "  && cat Makefile 2>/dev/null | head -80",
+    ])
+    expect(formatToolInput(tu("Bash", { command: userCmd2 }), 80)).toBe(
+      "$ cd /Users/dev/Projects/acme/work/acme-supplier-management/api",
+    )
+    expect(formatToolInputContinuation(tu("Bash", { command: userCmd2 }), 80)).toEqual([
+      "  && npm run lint 2>&1 | tail -120",
+    ])
+  })
 
   it("single-operator pipelines still stay inline at wide cols (no over-splitting)", () => {
     // `ls | wc -l` is short and trivially scannable; splitting would be
