@@ -103,6 +103,14 @@ export type CaptureId = string
  * continue down to the next capture, then the hook chain, then the
  * FSM.
  *
+ * The alphabet also holds "Ctrl+X", the default promote key
+ * (`keys.promote`, `config/terminal-config.ts`). It comes from the legacy
+ * byte `\x18`, from kitty CSI-u `\x1b[120;5u` (press only) and from
+ * modifyOtherKeys `\x1b[27;5;120~`. A configured promote key arrives under
+ * its own name, for example "Ctrl+Y" or "Alt+X" (see `chordName` in
+ * `input/key-codec.ts`). These names go to the capture stack only. They
+ * never reach the `editor.key` hook chain.
+ *
  * Async handlers are not supported: the editor's keystroke pump is
  * synchronous and the decision to halt must be made inline. If you
  * need to kick off async work on the captured key, do it from the

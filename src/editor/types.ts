@@ -342,7 +342,11 @@ export interface EditorKeyResult {
  * (only when cursor is on the first/last visual row of the buffer).
  */
 export interface EditorKeyPayload {
-  /** Canonical key name. Currently emitted: "ArrowUp", "ArrowDown", "Ctrl+R". */
+  /**
+   * Canonical key name. Currently emitted: "ArrowUp", "ArrowDown", "Ctrl+R".
+   * "Ctrl+X" (the promote key, `keys.promote`) is a capture-stack key name
+   * only. It never reaches this channel. See `input/input-capture-stack.ts`.
+   */
   key: string
   /** Current full buffer text (with `\n` line separators). */
   buffer: string

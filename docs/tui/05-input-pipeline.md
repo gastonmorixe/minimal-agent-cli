@@ -110,6 +110,20 @@ Safety contract (from the source):
 - **Out-of-order release is safe**: removing a capture from the middle of the stack does not disturb the others. Needed when the slash-menu was below the host countdown but the user pressed Enter on the menu (closing it) before the countdown elapsed.
 - **Handler errors are absorbed**: a throwing handler is logged (best-effort) and treated as "did not claim", so a buggy capture cannot trap subsequent ones or wedge the dispatch loop.
 
+### Capture-stack key alphabet
+
+A capture handler gets one canonical key name per key (`CaptureHandler` in `src/input/input-capture-stack.ts`). The names are the `editor.key` names: `Escape`, `Enter`, `Tab`, `ArrowUp`, `ArrowDown`, `Ctrl+R`. The alphabet also holds `Ctrl+X`, the default promote key (`keys.promote`, `src/config/terminal-config.ts`). One physical press arrives in one of three forms. `parseChordKey` (`src/input/key-codec.ts`) decodes all of them to the same chord:
+
+| path | sequence |
+|---|---|
+| legacy (no extended keys, Terminal.app, screen, mosh) | `\x18` |
+| kitty flag 1, tmux `extended-keys-format csi-u` | `\x1b[120;5u`, also `;5:1u` (press), `;69u` (CapsLock), `;133u` (NumLock) |
+| xterm modifyOtherKeys=2, tmux extended-keys with format xterm | `\x1b[27;5;120~` |
+
+Rules: the key is `code 120` with ctrl and no alt or shift. Lock bits are ignored. Only a press counts: repeat (`:2`) and release (`:3`) decode with their event type, and the caller must ignore them. Ctrl+Shift+X, Ctrl+Alt+X and Alt+X are other chords. A configured key (for example `ctrl+y` or `alt+x`) uses its own name (`Ctrl+Y`, `Alt+X`, `chordName`). These names go to the capture stack only. They never reach the `editor.key` hook chain.
+
+Until a capture handler claims it, Ctrl+X is a no-op in the editor: no insert, no newline, no submit. Inside a bracketed paste, `\x18` is dropped by the paste sanitizer like any C0 control, and is never a key (`src/editor/key-dispatch.ctrl-x-noop.test.ts`).
+
 ## Stage 4: `editor.key` hook chain
 
 The plugin facade. Subscribed via a plugin's manifest:
