@@ -27,6 +27,7 @@ import {
 import { BufferStyleLayers } from "./editor/buffer-style-layers.ts"
 import { FooterLayers } from "./editor/footer-layers.ts"
 import { EditorKeyDispatcher, type KeyDispatchHost } from "./editor/key-dispatch.ts"
+import { exitOnSignal } from "./editor/signal-exit.ts"
 import {
   BUFFER_STYLE_SOURCE_DEFAULT,
   type BufferStyleSourceId,
@@ -118,11 +119,10 @@ function installCleanupHooksOnce(): void {
     }
   }
   process.on("exit", restoreAll)
+  // SIGTERM and SIGHUP wait for a running compact. SIGINT (the user) does not.
+  const io = { restore: restoreAll, exit: (code: number) => process.exit(code) }
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-    process.on(sig, () => {
-      restoreAll()
-      process.exit(128 + (sig === "SIGINT" ? 2 : sig === "SIGTERM" ? 15 : 1))
-    })
+    process.on(sig, () => void exitOnSignal(sig, io))
   }
 }
 

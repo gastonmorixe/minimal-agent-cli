@@ -22,11 +22,6 @@ import {
   parseCompactArgs,
 } from "@minimal-agent/core/host/compact-contract"
 import {
-  GLOBAL_STATUS_BUS,
-  type StatusBus,
-  type StatusHandle,
-} from "@minimal-agent/core/host/status-bus"
-import {
   type CommandContext,
   type CommandNoticeBlock,
   type ResolvedCommand,
@@ -69,20 +64,8 @@ export function createCompactHostCommand(agent: CompactAgentLike): ResolvedComma
       const mode = parsed.mode ?? "local"
       const keepTail = parsed.keepTail ?? DEFAULT_KEEP_TAIL
       const focus = parsed.focus?.trim() ? parsed.focus : undefined
-      // Visible progress while the summary LLM call runs. CommandContext
-      // carries no status bus, so prefer a runtime-attached one and fall
-      // back to the global bus (same pattern as repl-live-area.ts:963).
-      const statusBus: StatusBus | undefined =
-        (ctx as unknown as { statusBus?: StatusBus }).statusBus ?? GLOBAL_STATUS_BUS
-      let compactStatus: StatusHandle | undefined
-      try {
-        compactStatus = statusBus?.create("Compacting context", {
-          notificationId: "agent.compact",
-          category: "agent",
-        })
-      } catch {
-        compactStatus = undefined
-      }
+      // The "Compacting context" status row belongs to the REPL compact
+      // gate (`repl-compact-gate.ts`), which adds the queued count.
       const hostCtx = ctx as CommandContext & {
         writeStream?: (chunk: string) => void
         onProgress?: (delta: { deltaTokens: number }) => void
@@ -94,10 +77,9 @@ export function createCompactHostCommand(agent: CompactAgentLike): ResolvedComma
           mode,
           keepTail,
           ...(focus ? { focus } : {}),
-          // Turn-cancel / per-command timeout. Lets a rate-limited local
-          // summary retry politely on the shared backoff curve without
-          // outliving the command budget.
-          ...(ctx.abort ? { signal: ctx.abort } : {}),
+          // No `signal`: the core compact job ignores it, and the registry
+          // command timer must not abort a compact. Only the user aborts it
+          // (`AgentCore.abortCompact()`).
           ...(hostCtx.writeStream ? { writeStream: hostCtx.writeStream } : {}),
           ...(hostCtx.onProgress ? { onProgress: hostCtx.onProgress } : {}),
           ...(hostCtx.onSummaryAttempt ? { onSummaryAttempt: hostCtx.onSummaryAttempt } : {}),
@@ -107,12 +89,6 @@ export function createCompactHostCommand(agent: CompactAgentLike): ResolvedComma
         return {
           kind: "error",
           message: `compact failed: ${errorText(e)}`,
-        }
-      } finally {
-        try {
-          compactStatus?.clear()
-        } catch {
-          // Status UX must never fail the command result.
         }
       }
     },

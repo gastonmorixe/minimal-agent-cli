@@ -27,7 +27,6 @@ import {
   type CompactStreamDeps,
   createCompactStream,
   endQuietly,
-  startCompactFallback,
 } from "./commands/compact-submit.ts"
 import {
   dispatchCommandAndApply as dispatchCommandSubmit,
@@ -37,6 +36,7 @@ import {
   type SubmitLine,
 } from "./commands/dispatch-submit.ts"
 import { formatRestoredMessages } from "./editor/queue-restore.ts"
+import { registerExitGuard } from "./editor/signal-exit.ts"
 import type { QueueKeyHandler } from "./editor/types.ts"
 import type {
   ReplAgentLike,
@@ -46,6 +46,7 @@ import type {
   ReplOutput,
   StatusController,
 } from "./repl.ts"
+import { createCompactWiring, type ReplQueueItem } from "./repl-compact-wiring.ts"
 import { applyTurnWillStart, registerEditorPluginHooks } from "./repl-editor-hooks.ts"
 import { contextNoticeText, errorText } from "./startup/core-text.ts"
 import { turnEventRenderer } from "./turn-event-render.ts"
@@ -194,11 +195,10 @@ export async function runReplLiveArea(
       editor.setModeInterruptHandler(() => {
         const pending = modeManager.peekPendingAttachment()
         if (pending == null) return
-        if (!running) {
-          // Idle path: nothing to interrupt. The next user submit
-          // will carry the attachment naturally.
-          return
-        }
+        // Idle path: nothing to interrupt, the next submit carries the
+        // attachment. While a compact runs, never interrupt it: the mode
+        // change waits for the next turn.
+        if (!running || compact.gate.active()) return
         // Enqueue a synthetic zero-text item. The agent loop's
         // `if (!text.trim()) return` filter in onSubmit is bypassed
         // : we push directly. `commitLines` is empty so nothing is
@@ -355,7 +355,8 @@ export async function runReplLiveArea(
   // deferred from EditorController.submit() to TURN START / drain time
   // here, so a queued prompt never appears in BOTH the scrollback and
   // the queue widget at the same time (Bug 393).
-  type QueueItem = { text: string; commitLines: string[]; submittedAt?: string }
+  // `kind: "command"` marks a slash line queued while a compact ran.
+  type QueueItem = ReplQueueItem
   const queue: QueueItem[] = []
   // Persist the queue to <sid>.queue on every mutation so submits typed
   // during a busy turn survive process exit (clean Ctrl+C or crash). The
@@ -467,8 +468,10 @@ export async function runReplLiveArea(
    * builder `buildQueueDecorationLines` in `src/ui/chrome/queue-decoration.ts`.
    */
   const renderDecoration = (): void => {
+    // The compact status row carries the queued count (L8).
+    compact.gate.refresh()
     if (typeof editor.setDecorationLines !== "function") return
-    if (!running) {
+    if (!running && !compact.gate.active()) {
       // Even when no turn is in flight, a mode toggle made WHILE no turn
       // was running has no pending state to render : the next user submit
       // ships the attachment and `consumePendingAttachment` clears the
@@ -507,6 +510,29 @@ export async function runReplLiveArea(
     for (const ql of buildQueueDecorationLines(texts, opt)) lines.push(ql)
     editor.setDecorationLines(lines)
   }
+
+  // The compact gate: while a compact job runs the loop starts no turn, and
+  // slash lines queue FIFO with the prompts (`repl-compact-wiring.ts`).
+  const compact = createCompactWiring({
+    agent,
+    loader: loader ?? null,
+    abortBus,
+    statusBus,
+    editor,
+    queue,
+    turnRunning: () => running,
+    persistQueue,
+    renderDecoration,
+    wakeWaiter,
+    writeNoticeLines: (lines) => writeNoticeLines(lines),
+    compactStream: () => compactRenderDeps,
+    flushLine: (item) => flushQueueItemToScrollback(item),
+    enqueuePrompt: (...args) => enqueuePrompt(...args),
+    dispatch: (text, lines, at) => dispatchCommandAndApply(text, lines, at),
+  })
+  compact.markRestored()
+  // SIGTERM and SIGHUP wait for a running compact (`editor/signal-exit.ts`).
+  const disposeExitGuard = registerExitGuard(() => compact.gate.whenIdle())
 
   // Submit-queue navigation overlay. Wired into the editor via
   // `setQueueKeyHandler`; the editor consults this BEFORE its default
@@ -716,52 +742,13 @@ export async function runReplLiveArea(
   // for a `prompt.inject` emit. It goes only to the plain prompt path.
   const onSubmit: SubmitLine = (text, commitLines = [], submittedAt, source = "user") => {
     if (!text.trim()) return
-    // Host-owned `/compact` fallback when the command is not in the
-    // registry (plugins disabled / registerHostCommand never ran). When
-    // registered, the normal slash-command path below handles it so the
-    // slash-menu and submit stay on one CommandRegistry.
-    {
-      const parsed = parseCommandLine(text)
-      if (
-        parsed?.name === "compact" &&
-        !(loader && loader.hasCommand("compact")) &&
-        typeof agent.compact === "function"
-      ) {
-        const submittedAtIso = (submittedAt ?? new Date()).toISOString()
-        flushQueueItemToScrollback({ text, commitLines, submittedAt: submittedAtIso })
-        startCompactFallback(parsed.argv, {
-          compact: (opts) => agent.compact!(opts),
-          writeNoticeLines,
-          ...compactRenderDeps,
-        })
-        return
-      }
-      if (
-        parsed?.name === "continue" &&
-        !(loader && loader.hasCommand("continue")) &&
-        typeof agent.noteSessionResumed === "function"
-      ) {
-        const submittedAtIso = (submittedAt ?? new Date()).toISOString()
-        flushQueueItemToScrollback({ text, commitLines, submittedAt: submittedAtIso })
-        agent.noteSessionResumed()
-        enqueuePrompt("", [], submittedAt, "continue")
-        return
-      }
-    }
-    // Slash-command interception (REPL-scoped). A submitted line that
-    // parses as `/<name>` AND names a registered command is dispatched
-    // out-of-band; everything else (unknown `/foo`, pasted `/usr/bin`,
-    // ordinary prose) falls through to the normal prompt queue. The
-    // dispatch is async + fire-and-forget so the editor's sync submit
-    // event never blocks. Host commands (e.g. `/compact`) are registered
-    // into the same registry after Agent construction.
-    if (loader) {
-      const parsed = parseCommandLine(text)
-      if (parsed && loader.hasCommand(parsed.name)) {
-        void dispatchCommandAndApply(text, commitLines, submittedAt)
-        return
-      }
-    }
+    // Slash-command interception (REPL-scoped): the host `/compact` and
+    // `/continue` fallbacks (no registry command), then a registered
+    // `/<name>`. Everything else (unknown `/foo`, pasted `/usr/bin`, prose)
+    // goes to the prompt queue. The dispatch is async so the editor's sync
+    // submit event never blocks. While a compact runs, the slash line
+    // queues FIFO with the prompts (`repl-compact-wiring.ts`).
+    if (compact.submitSlash(text, commitLines, submittedAt)) return
     enqueuePrompt(text, commitLines, submittedAt, source)
   }
   const onCancel = (reason?: string): void => {
@@ -834,7 +821,7 @@ export async function runReplLiveArea(
       if (line.length === 0) return
       const parsed = parseCommandLine(line)
       if (!parsed || !loader.hasCommand(parsed.name)) return
-      void dispatchCommandAndApply(line, [])
+      compact.submitSlash(line, [])
     })
   }
 
@@ -924,14 +911,24 @@ export async function runReplLiveArea(
 
   try {
     while (!cancelled) {
-      if (queue.length === 0) {
-        await new Promise<void>((resolve) => {
-          resolveWaiter = resolve
-        })
+      // While a compact job runs, start nothing: wait for a wake or the job end.
+      if (queue.length === 0 || compact.gate.active()) {
+        await compact.idle(
+          new Promise<void>((resolve) => {
+            resolveWaiter = resolve
+          }),
+        )
         continue
       }
       const item = queue.shift()
       if (item === undefined) continue
+      if (item.kind === "command") {
+        // A slash line queued while a compact ran: run it now, in order.
+        persistQueue()
+        renderDecoration()
+        await compact.runQueued(item)
+        continue
+      }
       // Persist the now-shorter queue. The window between this save and
       // the agent's appendUser call (in run()) is a few microseconds of
       // synchronous code; a hard crash in that gap loses ONE item.
@@ -1209,8 +1206,10 @@ export async function runReplLiveArea(
       // ever fired) fall through to next-turn processing via the
       // existing FIFO queue.shift() loop.
       const takeQueuedText = (): string | null => {
-        if (queue.length === 0) return null
-        const drained = queue.splice(0)
+        // A queued slash line (and what follows it) waits for the turn end.
+        const n = compact.takeable()
+        if (n === 0) return null
+        const drained = queue.splice(0, n)
         // Persist the now-empty queue. Same micro-race-window caveat as
         // the turn-start shift above; agent.ts's `appendUser` for the
         // injected text follows on the same synchronous tick.
@@ -1430,11 +1429,16 @@ export async function runReplLiveArea(
           // Same live stream as `/compact`: a local auto-summary streams into
           // the live area instead of a silent pause.
           const autoStream = createCompactStream(compactRenderDeps)
-          const recovery = await tryRecoverContextExceeded(agent, msg, {
-            ...(autoStream
-              ? { writeStream: autoStream.write, onSummaryAttempt: autoStream.onAttempt }
-              : {}),
-          }).finally(() => endQuietly(autoStream))
+          // The recovery compact runs through the gate: the loop waits for it.
+          const recovery = await compact.gate
+            .run(() =>
+              tryRecoverContextExceeded(agent, msg, {
+                ...(autoStream
+                  ? { writeStream: autoStream.write, onSummaryAttempt: autoStream.onAttempt }
+                  : {}),
+              }),
+            )
+            .finally(() => endQuietly(autoStream))
           for (const line of recovery.notices) {
             compositor.writeStream(`  ${c.boldYellow("!")} ${c.yellow(contextNoticeText(line))}\n`)
           }
@@ -1465,6 +1469,8 @@ export async function runReplLiveArea(
     disposePromptInject?.()
     disposeCommandRun?.()
     disposeNotification?.()
+    compact.gate.dispose()
+    disposeExitGuard()
     liveAreaScheduler?.stop()
     tuiDiagnosticSurface?.detach()
     statusRenderer?.stop()

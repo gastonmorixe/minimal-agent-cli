@@ -88,22 +88,25 @@ export interface CompactFallbackDeps extends CompactStreamDeps {
 
 /**
  * Run `/compact` when no host command is registered (plugins disabled).
- * Fire-and-forget: the caller's submit event must not block.
+ * The returned promise settles when the compact ends and never rejects. The
+ * REPL runs it through its compact gate (`repl-compact-wiring.ts`), so the
+ * submit event does not block and the turn loop waits for it.
  *
  * @param argv - Raw argv text after the command name.
  * @param deps - Agent compact entry point plus scrollback/stream sinks.
+ * @returns Resolves when the compact (and its notice) is done.
  */
-export function startCompactFallback(argv: string, deps: CompactFallbackDeps): void {
+export function startCompactFallback(argv: string, deps: CompactFallbackDeps): Promise<void> {
   const parsedArgs = parseCompactArgs(argv)
   if (parsedArgs.error !== undefined) {
     deps.writeNoticeLines([`✗ ${compactArgsErrorText(parsedArgs.error)}`])
-    return
+    return Promise.resolve()
   }
   const mode = parsedArgs.mode ?? "local"
   const keepTail = parsedArgs.keepTail ?? DEFAULT_KEEP_TAIL
   const focus = parsedArgs.focus?.trim() ? parsedArgs.focus : undefined
   const stream = createCompactStream(deps)
-  void (async () => {
+  return (async () => {
     try {
       deps.writeNoticeLines(["Compacting context…"])
       const stats = await deps.compact({

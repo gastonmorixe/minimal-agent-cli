@@ -1,0 +1,182 @@
+/**
+ * Slash-command routing of the live REPL under the compact gate.
+ *
+ * 1. A host slash line (`/compact` and `/continue` fallbacks, a registry
+ *    command) runs at once when no compact runs. While the
+ *    {@link CompactGate} is active, it goes into the prompt queue as a
+ *    `command` item, FIFO with the prompts, and the turn loop runs it later.
+ * 2. Every `/compact` (registry or fallback) runs through
+ *    {@link CompactGate.run}, so the loop starts no turn until it ends.
+ * 3. A mid-turn drain takes only the prompts before the first queued
+ *    command, so a queued command never goes to the model as text.
+ *
+ * Kept out of `repl-live-area.ts` for its `max-lines` budget.
+ *
+ * @module repl-compact-wiring
+ */
+
+import type { StatusBus } from "@minimal-agent/core/host/status-bus"
+import { parseCommandLine } from "@minimal-agent/core/host-kit/command-registry"
+import type { AbortBus } from "./bus/abort-bus.ts"
+import { type CompactStreamDeps, startCompactFallback } from "./commands/compact-submit.ts"
+import type { EnqueuePrompt } from "./commands/dispatch-submit.ts"
+import type { ReplAgentLike } from "./repl.ts"
+import { CompactGate } from "./repl-compact-gate.ts"
+
+/** One item of the live prompt queue. `command` items are slash lines. */
+export interface ReplQueueItem {
+  text: string
+  commitLines: string[]
+  submittedAt?: string
+  kind?: "command"
+}
+
+/** Collaborators from the live-area closure. */
+export interface CompactWiringDeps {
+  agent: Pick<ReplAgentLike, "agentCore" | "compact" | "noteSessionResumed">
+  loader: { hasCommand(name: string): boolean } | null
+  abortBus: AbortBus
+  statusBus: StatusBus
+  editor: { notifyTurnStart?(): void; notifyTurnEnd?(): void }
+  queue: ReplQueueItem[]
+  turnRunning: () => boolean
+  persistQueue: () => void
+  renderDecoration: () => void
+  wakeWaiter: () => void
+  writeNoticeLines: (lines: string[]) => void
+  /** Formatter geometry and sinks for the fallback stream (read late). */
+  compactStream: () => CompactStreamDeps
+  /** Echo a submitted line into scrollback. */
+  flushLine: (item: ReplQueueItem) => void
+  enqueuePrompt: EnqueuePrompt
+  /** Dispatch a registry command line and apply its result. */
+  dispatch: (text: string, commitLines: string[], submittedAt?: Date) => Promise<void>
+}
+
+/** The slash route of a line, or null for a plain prompt. */
+type SlashRoute = "compact-fallback" | "continue-fallback" | "registry"
+
+/** See the module doc. */
+export interface CompactWiring {
+  readonly gate: CompactGate
+  /** Route a submitted line. Returns false when it is a plain prompt. */
+  submitSlash(text: string, commitLines: string[], submittedAt?: Date): boolean
+  /** Run a queued `command` item (the turn loop awaits it). */
+  runQueued(item: ReplQueueItem): Promise<void>
+  /** The loop-head wait: the waiter, or the end of the compact job. */
+  idle(waiter: Promise<void>): Promise<void>
+  /** The number of leading queue items that a mid-turn drain may take. */
+  takeable(): number
+  /** Mark restored queue lines that are slash commands as `command` items. */
+  markRestored(): void
+}
+
+/**
+ * Build the compact gate and the slash routing of one live REPL.
+ *
+ * @param deps - The live-area collaborators.
+ * @returns The wiring.
+ */
+export function createCompactWiring(deps: CompactWiringDeps): CompactWiring {
+  const { agent, loader, queue } = deps
+  const gate = new CompactGate({
+    core: () => agent.agentCore?.() ?? null,
+    abortBus: deps.abortBus,
+    turnRunning: deps.turnRunning,
+    statusBus: deps.statusBus,
+    queuedCount: () => queue.length,
+    notifyWorkStart: () => deps.editor.notifyTurnStart?.(),
+    notifyWorkEnd: () => deps.editor.notifyTurnEnd?.(),
+    onChange: () => {
+      deps.wakeWaiter()
+      deps.renderDecoration()
+    },
+  })
+
+  const route = (text: string): SlashRoute | null => {
+    const parsed = parseCommandLine(text)
+    if (!parsed) return null
+    const registered = loader?.hasCommand(parsed.name) === true
+    if (parsed.name === "compact" && !registered && typeof agent.compact === "function") {
+      return "compact-fallback"
+    }
+    if (
+      parsed.name === "continue" &&
+      !registered &&
+      typeof agent.noteSessionResumed === "function"
+    ) {
+      return "continue-fallback"
+    }
+    return registered ? "registry" : null
+  }
+
+  const run = async (
+    kind: SlashRoute,
+    text: string,
+    commitLines: string[],
+    submittedAt?: Date,
+  ): Promise<void> => {
+    const at = submittedAt ?? new Date()
+    const echo = () => deps.flushLine({ text, commitLines, submittedAt: at.toISOString() })
+    if (kind === "compact-fallback") {
+      echo()
+      const argv = parseCommandLine(text)?.argv ?? ""
+      await gate.run(() =>
+        startCompactFallback(argv, {
+          compact: (opts) => agent.compact!(opts),
+          writeNoticeLines: deps.writeNoticeLines,
+          ...deps.compactStream(),
+        }),
+      )
+      return
+    }
+    if (kind === "continue-fallback") {
+      echo()
+      agent.noteSessionResumed?.()
+      deps.enqueuePrompt("", [], submittedAt, "continue")
+      return
+    }
+    if (parseCommandLine(text)?.name === "compact") {
+      await gate.run(() => deps.dispatch(text, commitLines, submittedAt))
+      return
+    }
+    await deps.dispatch(text, commitLines, submittedAt)
+  }
+
+  return {
+    gate,
+    submitSlash(text, commitLines, submittedAt) {
+      const kind = route(text)
+      if (kind === null) return false
+      if (gate.active()) {
+        const at = (submittedAt ?? new Date()).toISOString()
+        queue.push({ text, commitLines, submittedAt: at, kind: "command" })
+        deps.persistQueue()
+        deps.renderDecoration()
+        return true
+      }
+      void run(kind, text, commitLines, submittedAt).catch(() => {})
+      return true
+    },
+    async runQueued(item) {
+      const at = item.submittedAt ? new Date(item.submittedAt) : undefined
+      try {
+        await run(route(item.text) ?? "registry", item.text, item.commitLines, at)
+      } catch {
+        // A failed command must not stop the turn loop.
+      }
+    },
+    idle(waiter) {
+      return gate.active() ? Promise.race([waiter, gate.whenIdle()]) : waiter
+    },
+    takeable() {
+      const i = queue.findIndex((q) => q.kind === "command")
+      return i === -1 ? queue.length : i
+    },
+    markRestored() {
+      for (const item of queue) {
+        if (item.kind === undefined && route(item.text) !== null) item.kind = "command"
+      }
+    },
+  }
+}
