@@ -31,6 +31,13 @@ export interface LiveToolCall {
    * `floor(now / 1000) + p` is even.
    */
   phase: 0 | 1
+  /**
+   * True when the user can move this call to the background now. The tree
+   * shows the faint promote hint on such a running row (see `./tool-tree.ts`).
+   * Unset or `false`: no hint. The host sets it only for a promotable tool that
+   * runs, and clears it while the call waits for approval.
+   */
+  promotable?: boolean
 }
 
 /** What the tree shows now. Both lists are in call order. */

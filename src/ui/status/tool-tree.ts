@@ -17,6 +17,11 @@
  * - The dot of a row blinks `●` / `○`, one frame per second. Its phase is
  *   fixed when the call starts (see `tool-calls.ts`). In truecolor the `●`
  *   fades from the tool color to dim in {@link FADE_STEPS} steps.
+ * - A running call that the user can move to the background ends its row with
+ *   a faint hint: `· ctrl+x background`, or `· ctrl+x bg` when room is short.
+ *   Room goes first to the head, then to the time and limit, then to 20 cells
+ *   of the target, then to the short hint, the full hint, and the rest of the
+ *   target. In a tree the hint has a fixed column, so the times stay aligned.
  * - At most {@link MAX_TREE_ROWS} call rows, and fewer when the tree would
  *   take more than half the terminal height. The calls that do not fit, and
  *   the queued calls, go side by side on the last tree row, in short form.
@@ -56,6 +61,9 @@ const TREE_LAST = "╰"
 const GAP = "   "
 const NAME_MAX_CELLS = 22
 
+/** The target keeps at least this many cells before a promote hint takes room. */
+export const MIN_TARGET_CELLS_FOR_HINT = 20
+
 /** What {@link renderToolTree} needs. */
 export interface ToolTreeInput {
   snapshot: ToolCallsSnapshot
@@ -74,6 +82,11 @@ export interface ToolTreeInput {
   cwd: string
   /** The user's home dir, for `~` paths outside the cwd. */
   home?: string
+  /**
+   * The label of the promote key (`ctrl+x`) for the faint hint on a row of a
+   * call with `promotable` set. `null`, `""` or unset: no hint.
+   */
+  promoteLabel?: string | null
 }
 
 type RGB = readonly [number, number, number]
@@ -347,6 +360,26 @@ function timeSuffix(ms: number): string {
   return ms < 1000 ? "" : ansiStyle.dim(` · ${formatToolTime(ms)}`)
 }
 
+/**
+ * The promote hint texts of a key label, the full form first, then the short
+ * form. Each has a leading space: ` · ctrl+x background`, ` · ctrl+x bg`.
+ * Empty when the key is off.
+ */
+function hintForms(label: string | null | undefined): readonly string[] {
+  const text = label?.trim()
+  return text ? [` · ${text} background`, ` · ${text} bg`] : []
+}
+
+/** True when the row of `item` may show the promote hint. */
+function wantsHint(item: Item, input: ToolTreeInput): boolean {
+  return item.call.promotable === true && item.call.state === "running" && !input.paused
+}
+
+/** The cells that the target of a row keeps before the hint takes room. */
+function targetFloor(item: Item): number {
+  return Math.min(MIN_TARGET_CELLS_FOR_HINT, effectiveDisplayWidth(item.target))
+}
+
 function toolsWord(count: number): string {
   return `${count} ${count === 1 ? "tool" : "tools"}`
 }
@@ -369,6 +402,11 @@ function headerRow(input: ToolTreeInput, items: readonly Item[]): string {
  * `● Running ⤓ Fetch  target · 3s`: the form for exactly one call. A call
  * with a time limit shows it: `● Running » Bash  target · 10s / 2m`. When the
  * row has no room for the limit, the suffix is the elapsed time only.
+ *
+ * A promotable call adds the faint hint after the time:
+ * `● Running » Bash  target · 10s / 2m · ctrl+x background`. The target is cut
+ * in the middle to make room, down to 20 cells. The short hint (`· ctrl+x bg`)
+ * gets room before the full one. A row with no room for the short hint has none.
  */
 function singleRow(input: ToolTreeInput, item: Item, budget: number): string {
   const ms = input.now - item.call.startedAt
@@ -380,15 +418,62 @@ function singleRow(input: ToolTreeInput, item: Item, budget: number): string {
   const time =
     withLimit && headW + withLimit.length <= budget ? ansiStyle.dim(withLimit) : timeSuffix(ms)
   const used = headW + effectiveDisplayWidth(stripAnsi(time))
-  const room = budget - used - 2
-  const target = item.target && room >= 4 ? `  ${cutMiddle(item.target, room)}` : ""
-  return `${head}${target}${time}`
+  // Room goes to the head, the time, 20 target cells, then the hint (short
+  // before full), then the rest of the target. No room for it: no hint.
+  const floor = item.target ? 2 + targetFloor(item) : 0
+  const hint = wantsHint(item, input)
+    ? (hintForms(input.promoteLabel).find((form) => budget - used - floor >= form.length) ?? "")
+    : ""
+  const room = budget - used - hint.length - 2
+  const target = item.target && room >= (hint ? 1 : 4) ? `  ${cutMiddle(item.target, room)}` : ""
+  return `${head}${target}${time}${hint ? ansiStyle.dim(hint) : ""}`
+}
+
+/** What one full row needs before the hint column is known. */
+interface RowPlan {
+  item: Item
+  /** The dim `├` or `╰`. */
+  tree: string
+  /** Spaces that pad a narrow icon to the widest icon. */
+  iconPad: string
+  /** The name, cut to {@link NAME_MAX_CELLS}. */
+  name: string
+  /** Spaces that pad the name to the widest name. */
+  namePad: string
+  /** The plain time text (`12s`, `12s / 2m`, `timeout 2m`), or `""`. */
+  time: string
+}
+
+/**
+ * The hint of the whole tree: one form for every row, so the column has one
+ * width. The full form when every promotable row has room for it after its
+ * time and 20 cells of its target, else the short form, else `""` (no hint
+ * and no column).
+ */
+function treeHint(
+  input: ToolTreeInput,
+  plans: readonly RowPlan[],
+  prefix: number,
+  budget: number,
+): string {
+  const rows = plans.filter((plan) => wantsHint(plan.item, input))
+  if (rows.length === 0) return ""
+  const fits = (form: string): boolean =>
+    rows.every((plan) => {
+      const timeW = plan.time ? plan.time.length + 2 : 0
+      return budget - prefix - timeW - form.length >= targetFloor(plan.item)
+    })
+  return hintForms(input.promoteLabel).find(fits) ?? ""
 }
 
 /**
  * The full rows: `├ ● ⤓ Fetch  target     12s`. A row with a time limit
  * always shows it: `├ ● » Bash   target     12s / 2m`, or `timeout 2m` in its
  * first second and while paused.
+ *
+ * The faint promote hint, when one fits (see {@link treeHint}), takes a fixed
+ * column at the right end of every row: `├ ● » Bash   target   12s / 2m · ctrl+x bg`.
+ * A row with no hint keeps the column blank, so the times stay aligned.
  */
 function callRows(
   input: ToolTreeInput,
@@ -401,12 +486,9 @@ function callRows(
   const nameW = Math.max(1, ...names.map((name) => effectiveDisplayWidth(name)))
   const prefix = 2 + 2 + iconW + 1 + nameW + 2
   const headerMs = headerTimeMs(input)
-  return items.map((item, idx) => {
+  const plans = items.map((item, idx): RowPlan => {
     const last = lastIsFinal && idx === items.length - 1
-    const tree = ansiStyle.dim(last ? TREE_LAST : TREE_MID)
     const name = names[idx] ?? ""
-    const iconPad = " ".repeat(iconW - effectiveDisplayWidth(item.look.icon))
-    const namePad = " ".repeat(nameW - effectiveDisplayWidth(name))
     const rowMs = input.now - item.call.startedAt
     const showTime = !input.paused && Math.abs(headerMs - rowMs) >= ROW_TIME_MIN_DIFF_MS
     const plainTime = showTime ? formatToolTime(rowMs) : ""
@@ -414,15 +496,31 @@ function callRows(
     const withLimit = limitMs === null ? "" : limitTimeText(rowMs, limitMs, !input.paused)
     // The limit needs room next to a short target. If not, only the time.
     const time = withLimit && budget - prefix - (withLimit.length + 2) >= 4 ? withLimit : plainTime
+    return {
+      item,
+      tree: ansiStyle.dim(last ? TREE_LAST : TREE_MID),
+      iconPad: " ".repeat(iconW - effectiveDisplayWidth(item.look.icon)),
+      name,
+      namePad: " ".repeat(nameW - effectiveDisplayWidth(name)),
+      time,
+    }
+  })
+  const hint = treeHint(input, plans, prefix, budget)
+  return plans.map(({ item, tree, iconPad, name, namePad, time }) => {
+    const own = hint && wantsHint(item, input) ? hint : ""
     const timeW = time ? time.length + 2 : 0
-    const room = Math.max(0, budget - prefix - timeW)
+    // The hint column is fixed: every row keeps it, blank or not.
+    const room = Math.max(0, budget - prefix - timeW - hint.length)
     const target = cutMiddle(item.target, room)
     const left =
       `${tree} ${dotOf(item, input)} ${item.look.paint(item.look.icon)}${iconPad} ` +
       `${item.look.paint(name)}${namePad}  ${target}`
-    if (!time) return left
-    const gap = Math.max(2, budget - effectiveDisplayWidth(stripAnsi(left)) - time.length)
-    return `${left}${" ".repeat(gap)}${ansiStyle.dim(time)}`
+    if (!time && !own) return left
+    const gap = Math.max(
+      time ? 2 : 0,
+      budget - effectiveDisplayWidth(stripAnsi(left)) - time.length - hint.length,
+    )
+    return `${left}${" ".repeat(gap)}${time ? ansiStyle.dim(time) : ""}${own ? ansiStyle.dim(own) : ""}`
   })
 }
 

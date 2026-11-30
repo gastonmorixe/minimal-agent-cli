@@ -58,6 +58,11 @@ export interface LiveToolTreeOptions {
   rows?: () => number
   /** Fade the `●` in truecolor. Default: from `COLORTERM`. */
   fade?: boolean
+  /**
+   * The label of the promote key (`ctrl+x`) for the faint promote hint on the
+   * rows of calls with `promotable` set. Default: none, so no hint shows.
+   */
+  promoteLabel?: string | null
 }
 
 /**
@@ -245,6 +250,7 @@ export class LiveAreaStatusController implements StatusController {
       presentation: tree.presentation,
       cwd: tree.cwd ?? process.cwd(),
       ...(process.env.HOME ? { home: process.env.HOME } : {}),
+      ...(tree.promoteLabel ? { promoteLabel: tree.promoteLabel } : {}),
     })
     this.editor.setStatus(rows)
     return true
