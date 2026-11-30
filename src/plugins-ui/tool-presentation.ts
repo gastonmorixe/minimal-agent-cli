@@ -41,6 +41,10 @@ const ROWS: ReadonlyArray<readonly [string, ToolPresentation]> = [
   ["BackgroundStatus", { icon: "◎", color: "violet" }], // ma-background-plugin
   ["BackgroundLogs", { icon: "▤", color: "sky" }], // ma-background-plugin
   ["BackgroundStop", { icon: "■", color: "red" }], // ma-background-plugin
+  ["JobStatus", { icon: "◎", color: "violet" }], // ma-jobs-plugin
+  ["JobOutput", { icon: "▤", color: "sky" }], // ma-jobs-plugin
+  ["JobStop", { icon: "■", color: "red" }], // ma-jobs-plugin
+  ["JobWait", { icon: "◷", color: "cyan" }], // ma-jobs-plugin
   ["ChromeCDP", { icon: "◉", color: "orange" }], // ma-chrome-cdp-plugin
   ["CompactContext", { icon: "✂", color: "violet" }], // ma-compact-plugin
   ["Computer", { icon: "◈", color: "cyan" }], // ma-computer-use-plugin
