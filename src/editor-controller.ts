@@ -179,6 +179,8 @@ export class EditorController extends EventEmitter {
    * not always-on.
    */
   private modeInterrupt: (() => void) | null = null
+  /** Clear-mode handler (Backspace/Delete on an empty buffer). Wired by the REPL. */
+  private modeClear: (() => void) | null = null
   /**
    * Submit-queue navigation hook. Wired by the REPL via
    * {@link setQueueKeyHandler}. Consulted BEFORE default handling for
@@ -343,14 +345,12 @@ export class EditorController extends EventEmitter {
       dispatchKeyHook: (key) => this.dispatchKeyHook(key),
       tryQueueNav: (key) => this.tryQueueNav(key),
       isOverlayOwned: () => this.overlayOwner !== null,
-      cycleForward: () => {
-        if (this.cycleForward) this.cycleForward()
-      },
-      cycleBackward: () => {
-        if (this.cycleBackward) this.cycleBackward()
-      },
-      modeInterrupt: () => {
-        if (this.modeInterrupt) this.modeInterrupt()
+      cycleForward: () => this.cycleForward?.(),
+      cycleBackward: () => this.cycleBackward?.(),
+      modeInterrupt: () => this.modeInterrupt?.(),
+      // Check again: an editor.key listener can open an overlay in dispatch.
+      modeClear: () => {
+        if (this.overlayOwner === null) this.modeClear?.()
       },
       clipboardPasteText: () => {
         if (!this.clipboardPaste) return null
@@ -779,6 +779,17 @@ export class EditorController extends EventEmitter {
    */
   setModeInterruptHandler(handler: (() => void) | null): void {
     this.modeInterrupt = handler
+  }
+
+  /**
+   * Wire the clear-mode gesture: Backspace or forward Delete on a strictly
+   * empty buffer. It never fires while an overlay owns input, while the
+   * submit-queue nav or an `editor.key` modal (ask-user) claims the key, when
+   * the key dismissed the armed quit modal, or while a delete key is held
+   * (see `HOLD_GUARD_MS`). Pass `null` to detach. Unwired, the key is a no-op.
+   */
+  setModeClearHandler(handler: (() => void) | null): void {
+    this.modeClear = handler
   }
 
   /**

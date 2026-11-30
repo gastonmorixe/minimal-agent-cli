@@ -135,6 +135,12 @@ setPrompt(prompt: string, continuationPrompt?: string): void
 
 When the active mode changes (Shift+Tab or `ModeManager`), the prompt prefix updates to reflect the mode. ASK mode prepends `ASK ` so the row reads `ASK ❯ `. The renderer is told via `setPrompt`; the next repaint picks up the new width.
 
+```ts
+setModeClearHandler(handler: (() => void) | null): void
+```
+
+Backspace or forward Delete on an empty buffer calls this handler. The live-area REPL wires it to `modeManager.setMode(null)` when a mode is active. The mode subscription then repaints the prompt. Give `null` to remove the handler. See [05-input-pipeline.md](05-input-pipeline.md#mode-clear-backspace-on-an-empty-prompt) for the guards.
+
 ## Signal handling
 
 A process-level cleanup hook tracks all active `EditorController` instances. On `exit`, `SIGINT`, `SIGTERM`, or `SIGHUP`, the hook calls `emergencyRestore()` on each, which:

@@ -70,6 +70,8 @@ export interface KeyDispatchHost {
   cycleBackward(): void
   /** Invoke the Alt+M interrupt-and-apply-mode handler when wired (else no-op). */
   modeInterrupt(): void
+  /** Invoke the clear-mode handler (Backspace/Delete on an empty buffer) when wired. */
+  modeClear(): void
   /**
    * Pull clipboard text for Ctrl+V via the wired handler. Returns `null`
    * when no handler is wired, the handler throws, or there is nothing to
@@ -106,6 +108,15 @@ export interface KeyDispatchHost {
 
 /** The default idle timeout of a bracketed paste with no end marker. */
 export const PASTE_IDLE_TIMEOUT_MS = 3000
+
+/**
+ * Hold guard of the clear-mode gesture: a Backspace/Delete on an empty buffer
+ * clears the mode only when no delete key ran in the last N ms. So holding
+ * Backspace to wipe a line never drops the mode, but a fresh press does.
+ * The value is above the default macOS initial key-repeat delay (375 ms), so
+ * the first auto-repeat after the last char is gone does not clear the mode.
+ */
+export const HOLD_GUARD_MS = 600
 
 /** Options for {@link EditorKeyDispatcher}. */
 export interface KeyDispatchOptions {
@@ -191,6 +202,10 @@ export class EditorKeyDispatcher {
    * (the tail is inert: an escape sequence there never runs as a key).
    */
   private startHold = ""
+  /** Time of the last delete key that removed text, or that the hold guard ate. */
+  private lastDeleteAt: number | null = null
+  /** True when the current key dismissed the armed quit modal. */
+  private keyDismissedArmed = false
 
   constructor(
     private readonly host: KeyDispatchHost,
@@ -509,8 +524,10 @@ export class EditorKeyDispatcher {
       // gate below: Esc dismisses via the FSM esc transition, not via
       // the "printable" path.
       const isCsiEsc = this.pendingHeadIsCsiEsc()
+      this.keyDismissedArmed = false
       if (host.fsmKind() === "armed" && !isCtrlC && !isBareEsc && !isCsiEsc) {
         host.feedFsm({ kind: "printable", at: host.now() })
+        this.keyDismissedArmed = true
       }
 
       // Reset the escape-hatch run on any non-Ctrl+C keystroke. Two
@@ -682,7 +699,7 @@ export class EditorKeyDispatcher {
         continue
       }
       if (char === "\x7f") {
-        if (buf.deleteBackward()) dirty = true
+        if (this.deleteKey(() => buf.deleteBackward(), "Backspace")) dirty = true
         continue
       }
       if (char === "\x01") {
@@ -857,7 +874,7 @@ export class EditorKeyDispatcher {
       if (modKey) return modKey
       switch (seq) {
         case "\x1b[3~":
-          return buf.deleteForward() ? "changed" : "ignore"
+          return this.deleteKey(() => buf.deleteForward(), "Delete") ? "changed" : "ignore"
         case "\x1b[D":
           // Overlays (ask-user modal) capture ←/→ for option navigation; only
           // move the buffer cursor when no listener claims the key.
@@ -1037,7 +1054,7 @@ export class EditorKeyDispatcher {
     }
 
     if (code === 127 && !shift && !alt && !ctrl) {
-      return buf.deleteBackward() ? "changed" : "ignore"
+      return this.deleteKey(() => buf.deleteBackward(), "Backspace") ? "changed" : "ignore"
     }
 
     if (code === 9 && !shift && !alt && !ctrl) {
@@ -1121,6 +1138,38 @@ export class EditorKeyDispatcher {
     }
 
     return "ignore"
+  }
+
+  /**
+   * Run one Backspace/Delete. Returns true when the buffer can have changed
+   * (the key removed text, or a queue-nav or `editor.key` handler claimed it
+   * and possibly replaced the buffer), so the caller repaints. When the
+   * buffer was blank BEFORE the key, the key clears the active mode, but only
+   * when: no overlay owns input, the key did not dismiss the armed quit modal,
+   * the hold guard ({@link HOLD_GUARD_MS}) is clear, the submit-queue nav
+   * overlay does not claim the key, and no `editor.key` listener halts it (the
+   * ask-user modal halts every key). A key that the hold guard eats, or that
+   * dismissed the armed modal, starts or extends the guard, so a held key
+   * never clears the mode. The time check also covers many bytes in one
+   * chunk, because `now()` is the same for each byte.
+   */
+  private deleteKey(del: () => boolean, key: "Backspace" | "Delete"): boolean {
+    const { host } = this
+    const wasBlank = host.buf.isBlank()
+    if (del()) {
+      this.lastDeleteAt = host.now()
+      return true
+    }
+    if (!wasBlank || host.isOverlayOwned()) return false
+    const now = host.now()
+    const held = this.lastDeleteAt !== null && now - this.lastDeleteAt < HOLD_GUARD_MS
+    if (held || this.keyDismissedArmed) {
+      this.lastDeleteAt = now
+      return false
+    }
+    if (host.tryQueueNav(key) || host.dispatchKeyHook(key)) return true
+    host.modeClear()
+    return false
   }
 
   /**

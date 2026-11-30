@@ -443,7 +443,9 @@ export interface QueueKeyResult {
  * the editor's default handling for the keys it cares about: `ArrowUp`,
  * `ArrowDown`, `Enter`, `Escape`, and single printable characters
  * (`d` / `x` / `k`, plus any other printable while the nav overlay is
- * open, which it swallows to stay modal).
+ * open, which it swallows to stay modal). It also gets `Backspace` and
+ * `Delete` on an empty prompt (the mode-clear gesture): claiming them
+ * blocks the clear.
  *
  * The handler is the single source of truth for "is the nav overlay
  * open" — the editor never tracks that state. When the overlay is

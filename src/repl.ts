@@ -272,6 +272,11 @@ export interface ReplEditor {
    */
   setModeInterruptHandler?(handler: (() => void) | null): void
   /**
+   * Optional. Wire the clear-mode gesture: Backspace or Delete on an empty
+   * buffer clears the active mode. Pass `null` to detach.
+   */
+  setModeClearHandler?(handler: (() => void) | null): void
+  /**
    * Optional. Wire the submit-queue navigation hook. The live-area REPL
    * passes a handler that owns the dequeue / remove / dequeue-all
    * overlay driven from the prompt:

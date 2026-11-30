@@ -217,6 +217,10 @@ export async function runReplLiveArea(
         wakeWaiter()
       })
     }
+    // Backspace/Delete on an empty prompt clears the active mode.
+    editor.setModeClearHandler?.(() => {
+      if (modeManager.activeId() !== null) modeManager.setMode(null)
+    })
     // Apply the current prompt immediately in case a default mode is
     // already active at startup.
     repaintPrompt()
@@ -614,8 +618,9 @@ export async function runReplLiveArea(
         return { handled: true }
       default:
         // Any other printable while open: swallow so the overlay stays
-        // modal (the hint row teaches the real keys). Control keys never
-        // reach this handler.
+        // modal (the hint row teaches the real keys). Of the control keys,
+        // only Backspace/Delete on an empty prompt reach this handler (the
+        // mode-clear gesture). Swallowing them blocks the clear.
         return { handled: true }
     }
   }

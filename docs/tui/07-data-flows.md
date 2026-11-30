@@ -236,3 +236,21 @@ compositor.setLiveArea(...) with the new prompt baked into editor lines
 ```
 
 The mode prefix change shifts editor wrap math (the prompt is wider now), so the next `EditorRenderer.render` returns slightly different physical-row counts. The compositor's `setLiveArea` shortcircuit (`drawnLiveKey === nextKey`) misses because the lines array changed; full eraseLiveSeq + drawLiveSeq fires.
+
+## Mode clear (Backspace on an empty prompt)
+
+```
+Backspace / Delete on an empty buffer (guards pass, see 05-input-pipeline.md)
+   |
+   v
+EditorController mode-clear handler
+   |
+   v
+modeManager.setMode(null)   (only when a mode is active)
+   |
+   +-- modeManager.subscribe() fires: editor.setPrompt(base arrow), repaint
+   |
+   +-- pending <mode-change> attachment, the chip paints on delivery
+```
+
+With autoAsk on, the next question can switch back to ASK. Auto-ask resets per draft.

@@ -152,6 +152,30 @@ The two-press requirement is intentional: a single accidental Ctrl+C must not ki
 
 `EditorController` is essentially `"reading"` permanently from the moment `start()` is called until `stop()` or process exit. Mode cycling lives in `editor.key` hooks driven by `ModeManager`.
 
+## Mode clear (Backspace on an empty prompt)
+
+Backspace or Delete on an empty prompt clears the active mode. `KeyDispatcher.deleteKey()` (`src/editor/key-dispatch.ts`) calls the handler from `EditorController.setModeClearHandler`.
+
+These encodings trigger it:
+
+- `\x7f` (byte Backspace)
+- `\x1b[3~` (forward Delete)
+- CSI-u `\x1b[127u` (kitty Backspace), press only
+
+These do not trigger it:
+
+- Ctrl+D, Ctrl+W, Ctrl+U
+- Alt+Backspace (`\x1b[127;3u`)
+- kitty repeat (`:2`) and release (`:3`) events
+
+The buffer must be strictly empty before the key (one line, no text). A key that removes text never fires, also when it removes the last char or a paste chip. All of these guards must pass:
+
+- No overlay owns the input line.
+- The key did not dismiss the armed quit modal. That key only closes the modal.
+- The hold guard is clear: `HOLD_GUARD_MS` (600 ms, above the default macOS initial key-repeat delay of 375 ms) since the last delete. A key that the guard eats, or that dismissed the armed quit modal, starts or extends the guard. Thus a held Backspace that empties the buffer never also clears the mode. The guard uses time because kitty flag 1 gives no repeat events.
+- The submit-queue nav overlay does not claim the key (`tryQueueNav`).
+- No `editor.key` listener halts the key. The ask-user modal halts every key, so it blocks the clear. A listener that only observes sees `"Backspace"` or `"Delete"`. A delete that removes text does not go to the hook.
+
 ## Terminal capability flags enabled at start
 
 ```
