@@ -2,7 +2,7 @@
  * Live-area REPL wiring of the mode-clear gesture: Backspace on an empty
  * prompt calls `ModeManager.setMode(null)` through the real
  * `EditorController`, and the mode subscription repaints the prompt. The
- * editor clock is injected, so the hold guard is deterministic.
+ * editor clock is injected, so a typing pace is deterministic.
  *
  * @module repl-live-area.mode-clear.test
  */
@@ -11,7 +11,6 @@ import { describe, expect, it } from "bun:test"
 import { EventEmitter } from "node:events"
 import { StatusBus } from "@minimal-agent/core/host/status-bus"
 import { ModeManager } from "@minimal-agent/core/host-kit/modes"
-import { HOLD_GUARD_MS } from "./editor/key-dispatch.ts"
 import { EditorController } from "./editor-controller.ts"
 import { type ReplAgentLike, runRepl } from "./repl.ts"
 import { Compositor } from "./ui/compositor.ts"
@@ -89,6 +88,7 @@ async function setup(initialMode: string | null) {
   modeManager.subscribe(() => notified++)
   return {
     modeManager,
+    editor,
     stdin,
     prompts,
     notified: () => notified,
@@ -107,7 +107,6 @@ describe("live-area REPL: Backspace on an empty prompt clears the mode", () => {
   it("clears an active mode and repaints the prompt without the mode label", async () => {
     const s = await setup("ask")
     expect(s.prompts.at(-1)).toContain("ASK")
-    s.tick(HOLD_GUARD_MS)
     s.stdin.send("\x7f")
     expect(s.modeManager.activeId()).toBeNull()
     expect(s.notified()).toBe(1)
@@ -116,10 +115,36 @@ describe("live-area REPL: Backspace on an empty prompt clears the mode", () => {
     await s.quit()
   })
 
+  it("type in ASK, then delete it at a steady pace: empty + 1 goes to default", async () => {
+    const s = await setup("ask")
+    s.stdin.send("hello")
+    for (let i = 0; i < 5; i++) {
+      s.tick(150)
+      s.stdin.send("\x7f")
+    }
+    expect(s.editor.buffer().toString()).toBe("")
+    expect(s.modeManager.activeId()).toBe("ask")
+    expect(s.notified()).toBe(0)
+    s.tick(150)
+    s.stdin.send("\x7f")
+    expect(s.modeManager.activeId()).toBeNull()
+    expect(s.notified()).toBe(1)
+    expect(s.prompts.at(-1)).not.toContain("ASK")
+    await s.quit()
+  })
+
+  it("a held Backspace burst in one chunk also ends in default", async () => {
+    const s = await setup("ask")
+    s.stdin.send("hi")
+    s.stdin.send("\x7f\x7f\x7f\x7f")
+    expect(s.modeManager.activeId()).toBeNull()
+    expect(s.notified()).toBe(1)
+    await s.quit()
+  })
+
   it("keeps the mode when Backspace deletes typed text", async () => {
     const s = await setup("ask")
     s.stdin.send("hi")
-    s.tick(HOLD_GUARD_MS)
     s.stdin.send("\x7f")
     expect(s.modeManager.activeId()).toBe("ask")
     expect(s.notified()).toBe(0)
@@ -128,7 +153,6 @@ describe("live-area REPL: Backspace on an empty prompt clears the mode", () => {
 
   it("does nothing when no mode is active", async () => {
     const s = await setup(null)
-    s.tick(HOLD_GUARD_MS)
     s.stdin.send("\x7f")
     expect(s.modeManager.activeId()).toBeNull()
     expect(s.notified()).toBe(0)

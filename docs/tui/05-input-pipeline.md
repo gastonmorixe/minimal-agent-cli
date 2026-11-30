@@ -168,11 +168,10 @@ These do not trigger it:
 - Alt+Backspace (`\x1b[127;3u`)
 - kitty repeat (`:2`) and release (`:3`) events
 
-The buffer must be strictly empty before the key (one line, no text). A key that removes text never fires, also when it removes the last char or a paste chip. All of these guards must pass:
+The buffer must be strictly empty before the key (one line, no text). A key that removes text never fires, also when it removes the last char or a paste chip. So the first press after the buffer is empty ("empty + 1") clears the mode, at any typing pace. There is no time window: a held Backspace that empties the buffer also clears the mode on its next repeat. All of these guards must pass:
 
 - No overlay owns the input line.
 - The key did not dismiss the armed quit modal. That key only closes the modal.
-- The hold guard is clear: `HOLD_GUARD_MS` (600 ms, above the default macOS initial key-repeat delay of 375 ms) since the last delete. A key that the guard eats, or that dismissed the armed quit modal, starts or extends the guard. Thus a held Backspace that empties the buffer never also clears the mode. The guard uses time because kitty flag 1 gives no repeat events.
 - The submit-queue nav overlay does not claim the key (`tryQueueNav`).
 - No `editor.key` listener halts the key. The ask-user modal halts every key, so it blocks the clear. A listener that only observes sees `"Backspace"` or `"Delete"`. A delete that removes text does not go to the hook.
 

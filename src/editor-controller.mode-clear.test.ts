@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test"
 import { Hooks } from "@minimal-agent/core/host-kit/hooks"
-import { HOLD_GUARD_MS } from "./editor/key-dispatch.ts"
 import { make } from "./editor-controller.fixtures.ts"
 import type { EditorKeyPayload } from "./editor-controller.ts"
 import type { ChipSpan } from "./paste/chip-registry.ts"
@@ -84,23 +83,40 @@ describe("EditorController: Backspace/Delete on an empty buffer clears the mode"
     s.ctrl.stop()
   })
 
-  it("hold guard: one chunk, separate chunks in the window, then a fresh press after", () => {
+  it("type, delete at a steady pace: the press after the last char clears (empty + 1)", () => {
     const s = setup()
-    s.stdin.send("ab")
-    s.stdin.send("\x7f\x7f\x7f")
+    s.stdin.send("hey")
+    for (let i = 0; i < 3; i++) {
+      s.tick(150)
+      s.stdin.send("\x7f")
+    }
+    expect(s.ctrl.buffer().toString()).toBe("")
     expect(s.calls()).toBe(0)
-    s.stdin.send("ab")
-    s.stdin.send("\x7f")
-    s.tick(50)
-    s.stdin.send("\x7f")
-    s.tick(50)
-    s.stdin.send("\x7f")
-    s.tick(50)
-    s.stdin.send("\x7f")
-    expect(s.calls()).toBe(0)
-    s.tick(HOLD_GUARD_MS)
+    s.tick(150)
     s.stdin.send("\x7f")
     expect(s.calls()).toBe(1)
+    s.ctrl.stop()
+  })
+
+  it("type, delete with no pause (same clock): empty + 1 still clears", () => {
+    const s = setup()
+    s.stdin.send("ab")
+    s.stdin.send("\x7f")
+    s.stdin.send("\x7f")
+    expect(s.calls()).toBe(0)
+    s.stdin.send("\x7f")
+    expect(s.calls()).toBe(1)
+    s.ctrl.stop()
+  })
+
+  it("a held Backspace burst in one chunk calls the handler for each press past empty", () => {
+    // The live-area handler is a no-op when no mode is active, so the mode
+    // clears once (see repl-live-area.mode-clear.test.ts).
+    const s = setup()
+    s.stdin.send("ab")
+    s.stdin.send("\x7f\x7f\x7f\x7f")
+    expect(s.ctrl.buffer().toString()).toBe("")
+    expect(s.calls()).toBe(2)
     s.ctrl.stop()
   })
 
@@ -155,17 +171,13 @@ function braces(line: string): ChipSpan[] {
 }
 
 describe("EditorController mode clear: chips, the armed quit modal, editor.key observers", () => {
-  it("a chip-only buffer: the press that deletes the chip and a press in the guard do not fire", () => {
+  it("a chip-only buffer: the press that deletes the chip does not fire, the next press does", () => {
     const s = setup({ spanSource: braces })
     s.ctrl.setBuffer("{wxyz}")
     expect(s.ctrl.buffer().isBlank()).toBe(false)
     s.stdin.send("\x7f")
     expect(s.ctrl.buffer().toString()).toBe("")
     expect(s.calls()).toBe(0)
-    s.tick(HOLD_GUARD_MS - 1)
-    s.stdin.send("\x7f")
-    expect(s.calls()).toBe(0)
-    s.tick(HOLD_GUARD_MS)
     s.stdin.send("\x7f")
     expect(s.calls()).toBe(1)
     s.ctrl.stop()
@@ -178,7 +190,6 @@ describe("EditorController mode clear: chips, the armed quit modal, editor.key o
     s.stdin.send("\x7f")
     expect(s.ctrl.fsmStateForTest().kind).toBe("idle")
     expect(s.calls()).toBe(0)
-    s.tick(HOLD_GUARD_MS)
     s.stdin.send("\x7f")
     expect(s.calls()).toBe(1)
     s.ctrl.stop()
@@ -193,7 +204,6 @@ describe("EditorController mode clear: chips, the armed quit modal, editor.key o
     expect(seen.filter((k) => k === "Backspace")).toEqual(["Backspace"])
     expect(s.calls()).toBe(1)
     s.stdin.send("ab")
-    s.tick(HOLD_GUARD_MS)
     s.stdin.send("\x7f")
     expect(s.ctrl.buffer().toString()).toBe("a")
     expect(seen.filter((k) => k === "Backspace")).toEqual(["Backspace"])
@@ -203,23 +213,13 @@ describe("EditorController mode clear: chips, the armed quit modal, editor.key o
 })
 
 describe("EditorController mode clear: review follow-ups", () => {
-  it("two Backspaces in one chunk while armed: the first dismisses, the second does not clear", () => {
+  it("two Backspaces in one chunk while armed: the first only dismisses, the second clears", () => {
     const s = setup({ armedTickMs: 0 })
     s.stdin.send("\x03")
     expect(s.ctrl.fsmStateForTest().kind).toBe("armed")
     s.stdin.send("\x7f\x7f")
     expect(s.ctrl.fsmStateForTest().kind).toBe("idle")
-    expect(s.calls()).toBe(0)
-    s.ctrl.stop()
-  })
-
-  it("a fast second Backspace after the armed-dismiss press does not clear", () => {
-    const s = setup({ armedTickMs: 0 })
-    s.stdin.send("\x03")
-    s.stdin.send("\x7f")
-    s.tick(50)
-    s.stdin.send("\x7f")
-    expect(s.calls()).toBe(0)
+    expect(s.calls()).toBe(1)
     s.ctrl.stop()
   })
 
@@ -229,23 +229,6 @@ describe("EditorController mode clear: review follow-ups", () => {
     s.stdin.send("\x1b[127u")
     expect(s.ctrl.fsmStateForTest().kind).toBe("idle")
     expect(s.calls()).toBe(0)
-    s.ctrl.stop()
-  })
-
-  it("held Backspace on a 1-char buffer: the first auto-repeat after the macOS delay does not clear", () => {
-    const s = setup()
-    s.stdin.send("a")
-    s.tick(1000)
-    s.stdin.send("\x7f")
-    expect(s.ctrl.buffer().toString()).toBe("")
-    s.tick(400)
-    s.stdin.send("\x7f")
-    s.tick(30)
-    s.stdin.send("\x7f")
-    expect(s.calls()).toBe(0)
-    s.tick(HOLD_GUARD_MS)
-    s.stdin.send("\x7f")
-    expect(s.calls()).toBe(1)
     s.ctrl.stop()
   })
 

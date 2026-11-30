@@ -783,10 +783,11 @@ export class EditorController extends EventEmitter {
 
   /**
    * Wire the clear-mode gesture: Backspace or forward Delete on a strictly
-   * empty buffer. It never fires while an overlay owns input, while the
-   * submit-queue nav or an `editor.key` modal (ask-user) claims the key, when
-   * the key dismissed the armed quit modal, or while a delete key is held
-   * (see `HOLD_GUARD_MS`). Pass `null` to detach. Unwired, the key is a no-op.
+   * empty buffer. The first press after the last char is gone clears the
+   * mode. It never fires while an overlay owns input, while the submit-queue
+   * nav or an `editor.key` modal (ask-user) claims the key, or when the key
+   * dismissed the armed quit modal. Pass `null` to detach. Unwired, the key
+   * is a no-op.
    */
   setModeClearHandler(handler: (() => void) | null): void {
     this.modeClear = handler

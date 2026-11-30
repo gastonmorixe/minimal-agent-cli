@@ -109,15 +109,6 @@ export interface KeyDispatchHost {
 /** The default idle timeout of a bracketed paste with no end marker. */
 export const PASTE_IDLE_TIMEOUT_MS = 3000
 
-/**
- * Hold guard of the clear-mode gesture: a Backspace/Delete on an empty buffer
- * clears the mode only when no delete key ran in the last N ms. So holding
- * Backspace to wipe a line never drops the mode, but a fresh press does.
- * The value is above the default macOS initial key-repeat delay (375 ms), so
- * the first auto-repeat after the last char is gone does not clear the mode.
- */
-export const HOLD_GUARD_MS = 600
-
 /** Options for {@link EditorKeyDispatcher}. */
 export interface KeyDispatchOptions {
   /**
@@ -202,8 +193,6 @@ export class EditorKeyDispatcher {
    * (the tail is inert: an escape sequence there never runs as a key).
    */
   private startHold = ""
-  /** Time of the last delete key that removed text, or that the hold guard ate. */
-  private lastDeleteAt: number | null = null
   /** True when the current key dismissed the armed quit modal. */
   private keyDismissedArmed = false
 
@@ -1144,29 +1133,18 @@ export class EditorKeyDispatcher {
    * Run one Backspace/Delete. Returns true when the buffer can have changed
    * (the key removed text, or a queue-nav or `editor.key` handler claimed it
    * and possibly replaced the buffer), so the caller repaints. When the
-   * buffer was blank BEFORE the key, the key clears the active mode, but only
-   * when: no overlay owns input, the key did not dismiss the armed quit modal,
-   * the hold guard ({@link HOLD_GUARD_MS}) is clear, the submit-queue nav
-   * overlay does not claim the key, and no `editor.key` listener halts it (the
-   * ask-user modal halts every key). A key that the hold guard eats, or that
-   * dismissed the armed modal, starts or extends the guard, so a held key
-   * never clears the mode. The time check also covers many bytes in one
-   * chunk, because `now()` is the same for each byte.
+   * buffer was blank BEFORE the key, the key clears the active mode: the
+   * first press after the last char is gone ("empty + 1") clears it, with no
+   * time window. It does not clear when an overlay owns input, when the key
+   * dismissed the armed quit modal, when the submit-queue nav overlay claims
+   * the key, or when an `editor.key` listener halts it (the ask-user modal
+   * halts every key).
    */
   private deleteKey(del: () => boolean, key: "Backspace" | "Delete"): boolean {
     const { host } = this
     const wasBlank = host.buf.isBlank()
-    if (del()) {
-      this.lastDeleteAt = host.now()
-      return true
-    }
-    if (!wasBlank || host.isOverlayOwned()) return false
-    const now = host.now()
-    const held = this.lastDeleteAt !== null && now - this.lastDeleteAt < HOLD_GUARD_MS
-    if (held || this.keyDismissedArmed) {
-      this.lastDeleteAt = now
-      return false
-    }
+    if (del()) return true
+    if (!wasBlank || host.isOverlayOwned() || this.keyDismissedArmed) return false
     if (host.tryQueueNav(key) || host.dispatchKeyHook(key)) return true
     host.modeClear()
     return false
