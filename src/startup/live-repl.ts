@@ -24,7 +24,7 @@ import type { ModeManager } from "@minimal-agent/core/host-kit/modes"
 import type { PluginLoader } from "@minimal-agent/core/host-kit/plugin-loader"
 import type { ResolvedLiveAreaSlot } from "@minimal-agent/core/plugin-api/types/plugin"
 import { isDebugRequested } from "../cli/debug-gate.ts"
-import type { CliUserConfig } from "../config/terminal-config.ts"
+import { type CliUserConfig, resolvePromoteKey } from "../config/terminal-config.ts"
 import type { ChipRegistry } from "../paste/chip-registry.ts"
 import { clipboardText } from "../paste/clipboard.ts"
 import { createMediaPasteHook } from "../paste/media-paste.ts"
@@ -342,6 +342,7 @@ export async function runLiveAreaRepl(opts: LiveAreaReplOptions): Promise<void> 
       sessionId: getSessionId(),
       scrollbackSubmittedAt: userConfig.scrollback?.submittedAt,
       liveAreaSlots,
+      promoteKey: resolvePromoteKey(userConfig),
     })
   } finally {
     // Unsubscribe before the compositor inside runReplLiveArea goes away.

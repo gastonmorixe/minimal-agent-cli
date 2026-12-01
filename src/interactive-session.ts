@@ -447,6 +447,20 @@ export class InteractiveSession implements ReplAgentLike {
     return this.runPorts.toolCalls
   }
 
+  /**
+   * Listen to every core event of the session, also between runs (a job can
+   * settle while the agent is idle). The live jobs UI uses it for
+   * `tool_call_promoted` and `job_settled`. Returns the function that stops it.
+   */
+  subscribeEvents(listener: (event: AgentEvent) => void): () => void {
+    return this.session.subscribe(
+      (entry) => {
+        if (entry.ch === "event") listener(entry.data)
+      },
+      { channels: ["event"] },
+    )
+  }
+
   modes(): ModeManager | null {
     return this.modeManager
   }

@@ -52,10 +52,6 @@ import {
 import { collectFlagValues } from "@minimal-agent/core/host/plugin-enable-resolution"
 import { resolveEffectivePlatform } from "@minimal-agent/core/host/plugin-platform-resolution"
 import { bootProviderDiscovery } from "@minimal-agent/core/host/provider-discovery-boot"
-import {
-  primeProviderSessionInfo,
-  resolveProviderSessionInfo,
-} from "@minimal-agent/core/host/provider-session"
 import { getSessionId } from "@minimal-agent/core/host/session-id"
 import { resolveSessionTarget } from "@minimal-agent/core/host/session-index"
 import { BUILTIN_TOOL_NAMES } from "@minimal-agent/core/host/tool-catalog"
@@ -80,10 +76,8 @@ import { bareDisableIds } from "./oneshot/bare.ts"
 import { setupOneShot } from "./oneshot/oneshot-options.ts"
 import { prepareOrInput } from "./oneshot/or-input.ts"
 import { cliPasteChain, pasteUiHost } from "./paste/paste-chain.ts"
-import { toolPresentationMap } from "./plugins-ui/tool-presentation.ts"
 import { loadPluginUi } from "./plugins-ui/ui-loader.ts"
 import { runRepl } from "./repl.ts"
-import { buildResumeHeader, replayToScrollback } from "./session-replay.ts"
 import { failureText } from "./startup/core-text.ts"
 import { attachStartupDiagnosticSinks } from "./startup/diagnostic-sinks.ts"
 import { dryRunEnableIds, startDryRun } from "./startup/dry-run.ts"
@@ -102,22 +96,19 @@ import { followLiveTarget } from "./startup/live-target.ts"
 import * as roots from "./startup/plugin-roots.ts"
 import { printProviderBanner } from "./startup/provider-banner.ts"
 import { resolveStartupProviderState, startProviderWarmups } from "./startup/provider-boot.ts"
-import {
-  modelHidesReasoning,
-  providerWantsQuotaProbe,
-  signInStepLabel,
-} from "./startup/provider-presentation.ts"
+import { modelHidesReasoning, signInStepLabel } from "./startup/provider-presentation.ts"
 import {
   formatProviderStartupError,
   ProviderStartupError,
 } from "./startup/provider-startup-error.ts"
+import { runStartupQuotaRow } from "./startup/quota-boot.ts"
 import { peekResumeCredentialPin } from "./startup/resolve-credential-name.ts"
+import { emitResumeBlock } from "./startup/resume-block.ts"
 import {
   loadResumeState,
   primeModeFromHistory,
   type ResumedToolDisplay,
   type ResumeState,
-  unfinishedTurnHint,
 } from "./startup/resume-load.ts"
 import { isHostModeRun, isInteractiveResumeRun, isReplRun } from "./startup/resume-mode.ts"
 import { resumeTargetFlags } from "./startup/resume-target.ts"
@@ -146,12 +137,11 @@ import { takeControlEnv, workerSessionWrapper } from "./startup/target-control-w
 import { cliHasPlugins, cliLoaderBase } from "./startup/text-contracts.ts"
 import { instantiateSessionTurnAttachments, sidebandOf } from "./startup/turn-attachment-context.ts"
 import { isColdStart, maybeShowFirstRunWelcome } from "./ui/chrome/first-run.ts"
-import { formatQuotaWindows } from "./ui/chrome/quota-summary.ts"
 import { buildReadyBanner } from "./ui/chrome/ready-banner.ts"
 import { resolveFormatter } from "./ui/formatter/auto.ts"
 import { applyFormatterDefaults } from "./ui/formatter/defaults.ts"
 import { resolveSpinnerPreset } from "./ui/spinner/named-presets.ts"
-import { printStartupRow, startStartupRowSpinner } from "./ui/startup/tree.ts"
+import { printStartupRow } from "./ui/startup/tree.ts"
 import { c } from "./ui/style/ansi.ts"
 import { parseDiffWrapLines, setDiffWrapLines } from "./ui/tool-transcript/diff-rows.ts"
 import { ToolTimeTracker } from "./ui/tool-transcript/tool-time.ts"
@@ -458,6 +448,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
     env: env,
     mode: stdioMode,
     debug: opts.debug,
+    configWarnings: userConfig.warnings,
   })
 
   if (pluginSyncResult?.status === "failed" || pluginSyncResult?.status === "skipped") {
@@ -858,59 +849,16 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
     printStartupRow("mode", c.bold(c.cyan(label)))
   }
 
-  // Quota check — verify account has quota before starting conversation
-  // with a cheap probe request.
-  //
-  // Skipped automatically when ANY loaded plugin contributes a live-area
-  // slot with id `"quota"` — the slot will fetch the same data
-  // asynchronously after REPL boot, so blocking the boot here would just
-  // duplicate the work and re-introduce the latency we're trying to
-  // eliminate. The user-facing benefit: the live area shows up
-  // instantly; the quota row populates a moment later.
-  const hasQuotaSlot = pluginUi.slotIds.includes("quota")
-  const shouldSkipQuota =
-    !commandPlan.needsQuota ||
-    // Only meaningful for a provider that declares a quota-probe seam. A
-    // provider whose quota fills from chat traffic (or that has no quota
-    // concept) declares none and skips the blocking boot probe. See
-    // `providerWantsQuotaProbe` in src/startup/provider-presentation.ts.
-    !providerWantsQuotaProbe(selectedProviderId) ||
-    args.includes("--skip-quota") ||
-    env.MINIMAL_AGENT_SKIP_QUOTA === "1" ||
-    userConfig.skipQuota === true ||
-    hasQuotaSlot
-
-  if (!shouldSkipQuota) {
-    const quotaSpinner = startStartupRowSpinner("quota", c.dim("checking..."))
-    // Warm the selected provider's quota cache via its own session-prime seam
-    // (the canonical, provider-neutral probe). Blocking-but-bounded: the prime
-    // never throws and self-bounds its deadline, so a slow/unreachable provider
-    // degrades to an empty banner segment rather than stalling boot. The old
-    // path issued a provider-specific quota POST here and hard-exited on a bad
-    // token; that boot-time, single-provider gate is intentionally gone — auth
-    // failures now surface on the first real turn with a proper error.
-    await primeProviderSessionInfo(selectedModel, { providerId: selectedProviderId })
-    // Banner quota summary: provider-NEUTRAL path. The prime above populated the
-    // quota cache; the provider plugin's session-info seam parses its own header
-    // shapes into neutral QuotaWindows, and core renders those (header-name
-    // knowledge stays out of core).
-    let quotaSegment = ""
-    try {
-      const info = await resolveProviderSessionInfo(selectedModel, {
-        providerId: selectedProviderId,
-      })
-      quotaSegment = formatQuotaWindows(info.quota?.windows ?? [], {
-        leadSpaces: 2,
-        showOverage: env.MINIMAL_AGENT_QUOTA_OVERAGE === "1",
-        overage: info.quota?.overage,
-        // Core emits plain text (S41). The CLI terminal-kit styles it.
-        styles: c,
-      })
-    } catch {
-      // No provider session seam (or cold cache): skip the segment.
-    }
-    quotaSpinner.ok(`${c.boldGreen("ok")} ${c.boldGreen("✔")}${quotaSegment}`)
-  }
+  // Quota check: a cheap probe before the conversation starts. See startup/quota-boot.ts.
+  await runStartupQuotaRow({
+    needsQuota: commandPlan.needsQuota,
+    slotIds: pluginUi.slotIds,
+    selectedModel,
+    selectedProviderId,
+    args,
+    env,
+    skipQuota: userConfig.skipQuota,
+  })
   // Resolve --resume: load prior conversation if asked. Resolve the sid,
   // load the session (see `startup/resume-load.ts`), and prepare
   // `initialMessages` to seed the new agent. Each value stays empty or null
@@ -1175,78 +1123,37 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   // (see resume-mode.ts's isHostModeRun doc).
   if (replRoute) process.stdout.write(buildReadyBanner())
 
-  // Replay prior conversation to scrollback when resuming. We write
-  // straight to stdout BEFORE the live-area compositor mounts, so the
-  // history lands in normal terminal scrollback and the pinned editor
-  // appears underneath it. For non-interactive (`--prompt`) mode we skip
-  // the replay — the user just wants the next reply, not the history.
-  //
-  // `formatterCmd` is passed through so assistant text/thinking blocks
-  // render through mdstream (or whatever formatter the user configured),
-  // matching the live REPL's markdown rendering. Without this, replayed
-  // markdown shows up as raw `**bold**` / `# heading` source text.
-  //
-  // We also enter this block when `pendingDraft` is set but the
-  // conversation history is empty (a session that was aborted before any
-  // assistant turn ever completed). In that case there's nothing to
-  // replay but we still want the resume header + draft hint to paint, so
-  // the user sees a coherent "you're resuming session X, here's your
-  // unsent prompt" story instead of an unexplained populated editor.
-  // Decide from the parsed prompt source, the same value that picks the
-  // REPL path. Any prompt form (`-p`, `--prompt=x`, positional, `-`) skips
-  // the header and replay, so a stream-json stdout stays all JSON.
-  const isInteractiveResume =
-    isInteractiveResumeRun(resumeSid, promptSource) && !isHostModeRun(commandPlan.command)
-  // Replay the FULL display history (not the compact-aware model path)
-  // so the user still sees pre-compact turns in scrollback.
-  const resumeReplayMessages = displayMessages.length > 0 ? displayMessages : initialMessages
-  const shouldEmitResumeBlock =
-    isInteractiveResume && (resumeReplayMessages.length > 0 || pendingDraft !== null)
-  if (shouldEmitResumeBlock) {
-    const stdoutSink = { write: (s: string) => process.stdout.write(s) }
-    stdoutSink.write(
-      buildResumeHeader({
-        sid: resumeSid as string,
-        turns: resumeReplayMessages.length,
-        model: selectedModel,
-      }),
-    )
-    if (resumeReplayMessages.length > 0) {
-      // Tool presentation map (icon + color) for replay: the CLI's static
-      // map (S41). Core tool definitions carry no cosmetic fields (S29).
-      const toolPresentation = toolPresentationMap()
-      await replayToScrollback(resumeReplayMessages, stdoutSink, {
-        modeManager,
-        formatterCmd,
-        codeHighlighter,
-        // The codec reads the mode-change blocks and cuts tool annotations.
-        // Chips use `cliPasteChain().chips`, the registry made above.
-        sideband: sidebandOf(loader),
-        toolTimeTracker,
-        toolStartTimes,
-        userTimestamps: userTimestamps ?? undefined,
-        toolDisplays,
-        toolPresentation,
-        scrollbackSubmittedAt: userConfig.scrollback?.submittedAt,
-        compactBoundaries: resumeCompactBoundaries,
-        // Start cwd. The session meta cwd is not on ResumeState yet.
-        cwd,
-      })
-      stdoutSink.write("\n")
-    }
-    if (pendingDraft !== null) {
-      // One-line dim hint directly above where the live editor will
-      // mount. The draft text itself is NOT painted here, the editor's
-      // own prefilled buffer is the visual proof. Keeping this compact
-      // avoids a heavy strikethrough echo for multi-KB drafts (the
-      // motivating session in #0ef10a76 had a 4222-char draft).
-      stdoutSink.write(
-        `  ${c.dim("──")} ${c.dim("unsent draft restored to input · press Enter to send, or edit")} ${c.dim("──")}\n\n`,
-      )
-    }
-    // An unfinished turn waits for the user (`/continue` or a new message).
-    if (roundCheckpoint !== null) stdoutSink.write(unfinishedTurnHint(roundCheckpoint))
-  }
+  // Replay prior conversation to scrollback when resuming, interactive runs
+  // only. Any prompt form (`-p`, `--prompt=x`, positional, `-`) skips the
+  // header and replay, so a stream-json stdout stays all JSON. See
+  // startup/resume-block.ts. `formatterCmd` makes replayed markdown render
+  // through mdstream, as in the live REPL.
+  await emitResumeBlock({
+    resumeSid,
+    interactive:
+      isInteractiveResumeRun(resumeSid, promptSource) && !isHostModeRun(commandPlan.command),
+    model: selectedModel,
+    displayMessages,
+    initialMessages,
+    pendingDraft,
+    roundCheckpoint,
+    replay: {
+      modeManager,
+      formatterCmd,
+      codeHighlighter,
+      // The codec reads the mode-change blocks and cuts tool annotations.
+      // Chips use `cliPasteChain().chips`, the registry made above.
+      sideband: sidebandOf(loader),
+      toolTimeTracker,
+      toolStartTimes,
+      userTimestamps: userTimestamps ?? undefined,
+      toolDisplays,
+      scrollbackSubmittedAt: userConfig.scrollback?.submittedAt,
+      compactBoundaries: resumeCompactBoundaries,
+      // Start cwd. The session meta cwd is not on ResumeState yet.
+      cwd,
+    },
+  })
 
   // Non-interactive mode: send prompt, print response, exit. The output
   // routing (formatter, --json / human / --output-schema, plugin stream,

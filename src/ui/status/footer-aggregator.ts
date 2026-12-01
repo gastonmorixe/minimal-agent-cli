@@ -35,11 +35,12 @@ import type { LiveAreaSink } from "./live-area-scheduler.ts"
  * Merges the two writers that share the footer band below the editor:
  * diagnostic lines (warn/error chips) and plugin footer lines. Each side can
  * update independently; every change re-emits the concatenated
- * `[diagnostic..., plugin...]` array so neither writer clobbers the other.
+ * `[diagnostic..., jobs..., plugin...]` array so no writer clobbers another.
  */
 export class FooterAggregator {
   private diagnosticLines: string[] = []
   private pluginFooterLines: string[] = []
+  private jobsLines: string[] = []
 
   constructor(
     /** Called with the merged `[diagnostic..., plugin...]` array on every change. */
@@ -75,7 +76,18 @@ export class FooterAggregator {
     }
   }
 
+  /**
+   * Sink for the background jobs line (`jobs/live-jobs-ui.ts`). It sits
+   * between the diagnostic lines and the plugin lines.
+   */
+  jobsSink(): (lines: string[]) => void {
+    return (lines) => {
+      this.jobsLines = lines
+      this.flushFooter()
+    }
+  }
+
   private flushFooter(): void {
-    this.setFooter([...this.diagnosticLines, ...this.pluginFooterLines])
+    this.setFooter([...this.diagnosticLines, ...this.jobsLines, ...this.pluginFooterLines])
   }
 }

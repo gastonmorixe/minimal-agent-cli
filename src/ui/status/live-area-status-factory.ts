@@ -43,7 +43,15 @@ export function createLiveAreaStatus(opts: {
     { setStatus: (text) => editor.setStatus?.(text) },
     {
       spinner,
-      ...(tracker ? { toolTree: { tracker, presentation: TOOL_PRESENTATION } } : {}),
+      ...(tracker
+        ? {
+            toolTree: {
+              tracker,
+              presentation: TOOL_PRESENTATION,
+              promoteLabel: tracker.promoteLabel,
+            },
+          }
+        : {}),
     },
   )
 }

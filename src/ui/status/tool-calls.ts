@@ -49,6 +49,11 @@ export interface ToolCallsSnapshot {
    * the calls before it is not "queued" for the user.
    */
   readonly queued: readonly LiveToolCall[]
+  /**
+   * The id of the focused call while focus mode is open (PROPOSAL 10.2): the
+   * call that the promote key moves to the background. Unset: no focus mode.
+   */
+  readonly focusId?: string
 }
 
 /** The phase of the header dot. Row 1 takes the opposite. */
@@ -79,6 +84,13 @@ export class ToolCallTracker {
   private cap: number | undefined
   private frame: FrameHooks | null = null
   private frameHeld = false
+  private focus: string | null = null
+  /**
+   * The label of the promote key (`ctrl+x`) for the faint hint of the tree,
+   * or `null` (no hint). The host sets it once at startup, before the live
+   * area builds its tree from this tracker.
+   */
+  promoteLabel: string | null = null
 
   constructor(opts: ToolCallTrackerOptions = {}) {
     this.now = opts.now ?? Date.now
@@ -131,6 +143,7 @@ export class ToolCallTracker {
   /** The call ended, was refused, or was skipped. An unknown id changes nothing. */
   end(id: string): void {
     try {
+      if (this.focus === id) this.focus = null
       if (this.calls.delete(id)) this.changed()
     } finally {
       this.releaseFrame()
@@ -168,9 +181,42 @@ export class ToolCallTracker {
     this.frame?.end()
   }
 
+  /**
+   * Set the `promotable` flag of each open call: true for a running call in
+   * `ids`, false for every other call. Notifies only when a flag changed.
+   */
+  setPromotable(ids: ReadonlySet<string>): void {
+    let diff = false
+    for (const call of this.calls.values()) {
+      const next = call.state === "running" && ids.has(call.id)
+      if ((call.promotable === true) !== next) {
+        call.promotable = next
+        diff = true
+      }
+    }
+    if (diff) this.changed()
+  }
+
+  /**
+   * Open focus mode on the call `id`, move the focus, or close focus mode
+   * with `null`. An id that is not open closes it. Notifies only on a change.
+   */
+  setFocus(id: string | null): void {
+    const next = id !== null && this.calls.has(id) ? id : null
+    if (next === this.focus) return
+    this.focus = next
+    this.changed()
+  }
+
+  /** The focused call id, or `null` when focus mode is closed. */
+  focusId(): string | null {
+    return this.focus
+  }
+
   /** Forget every call (the run ended). */
   reset(): void {
     try {
+      this.focus = null
       if (this.calls.size > 0) {
         this.calls.clear()
         this.changed()
@@ -200,7 +246,8 @@ export class ToolCallTracker {
     }
     const wave = running.length >= 2 || running.some((call) => call.concurrent)
     const full = this.cap === undefined || running.length >= this.cap
-    return { running, queued: wave && full ? queued : [] }
+    const focus = this.focus !== null ? { focusId: this.focus } : {}
+    return { running, queued: wave && full ? queued : [], ...focus }
   }
 
   /** Call `listener` after each change. Returns the function that stops it. */

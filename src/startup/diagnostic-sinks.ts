@@ -30,7 +30,12 @@
  * @module host/startup/diagnostic-sinks
  */
 
-import { type DiagnosticBus, getDiagnosticBus } from "@minimal-agent/core/host/diagnostics"
+import {
+  type DiagnosticBus,
+  Facility,
+  getDiagnosticBus,
+  Severity,
+} from "@minimal-agent/core/host/diagnostics"
 import {
   processRequestInspector,
   type RequestInspector,
@@ -62,6 +67,12 @@ export interface DiagnosticSinkOptions {
   readonly bus?: DiagnosticBus
   /** The request channel of the dump. Default: the process channel. Tests inject one. */
   readonly requestInspector?: RequestInspector
+  /**
+   * Load warnings of the terminal config (`TerminalConfig.warnings`, for
+   * example a rejected `keys.promote`). Emitted once as Warning events on
+   * the bus after every sink is attached, so each sink sees them.
+   */
+  readonly configWarnings?: readonly string[]
 }
 
 /** Which optional sinks attach. The file and global logs always attach. */
@@ -156,7 +167,10 @@ export async function attachStartupDiagnosticSinks(
     new StderrMirrorSink().attach(bus)
   }
 
-  if (!plan.scrollback) return null
+  if (!plan.scrollback) {
+    emitConfigWarnings(bus, opts.configWarnings)
+    return null
+  }
 
   // Scrollback sink — renders Warning+ events as gutter-bracketed blocks
   // (gold ⚠ warn / red ✗ error) in the persistent terminal transcript.
@@ -170,8 +184,24 @@ export async function attachStartupDiagnosticSinks(
   // window gets queued and flushed below the banner once the startup tree's
   // final row is committed.
   if (opts.showHeader) scrollbackSink.startBuffering()
-
+  emitConfigWarnings(bus, opts.configWarnings)
   return scrollbackSink
+}
+
+/** The diagnostic source of a terminal config load warning. */
+export const CONFIG_WARNING_SOURCE = "config"
+
+/** Emit each config load warning once, in file order, as a Warning event. */
+function emitConfigWarnings(bus: DiagnosticBus, warnings: readonly string[] | undefined): void {
+  for (const message of warnings ?? []) {
+    bus.emit({
+      ts: Date.now(),
+      severity: Severity.Warning,
+      facility: Facility.User,
+      source: CONFIG_WARNING_SOURCE,
+      message,
+    })
+  }
 }
 
 /** The slice of the compositor that the scrollback sink writes through. */

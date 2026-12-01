@@ -165,6 +165,13 @@ export interface ReplAgentLike {
   history?(): import("@minimal-agent/core/sdk/messages").Message[]
   /** Optional: underlying core for host-owned live history replacement. */
   agentCore?(): import("@minimal-agent/core/sdk/agent-core").AgentCore
+  /**
+   * Optional. Listen to every core event, also between runs. The live jobs
+   * UI (`jobs/live-jobs-ui.ts`) uses it. Returns the unsubscribe.
+   */
+  subscribeEvents?(
+    listener: (event: import("@minimal-agent/core/sdk/events").AgentEvent) => void,
+  ): () => void
 }
 
 export type ReplOutput = Pick<NodeJS.WriteStream, "write"> & {
@@ -478,6 +485,8 @@ export async function runRepl(
     scrollbackSubmittedAt?: false | "off" | "inline-locale"
     /** Plugin live-area slots from the CLI plugin UI loader (S35). Forwarded. */
     liveAreaSlots?: readonly ResolvedLiveAreaSlot[]
+    /** The promote key (`keys.promote`). Unset: Ctrl+X. `null`: off. */
+    promoteKey?: import("./config/terminal-config.ts").PromoteKey | null
   },
 ): Promise<void> {
   if (opts?.useLiveArea) {

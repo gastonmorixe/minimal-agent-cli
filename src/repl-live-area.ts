@@ -35,9 +35,10 @@ import {
   promptSubmittedPayload,
   type SubmitLine,
 } from "./commands/dispatch-submit.ts"
+import type { PromoteKey } from "./config/terminal-config.ts"
 import { formatRestoredMessages } from "./editor/queue-restore.ts"
 import { registerExitGuard } from "./editor/signal-exit.ts"
-import type { QueueKeyHandler } from "./editor/types.ts"
+import { wireLiveJobs } from "./jobs/live-jobs-wiring.ts"
 import type {
   ReplAgentLike,
   ReplCompositor,
@@ -48,13 +49,12 @@ import type {
 } from "./repl.ts"
 import { createCompactWiring, type ReplQueueItem } from "./repl-compact-wiring.ts"
 import { applyTurnWillStart, registerEditorPluginHooks } from "./repl-editor-hooks.ts"
+import { createQueueNav } from "./repl-queue-nav.ts"
 import { contextNoticeText, errorText } from "./startup/core-text.ts"
 import { turnEventRenderer } from "./turn-event-render.ts"
 import type { StepLive } from "./turn-render-pump.ts"
 import { printGoodbye } from "./ui/chrome/goodbye-banner.ts"
 import { buildModeChangeChip } from "./ui/chrome/mode-change-chip.ts"
-import { buildPendingModeChangeDecoration } from "./ui/chrome/mode-change-pending-decoration.ts"
-import { buildQueueDecorationLines } from "./ui/chrome/queue-decoration.ts"
 import { coerceNoticeBlock, renderCommandNoticeBlock } from "./ui/command-notice.ts"
 import { Formatter } from "./ui/formatter/formatter.ts"
 import {
@@ -63,6 +63,7 @@ import {
   submittedAtEnabled,
 } from "./ui/scrollback-submitted-at.ts"
 import type { Spinner } from "./ui/spinner/index.ts"
+import { attachFooterBand } from "./ui/status/footer-band.ts"
 import type { StatusSpinnerTheme } from "./ui/status/line-renderer.ts"
 import { c, faintThinkingChunk, formatAbortedEcho } from "./ui/style/ansi.ts"
 import { modeLabelFgOpen, modePromptPrefix } from "./ui/style/mode-prompt.ts"
@@ -112,6 +113,8 @@ export async function runReplLiveArea(
      * plugin's `ui` block (S35). Core no longer loads them.
      */
     liveAreaSlots?: readonly ResolvedLiveAreaSlot[]
+    /** The promote key (`keys.promote`). Unset: Ctrl+X. `null`: off. */
+    promoteKey?: PromoteKey | null
   },
 ): Promise<void> {
   if (!opts.compositor || !opts.editor) {
@@ -232,6 +235,19 @@ export async function runReplLiveArea(
     // change" band : it duplicated the prompt prefix at idle and
     // duplicated the scrollback chip on send, so it only added noise.
   }
+  // Background jobs: promote key, tree hints, moved and result lines, the
+  // footer line, `/bg` and `/jobs`. Before the status controller: it sets the
+  // promote label on the tracker that the tree reads.
+  const jobsUi = wireLiveJobs({
+    agent,
+    editor,
+    loader: agent.pluginLoader(),
+    writeBlock: (text) => (compositor.writeBlock ?? compositor.writeStream).call(compositor, text),
+    ...(opts.promoteKey !== undefined ? { promoteKey: opts.promoteKey } : {}),
+    repaintDecoration: () => renderDecoration(),
+    columns: () => opts.output?.columns ?? process.stdout.columns ?? 80,
+    rows: () => process.stdout.rows ?? 24,
+  })
   // Live-area status defaults to a LiveAreaStatusController that paints the
   // spinner+label as the top row of the live area. Tests can pass `null` to
   // disable, or supply their own controller.
@@ -457,63 +473,20 @@ export async function runReplLiveArea(
   // surfaced visually above the editor prompt via setDecorationLines.
   let running = false
 
-  // Selected row in the submit-queue navigation overlay, or null when the
-  // overlay is closed. Driven by `queueKeyHandler` (↑ opens it / moves the
-  // selection); read by `renderDecoration` to paint the highlight bar +
-  // action hints. Always reset to null when a turn ends so a new turn's
-  // queue starts in the plain (non-interactive) display.
-  let queueNavIndex: number | null = null
-
-  /**
-   * Paint the queued-message decoration block between the live-area
-   * status row and the editor prompt. Only rendered while a turn is in
-   * flight : at idle the main loop drains items immediately so there
-   * would be nothing to queue. Byte-exact layout lives in the pure
-   * builder `buildQueueDecorationLines` in `src/ui/chrome/queue-decoration.ts`.
-   */
-  const renderDecoration = (): void => {
-    // The compact status row carries the queued count (L8).
-    compact.gate.refresh()
-    if (typeof editor.setDecorationLines !== "function") return
-    if (!running && !compact.gate.active()) {
-      // Even when no turn is in flight, a mode toggle made WHILE no turn
-      // was running has no pending state to render : the next user submit
-      // ships the attachment and `consumePendingAttachment` clears the
-      // pending flag in the same tick. So at idle the band is always empty.
-      editor.setDecorationLines([])
-      return
-    }
-    const lines: string[] = []
-    // Pending mode-change widget (Phase 3 of the mode-system overhaul).
-    // Renders only when:
-    //   - a ModeManager is wired,
-    //   - the active mode differs from `lastAdvertisedModeId`,
-    //   - a turn is in flight (`running === true`, this branch).
-    // Cleared automatically the instant `consumePendingAttachment`
-    // delivers (the next renderDecoration call sees peek === null).
-    // Sits ABOVE the queued-user-text widget so the two stacks read
-    // top-to-bottom by "salience": mode > queued text.
-    if (modeManager != null) {
-      const row = buildPendingModeChangeDecoration(
-        modeManager.peekPendingAttachment(),
-        (id) => (id == null ? "default" : (modeManager.modeById(id)?.label ?? id.toUpperCase())),
-        (id) => modeLabelFgOpen(modeManager, id),
-      )
-      if (row != null) lines.push(row)
-    }
-    // Clamp / clear the nav selection against the LIVE queue so a
-    // mid-turn drain (takeQueuedText) or any out-of-band mutation
-    // can't leave a stale or out-of-range highlight.
-    if (queueNavIndex !== null) {
-      if (queue.length === 0) queueNavIndex = null
-      else queueNavIndex = Math.max(0, Math.min(queue.length - 1, queueNavIndex))
-    }
-    const cols = opts.output?.columns ?? process.stdout.columns
-    const texts = queue.map((q) => q.text)
-    const opt = { selectedIndex: queueNavIndex, cols, display: displayText }
-    for (const ql of buildQueueDecorationLines(texts, opt)) lines.push(ql)
-    editor.setDecorationLines(lines)
-  }
+  // The queued-message decoration band and the submit-queue navigation
+  // overlay (`repl-queue-nav.ts`). The overlay closes when a turn ends, so a
+  // new turn's queue starts in the plain (non-interactive) display.
+  const queueNav = createQueueNav({
+    queue,
+    modeManager,
+    editor,
+    refreshCompactGate: () => compact.gate.refresh(),
+    busy: () => running || compact.gate.active(),
+    columns: () => opts.output?.columns ?? process.stdout.columns,
+    displayText,
+    persistQueue,
+  })
+  const renderDecoration = queueNav.renderDecoration
 
   // The compact gate: while a compact job runs the loop starts no turn, and
   // slash lines queue FIFO with the prompts (`repl-compact-wiring.ts`).
@@ -538,94 +511,10 @@ export async function runReplLiveArea(
   // SIGTERM and SIGHUP wait for a running compact (`editor/signal-exit.ts`).
   const disposeExitGuard = registerExitGuard(() => compact.gate.whenIdle())
 
-  // Submit-queue navigation overlay. Wired into the editor via
-  // `setQueueKeyHandler`; the editor consults this BEFORE its default
-  // handling of ↑ / ↓ / Enter / Esc / printable keys. The handler is the
-  // single source of truth for "is the overlay open" (`queueNavIndex`),
-  // so when it's closed every key but an opening ↑ passes straight
-  // through (`handled: false`).
-  //
-  // Gestures (all only meaningful while a turn is in flight, which is the
-  // only time items sit queued):
-  //   ↑ on an empty prompt      → 1 item: dequeue it back to the input;
-  //                                >1 items: open the overlay (select last)
-  //   ↑ / ↓ (overlay open)      → move the selection
-  //   d / Enter (overlay open)  → dequeue the selected item to the input
-  //   x (overlay open)          → remove (discard) the selected item
-  //   k (overlay open)          → dequeue ALL to the input (numbered)
-  //   Esc (overlay open)        → close the overlay, queue untouched
-  //
-  // Every queue mutation calls persistQueue() so the on-disk <sid>.queue
-  // snapshot stays in lockstep (a dequeue clears it from persistence).
-  const queueKeyHandler: QueueKeyHandler = (key, ctx) => {
-    if (key === "ArrowUp") {
-      if (queueNavIndex === null) {
-        // Opening gesture: only from an empty prompt with the cursor at
-        // the top, so ↑ inside a draft still moves the cursor / recalls
-        // history.
-        if (!ctx.atTop || ctx.buffer.length > 0) return { handled: false }
-        if (queue.length === 0) return { handled: false }
-        if (queue.length === 1) {
-          const item = queue.shift()
-          persistQueue()
-          renderDecoration()
-          return { handled: true, buffer: item ? item.text : "" }
-        }
-        // >1: open the overlay on the most-recently-queued (bottom) row,
-        // matching the "↑ = reach back" mental model.
-        queueNavIndex = queue.length - 1
-        renderDecoration()
-        return { handled: true }
-      }
-      queueNavIndex = Math.max(0, queueNavIndex - 1)
-      renderDecoration()
-      return { handled: true }
-    }
-    // Everything below is overlay-only.
-    if (queueNavIndex === null) return { handled: false }
-    const idx = Math.max(0, Math.min(queue.length - 1, queueNavIndex))
-    switch (key) {
-      case "ArrowDown":
-        queueNavIndex = Math.min(queue.length - 1, queueNavIndex + 1)
-        renderDecoration()
-        return { handled: true }
-      case "Enter":
-      case "d": {
-        const item = queue.splice(idx, 1)[0]
-        queueNavIndex = null
-        persistQueue()
-        renderDecoration()
-        return { handled: true, buffer: item ? item.text : "" }
-      }
-      case "x": {
-        queue.splice(idx, 1)
-        persistQueue()
-        if (queue.length === 0) queueNavIndex = null
-        else queueNavIndex = Math.min(idx, queue.length - 1)
-        renderDecoration()
-        return { handled: true }
-      }
-      case "k": {
-        const texts = queue.splice(0).map((q) => q.text)
-        queueNavIndex = null
-        persistQueue()
-        renderDecoration()
-        return { handled: true, buffer: formatRestoredMessages(texts) }
-      }
-      case "Escape":
-        queueNavIndex = null
-        renderDecoration()
-        return { handled: true }
-      default:
-        // Any other printable while open: swallow so the overlay stays
-        // modal (the hint row teaches the real keys). Of the control keys,
-        // only Backspace/Delete on an empty prompt reach this handler (the
-        // mode-clear gesture). Swallowing them blocks the clear.
-        return { handled: true }
-    }
-  }
+  // The editor consults the queue key handler BEFORE its default handling of
+  // the keys it cares about (see `repl-queue-nav.ts`).
   if (typeof editor.setQueueKeyHandler === "function") {
-    editor.setQueueKeyHandler(queueKeyHandler)
+    editor.setQueueKeyHandler(queueNav.keyHandler)
   }
 
   /**
@@ -677,7 +566,7 @@ export async function runReplLiveArea(
       if (!prepared) return
       prepared.core.replaceMessages(prepared.messages)
       queue.splice(0)
-      queueNavIndex = null
+      queueNav.close()
       try {
         persistQueue()
         renderDecoration()
@@ -830,70 +719,12 @@ export async function runReplLiveArea(
     })
   }
 
-  // Footer band: two producers share the editor's `setFooterLines` —
-  // (1) plugin-contributed slots driven by `LiveAreaScheduler` (the
-  // quota row), and (2) the `TuiDiagnosticSurface` (the last-warn /
-  // last-err summary). They merge through `FooterAggregator` so the
-  // editor receives a single combined `[diagnostic..., plugin...]`
-  // array on every change. Diagnostic lines come FIRST so a stale
-  // warning never gets shoved off-screen by a freshly-painted quota
-  // line.
-  //
-  // The plugin scheduler is gated on (a) at least one slot existing
-  // AND (b) the editor supporting `setFooterLines`. The diagnostic
-  // surface is unconditional — even a no-plugin run can encounter
-  // auth refresh storms or other diag-emitting code paths.
-  //
-  // Setup runs AFTER `editor.on("submit"/"cancel", ...)` registration
-  // so the dynamic imports here cannot orphan a fast-arriving submit
-  // event (see the comment above the `slotRows` declaration).
-  if (typeof editor.setFooterLines === "function") {
-    const { FooterAggregator } = await import("./ui/status/footer-aggregator.ts")
-    const { TuiDiagnosticSurface } = await import("./ui/status/diagnostic-surface.ts")
-    const { getDiagnosticBus } = await import("@minimal-agent/core/host/diagnostics")
-
-    const aggregator = new FooterAggregator(
-      (lines) => editor.setFooterLines?.(lines),
-      // setDecoration is unused by the diagnostic surface (header
-      // band stays owned by the queue display); the plugin sink's
-      // setDecorationLines passthrough still works for any slot
-      // that requests `position: "header"` (the scheduler falls
-      // back to footer with a one-time notice; future cuts can
-      // route real header slots here).
-      (lines) => editor.setDecorationLines?.(lines),
-    )
-
-    tuiDiagnosticSurface = new TuiDiagnosticSurface()
-    tuiDiagnosticSurface.bindSink(aggregator.diagnosticSink())
-    tuiDiagnosticSurface.attach(getDiagnosticBus())
-
-    if (slotRows.length > 0) {
-      const { LiveAreaScheduler } = await import("./ui/status/live-area-scheduler.ts")
-      liveAreaScheduler = new LiveAreaScheduler(
-        slotRows as ResolvedLiveAreaSlot[],
-        aggregator.pluginSink(),
-        {
-          // Loader's event bus drives `refreshOn` slot events
-          // (e.g. `quota.headersReceived` from `client.ts`).
-          bus: loader?.bus(),
-          // Same frozen AgentContext the loader threads through every
-          // other plugin context. Live-area slots see `ctx.agent` with
-          // the SAME values as a TUI handler in the same session.
-          agent: loader?.agentContext(),
-          // Per-plugin capability host resolver, so a live-area slot's
-          // `ctx.host` carries exactly the namespaces THAT plugin declared
-          // (deny-by-default). Lets `quota-status` read the provider + token
-          // snapshot via `ctx.host.sessionInfo` without importing `src/`.
-          ...(loader ? { hostFor: (id: string) => loader.capabilityHostFor(id) } : {}),
-          // Singleton diagnostic bus picks up the scheduler's own
-          // timeout / failure / recovery events. Tests inject an
-          // isolated bus; production defaults to the singleton.
-          // (Left implicit so the default kicks in.)
-        },
-      )
-      liveAreaScheduler.start()
-    }
-  }
+  // Footer band: diagnostics, the jobs line and plugin slots
+  // (`ui/status/footer-band.ts`). Set up AFTER `editor.on("submit")`, so its
+  // dynamic imports cannot orphan a fast submit (see `slotRows` above).
+  const footerBand = await attachFooterBand(editor, loader, slotRows)
+  liveAreaScheduler = footerBand.scheduler
+  tuiDiagnosticSurface = footerBand.surface
 
   // Terminal-resize handling. Without this, after a terminal shrink the
   // footer band + queued-message decoration rows keep their old (now
@@ -915,6 +746,8 @@ export async function runReplLiveArea(
   process.stdout.on("resize", onTerminalResize)
 
   try {
+    // The jobs footer timer starts here, so the `finally` below always stops it.
+    jobsUi.setFooterSink(footerBand.setJobsLines)
     while (!cancelled) {
       // While a compact job runs, start nothing: wait for a wake or the job end.
       if (queue.length === 0 || compact.gate.active()) {
@@ -1334,7 +1167,7 @@ export async function runReplLiveArea(
         running = false
         // Close any open queue-nav overlay : the next turn's queue (if
         // any) starts in the plain display, never with a stale selection.
-        queueNavIndex = null
+        queueNav.close()
         renderDecoration()
         turnStatus.clear()
         // Flush the PluginStream on EVERY turn-exit path (B-104). Previously
@@ -1478,6 +1311,7 @@ export async function runReplLiveArea(
     disposeExitGuard()
     liveAreaScheduler?.stop()
     tuiDiagnosticSurface?.detach()
+    jobsUi.dispose()
     statusRenderer?.stop()
     editor.stop()
     compositor.unmount()

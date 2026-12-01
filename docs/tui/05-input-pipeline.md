@@ -124,6 +124,10 @@ Rules: the key is `code 120` with ctrl and no alt or shift. Lock bits are ignore
 
 Until a capture handler claims it, Ctrl+X is a no-op in the editor: no insert, no newline, no submit. Inside a bracketed paste, `\x18` is dropped by the paste sanitizer like any C0 control, and is never a key (`src/editor/key-dispatch.ctrl-x-noop.test.ts`).
 
+The capture step is in `src/editor/key-dispatch.ts` (`claimChord`). A letter chord with no editor action (all but `BOUND_CHORDS` in `src/editor/key-dispatch.ts`: Ctrl+A/C/D/E/K/R/U/V/W and Alt+B/F/M) goes to the capture stack under its chord name, on a press only, and is then dropped, claimed or not. It runs in the byte path before the overlay swallow of control bytes, in the meta-prefix path (`\x1b<letter>`), and in the CSI-u and modifyOtherKeys path. Up and Down go to the capture stack before queue navigation and the `editor.key` hook. While a modal overlay owns the input line, printables and Backspace also go to the capture stack first, so a host overlay (`/jobs`) can push a capture.
+
+The live jobs UI (`src/jobs/live-jobs-ui.ts`) pushes the `host:promote` capture only while a promotable call runs or focus mode is open. One promotable call: the key promotes it. Two or more: the first press opens focus mode (Up and Down move the `›` marker, the key promotes the focused call, Esc and EscapeEscape close it). Enter and typed letters still reach the editor.
+
 ## Stage 4: `editor.key` hook chain
 
 The plugin facade. Subscribed via a plugin's manifest:

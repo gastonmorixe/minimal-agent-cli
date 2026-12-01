@@ -1,8 +1,9 @@
 /**
- * Ctrl+X is a named key in the codec (`parseChordKey`), but no handler is
- * bound to it yet (phase 4 wires the promote key later). Until then it must
- * stay a silent no-op in the editor in all three encodings: no insert, no
- * newline, no submit, no `editor.key` event, no queue-nav call. The rows
+ * Ctrl+X with no capture claim (no promotable call runs, so the promote
+ * capture of `jobs/live-jobs-ui.ts` is not on the stack) must stay a silent
+ * no-op in the editor in all three encodings: no insert, no newline, no
+ * submit, no `editor.key` event, no queue-nav call. The promote behavior is
+ * in `key-dispatch.promote.test.ts`. The rows
  * below also pin the neighbours that the key work must not break: Enter, bare
  * LF, Shift+Enter, Alt+Enter, Ctrl+C, Esc and bracketed paste.
  */
@@ -56,7 +57,7 @@ function harness(opts: { nowFn?: () => number } = {}) {
   return { ...h, hookKeys, navKeys, submits, quits }
 }
 
-describe("Ctrl+X is a no-op in the editor (no handler bound)", () => {
+describe("Ctrl+X is a no-op in the editor (no capture claims it)", () => {
   it.each(CTRL_X_FORMS)("%s: no insert, no newline, no submit", (_name, bytes) => {
     const h = harness()
     h.stdin.send(bytes)

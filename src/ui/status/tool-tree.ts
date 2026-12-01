@@ -372,7 +372,22 @@ function hintForms(label: string | null | undefined): readonly string[] {
 
 /** True when the row of `item` may show the promote hint. */
 function wantsHint(item: Item, input: ToolTreeInput): boolean {
+  if (input.snapshot.focusId !== undefined) return false
   return item.call.promotable === true && item.call.state === "running" && !input.paused
+}
+
+/** The marker of the focused row in focus mode (PROPOSAL 10.2). One cell. */
+export const FOCUS_MARKER = "›"
+
+/** True while focus mode is open and not paused. */
+function inFocusMode(input: ToolTreeInput): boolean {
+  return input.snapshot.focusId !== undefined && !input.paused
+}
+
+/** The keys of focus mode in the header: ` · ↑↓ · ctrl+x bg · esc`. */
+function focusKeys(input: ToolTreeInput): string {
+  const label = input.promoteLabel?.trim()
+  return label ? ` · ↑↓ · ${label} bg · esc` : " · ↑↓ · esc"
 }
 
 /** The cells that the target of a row keeps before the hint takes room. */
@@ -395,7 +410,8 @@ function headerRow(input: ToolTreeInput, items: readonly Item[]): string {
     ? blinkDot(HEADER_PHASE, input.now, first.look, input.fade === true)
     : dimDot(DOT_OFF)
   const wait = queued.length > 0 ? ansiStyle.dim(` · ${queued.length} queued`) : ""
-  return `${dot} Running ${toolsWord(running.length)}${wait}${time}`
+  const keys = inFocusMode(input) ? ansiStyle.dim(focusKeys(input)) : ""
+  return `${dot} Running ${toolsWord(running.length)}${wait}${time}${keys}`
 }
 
 /**
@@ -484,7 +500,9 @@ function callRows(
   const iconW = Math.max(1, ...items.map((item) => effectiveDisplayWidth(item.look.icon)))
   const names = items.map((item) => cutEnd(item.call.name, NAME_MAX_CELLS))
   const nameW = Math.max(1, ...names.map((name) => effectiveDisplayWidth(name)))
-  const prefix = 2 + 2 + iconW + 1 + nameW + 2
+  // Focus mode adds one fixed marker cell and a space to every row.
+  const focus = inFocusMode(input) ? input.snapshot.focusId : undefined
+  const prefix = 2 + 2 + iconW + 1 + nameW + 2 + (focus !== undefined ? 2 : 0)
   const headerMs = headerTimeMs(input)
   const plans = items.map((item, idx): RowPlan => {
     const last = lastIsFinal && idx === items.length - 1
@@ -512,8 +530,9 @@ function callRows(
     // The hint column is fixed: every row keeps it, blank or not.
     const room = Math.max(0, budget - prefix - timeW - hint.length)
     const target = cutMiddle(item.target, room)
+    const mark = focus === undefined ? "" : `${item.call.id === focus ? FOCUS_MARKER : " "} `
     const left =
-      `${tree} ${dotOf(item, input)} ${item.look.paint(item.look.icon)}${iconPad} ` +
+      `${tree} ${mark}${dotOf(item, input)} ${item.look.paint(item.look.icon)}${iconPad} ` +
       `${item.look.paint(name)}${namePad}  ${target}`
     if (!time && !own) return left
     const gap = Math.max(
@@ -590,6 +609,7 @@ export function renderToolTree(input: ToolTreeInput): string[] {
   const runningItems = running.map((call) => itemOf(call, input))
   const queuedItems = queued.map((call) => itemOf(call, input))
   const only = runningItems[0]
+  if (inFocusMode(input)) return focusTree(input, runningItems, budget)
   if (running.length === 1 && queued.length === 0 && only) {
     return [singleRow(input, only, budget)]
   }
@@ -610,4 +630,23 @@ export function renderToolTree(input: ToolTreeInput): string[] {
     if (used <= lines || limit <= 1) return [header, ...rows, ...side]
     limit -= 1
   }
+}
+
+/**
+ * The tree in focus mode (PROPOSAL 10.2): the header with the keys, then one
+ * row for each running call, never the side-by-side row, so the focused call
+ * always shows the marker. Queued calls show only as the header count. When
+ * the rows do not fit, a window of rows that holds the focused row shows.
+ */
+function focusTree(input: ToolTreeInput, items: readonly Item[], budget: number): string[] {
+  const header = headerRow(input, items)
+  const lines = Math.max(1, Math.min(MAX_TREE_ROWS, lineBudget(input.rows) - 1))
+  const rows = callRows(input, items, true, budget)
+  if (rows.length <= lines) return [header, ...rows]
+  const at = Math.max(
+    0,
+    items.findIndex((item) => item.call.id === input.snapshot.focusId),
+  )
+  const start = Math.max(0, Math.min(at - Math.floor(lines / 2), rows.length - lines))
+  return [header, ...rows.slice(start, start + lines)]
 }

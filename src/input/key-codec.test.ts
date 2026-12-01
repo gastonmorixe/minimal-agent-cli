@@ -121,6 +121,24 @@ describe("parseChordKey: other chords", () => {
     expect(parseChordKey("")).toBeNull()
   })
 
+  it("does not name a chord with a Super, Hyper or Meta bit (Cmd+Ctrl+X is not Ctrl+X)", () => {
+    // The wire value is 1 + bits: Super 8, Hyper 16, Meta 32.
+    for (const mods of [13, 21, 37, 11, 19, 35]) {
+      expect(parseChordKey(`\x1b[120;${mods}u`)).toBeNull()
+      expect(parseChordKey(`\x1b[27;${mods};120~`)).toBeNull()
+    }
+  })
+
+  it("still names the chord when a lock bit rides with a Super bit off", () => {
+    // CapsLock 64 and NumLock 128 are masked out, then nothing else is left.
+    for (const mods of [5, 69, 133, 197]) {
+      expect(parseChordKey(`\x1b[120;${mods}u`)).toEqual({ ...CTRL_X, eventType: 1 })
+    }
+    // A Super bit with a lock bit is still not a chord.
+    expect(parseChordKey("\x1b[120;77u")).toBeNull()
+    expect(parseChordKey("\x1b[120;141u")).toBeNull()
+  })
+
   it("names a chord with a canonical key name", () => {
     expect(chordName("ctrl", "x")).toBe("Ctrl+X")
     expect(chordName("alt", "y")).toBe("Alt+Y")

@@ -97,6 +97,12 @@ export type ChordKey = {
  */
 const LEGACY_CTRL_ALIASES: ReadonlySet<number> = new Set([0x08, 0x09, 0x0a, 0x0d])
 
+/** The kitty modifier bits of CapsLock (64) and NumLock (128). They never change a chord. */
+const LOCK_BITS = 0b1100_0000
+
+/** The kitty modifier bits that a chord may carry: Shift (1), Alt (2) and Ctrl (4). */
+const CHORD_BITS = 0b111
+
 /** The canonical key name of a chord, for example `Ctrl+X` or `Alt+Y`. */
 export function chordName(modifier: ChordModifier, letter: string): string {
   return `${modifier === "ctrl" ? "Ctrl" : "Alt"}+${letter.toUpperCase()}`
@@ -118,11 +124,12 @@ export function chordName(modifier: ChordModifier, letter: string): string {
  * `\x1b[27;3;120~`.
  *
  * Returns `null` for anything else: a unit with more than one modifier
- * (Ctrl+Shift, Ctrl+Alt), Shift+letter, plain text, an upper-case or
- * non-letter code, and the four control bytes that are another key
- * (Backspace, Tab, LF, CR, see {@link LEGACY_CTRL_ALIASES}). The input is one
- * unit: a byte, `ESC` + letter, or one whole CSI sequence. The function never
- * splits a stream.
+ * (Ctrl+Shift, Ctrl+Alt), a unit with a Super, Hyper or Meta bit (Cmd+Ctrl+X
+ * is not Ctrl+X), Shift+letter, plain text, an upper-case or non-letter code,
+ * and the four control bytes that are another key (Backspace, Tab, LF, CR,
+ * see {@link LEGACY_CTRL_ALIASES}). The lock bits (CapsLock, NumLock) never
+ * count. The input is one unit: a byte, `ESC` + letter, or one whole CSI
+ * sequence. The function never splits a stream.
  */
 export function parseChordKey(seq: string): ChordKey | null {
   if (seq.length === 1) {
@@ -138,6 +145,7 @@ export function parseChordKey(seq: string): ChordKey | null {
   if (!seq.startsWith("\x1b[")) return null
   const key = parseCsiUKey(seq) ?? parseXtermOtherKey(seq)
   if (!key || key.code < 97 || key.code > 122) return null
+  if (((key.modifiers - 1) & ~LOCK_BITS & ~CHORD_BITS) !== 0) return null
   if (hasModifier(key.modifiers, 0)) return null
   const ctrl = hasModifier(key.modifiers, 2)
   const alt = hasModifier(key.modifiers, 1)

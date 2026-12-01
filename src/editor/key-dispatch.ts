@@ -18,19 +18,22 @@ import type { EscapeHatch, FsmInput, FsmState } from "../bus/abort-quit-fsm.ts"
 import type { EditorBuffer } from "../input/editor-buffer.ts"
 import type { InputCaptureStack } from "../input/input-capture-stack.ts"
 import {
+  chordName,
   findCsiEnd,
   hasModifier,
   isPrintableChar,
   isTypableKeyCode,
+  parseChordKey,
   parseCsiUKey,
   parseXtermOtherKey,
   trailingPrefixLength,
 } from "../input/key-codec.ts"
 
 import { stripEscapeSequences } from "../input/strip-escapes.ts"
-import type { PasteHookRegistry, PasteSource } from "../paste/paste-hooks.ts"
+import type { PasteHookRegistry } from "../paste/paste-hooks.ts"
 import { AsyncPasteRunner } from "./async-paste-runner.ts"
 import { PasteAssembler } from "./paste-assembler.ts"
+import { clipboardPaste, insertLiteral, insertPasted } from "./paste-insert.ts"
 import { BRACKETED_PASTE_START } from "./types.ts"
 
 /**
@@ -117,6 +120,21 @@ export const PASTE_IDLE_TIMEOUT_MS = 3000
  * the first auto-repeat after the last char is gone does not clear the mode.
  */
 export const HOLD_GUARD_MS = 600
+
+/**
+ * The letter chords that the dispatcher handles itself: the byte branches in
+ * `consumePending`, the meta-prefix cases in `consumeEscape` and the Ctrl
+ * switch in `parseModifiedKeySequence`. Keep this set next to them. Every
+ * other Ctrl or Alt letter chord (for example Ctrl+X, the default promote
+ * key) goes to the capture stack under its `chordName` and never edits the
+ * buffer (`claimChord`). Ctrl+R and Ctrl+V have a byte branch only. As CSI-u
+ * or modifyOtherKeys they were dropped before the capture step and still
+ * are: a bound chord never reaches the capture stack in any encoding.
+ */
+export const BOUND_CHORDS: ReadonlySet<string> = new Set([
+  ...["Ctrl+A", "Ctrl+C", "Ctrl+D", "Ctrl+E", "Ctrl+K", "Ctrl+R", "Ctrl+U", "Ctrl+V", "Ctrl+W"],
+  ...["Alt+B", "Alt+F", "Alt+M"],
+])
 
 /** Options for {@link EditorKeyDispatcher}. */
 export interface KeyDispatchOptions {
@@ -214,7 +232,7 @@ export class EditorKeyDispatcher {
     this.asyncPaste = new AsyncPasteRunner({
       isStarted: () => host.isStarted(),
       insertAndRepaint: (text) => {
-        this.insertLiteral(text)
+        insertLiteral(host.buf, text)
         host.repaint()
       },
     })
@@ -365,7 +383,7 @@ export class EditorKeyDispatcher {
       .warn("paste.unterminated", "The paste had no end marker; it went in as plain text", {
         bytes,
       })
-    this.insertLiteral(text)
+    insertLiteral(this.host.buf, text)
     if (this.host.isStarted()) this.host.repaint()
   }
 
@@ -573,6 +591,10 @@ export class EditorKeyDispatcher {
       if (codePoint === undefined) return
       const char = String.fromCodePoint(codePoint)
       this.pending = this.pending.slice(char.length)
+      // The capture step (promote key, PROPOSAL 10.1): an unbound chord goes
+      // to the capture stack, before the overlay swallow below. It never
+      // inserts, claimed or not.
+      if (this.claimChord(char)) continue
 
       // Modal-owned routing: while a command overlay owns the input line,
       // printable characters and Backspace must NOT mutate the (hidden)
@@ -583,20 +605,20 @@ export class EditorKeyDispatcher {
       // handlers below, which already route through `dispatchKeyHook`.
       if (host.isOverlayOwned()) {
         if (char === "\x7f" || char === "\x08") {
-          host.dispatchKeyHook("Backspace")
+          this.overlayKey("Backspace")
           continue
         }
         if (isPrintableChar(char)) {
           // Greedy run so a paste burst is one dispatch per char (cheap; the
           // overlay's draft append is O(1)). Each char is its own key event.
-          host.dispatchKeyHook(char)
+          this.overlayKey(char)
           while (this.pending.length > 0 && !this.pending.startsWith("\x1b")) {
             const cp = this.pending.codePointAt(0)
             if (cp === undefined) break
             const ch = String.fromCodePoint(cp)
             if (!isPrintableChar(ch)) break
             this.pending = this.pending.slice(ch.length)
-            host.dispatchKeyHook(ch)
+            this.overlayKey(ch)
           }
           continue
         }
@@ -736,7 +758,7 @@ export class EditorKeyDispatcher {
         // a bracketed paste, handled elsewhere); Ctrl+V is the in-process
         // shortcut. See `clipboardPaste` for the order. With nothing to
         // paste, swallow silently rather than inserting a raw `\x16` byte.
-        if (this.clipboardPaste()) dirty = true
+        if (clipboardPaste(this.host, this.asyncPaste)) dirty = true
         continue
       }
       if (char === "\x1c") {
@@ -801,6 +823,31 @@ export class EditorKeyDispatcher {
       return
     }
     if (dirty) host.repaint()
+  }
+
+  /**
+   * One key while a modal overlay owns the input line: the capture stack
+   * first (a host overlay such as `/jobs` pushes a capture), then the
+   * `editor.key` hook chain (plugin overlays).
+   */
+  private overlayKey(key: string): void {
+    if (this.host.captureStack.dispatch(key)) return
+    this.host.dispatchKeyHook(key)
+  }
+
+  /**
+   * The capture step of a letter chord with no editor action (see
+   * {@link BOUND_CHORDS}). Offers a press to the capture stack under its
+   * chord name (`Ctrl+X`). True when `seq` is such a chord: the caller drops
+   * it, claimed or not. Repeat and release never reach the stack.
+   */
+  private claimChord(seq: string): boolean {
+    const chord = parseChordKey(seq)
+    if (chord === null) return false
+    const name = chordName(chord.modifier, chord.letter)
+    if (BOUND_CHORDS.has(name)) return false
+    if (chord.eventType === 1) this.host.captureStack.dispatch(name)
+    return true
   }
 
   /**
@@ -888,6 +935,7 @@ export class EditorKeyDispatcher {
           // overlay / single-item dequeue / move selection up). It only
           // claims when a turn has a queue and the cursor is at the top
           // of an empty prompt; otherwise it passes through.
+          if (host.captureStack.dispatch("ArrowUp")) return "changed"
           if (host.tryQueueNav("ArrowUp")) return "changed"
           // Plugins (notably `history`) can intercept ↑. The hook may
           // halt + replace the buffer; otherwise we fall through to the
@@ -895,6 +943,7 @@ export class EditorKeyDispatcher {
           if (host.dispatchKeyHook("ArrowUp")) return "changed"
           return host.moveUpVisual() ? "changed" : "ignore"
         case "\x1b[B":
+          if (host.captureStack.dispatch("ArrowDown")) return "changed"
           if (host.tryQueueNav("ArrowDown")) return "changed"
           if (host.dispatchKeyHook("ArrowDown")) return "changed"
           return host.moveDownVisual() ? "changed" : "ignore"
@@ -929,6 +978,7 @@ export class EditorKeyDispatcher {
 
     const seq = input.slice(0, 2)
     this.pending = input.slice(2)
+    if (this.claimChord(seq)) return "ignore"
     switch (seq) {
       case "\x1b\r":
       case "\x1b\n":
@@ -962,6 +1012,7 @@ export class EditorKeyDispatcher {
     const key = parseCsiUKey(seq) ?? parseXtermOtherKey(seq)
     if (!key) return null
     if (key.eventType !== 1) return "ignore"
+    if (this.claimChord(seq)) return "ignore"
 
     const { code, modifiers, text } = key
     const shift = hasModifier(modifiers, 0)
@@ -1181,7 +1232,7 @@ export class EditorKeyDispatcher {
   private insertTyped(text: string): "changed" {
     const { host } = this
     if (host.isOverlayOwned()) {
-      for (const ch of text) host.dispatchKeyHook(ch)
+      for (const ch of text) this.overlayKey(ch)
       return "changed"
     }
     if (!text.includes("/") && !text.includes("$")) {
@@ -1211,7 +1262,7 @@ export class EditorKeyDispatcher {
     const { done, rest, spill } = this.assembler.push(this.pending)
     this.pending = ""
     // Over the size cap: the text goes in now as literal text (never dropped).
-    let changed = spill.length > 0 && this.insertLiteral(spill)
+    let changed = spill.length > 0 && insertLiteral(this.host.buf, spill)
     if (!done) {
       this.armPasteIdleTimer()
       if (this.assembler.bytes === 0) return changed ? "status" : "none"
@@ -1229,8 +1280,8 @@ export class EditorKeyDispatcher {
     // whole paste in one frame.
     if (this.pasteStatusShown) changed = true
     this.clearPasteStatus()
-    if (overflowed) changed = this.insertLiteral(text) || changed
-    else changed = this.insertPasted(text, "bracketed") || changed
+    if (overflowed) changed = insertLiteral(this.host.buf, text) || changed
+    else changed = insertPasted(this.host, this.asyncPaste, text, "bracketed") || changed
     const next = rest.indexOf(BRACKETED_PASTE_START)
     if (next === -1) {
       // A start marker split across reads: hold its first bytes (onData).
@@ -1254,77 +1305,7 @@ export class EditorKeyDispatcher {
    */
   private insertPasteTail(tail: string): boolean {
     if (tail.length === 0) return false
-    return this.insertLiteral(stripEscapeSequences(tail))
-  }
-
-  /**
-   * Run the paste chain on one whole paste. An `insert` replaces the text. A
-   * `defer` (J2) runs on the async runner only when the text is blank (the
-   * Ghostty image-only paste) and `allowDefer` is set; the blank text still
-   * goes in. With no outcome, the text goes in as sanitized literal text.
-   */
-  private insertPasted(text: string, source: PasteSource, allowDefer = true): boolean {
-    const hooks = this.host.pasteHooks()
-    const out = hooks.run(hooks.event(text, source))
-    if (out?.kind === "insert") return this.insertLiteral(out.text)
-    if (out?.kind === "defer" && allowDefer && !/\S/.test(text)) this.asyncPaste.run(out.run)
-    return this.insertLiteral(text)
-  }
-
-  /**
-   * Ctrl+V, in this order (W-2):
-   * 1. The chain on "" (source "clipboard"): a sync `insert` (the Linux sync
-   *    clipboard image) ends the flow. A `defer` is not run here.
-   * 2. The clipboard text. When it is not empty, the chain runs on it: an
-   *    `insert` wins, else the literal text. A `defer` is not run.
-   * 3. When the text is empty or null: the `defer` of step 1 (the media
-   *    hook's async clipboard image read) runs.
-   */
-  private clipboardPaste(): boolean {
-    const hooks = this.host.pasteHooks()
-    const first = hooks.run(hooks.event("", "clipboard"))
-    if (first?.kind === "insert") return this.insertLiteral(first.text)
-    const text = this.host.clipboardPasteText()
-    if (text != null && text.length > 0) return this.insertPasted(text, "clipboard", false)
-    if (first?.kind === "defer") this.asyncPaste.run(first.run)
-    return false
-  }
-
-  /**
-   * Insert text as typed literal text: printables and TAB, with CR, LF, CRLF
-   * and LFCR as one newline each. Control bytes (ESC, C0) are dropped.
-   */
-  private insertLiteral(text: string): boolean {
-    const buf = this.host.buf
-    let changed = false
-    let run = ""
-    const flush = () => {
-      if (!run) return
-      buf.insert(run)
-      run = ""
-      changed = true
-    }
-    for (let i = 0; i < text.length; ) {
-      const cp = text.codePointAt(i)
-      if (cp === undefined) break
-      const ch = String.fromCodePoint(cp)
-      i += ch.length
-      if (ch === "\r" || ch === "\n") {
-        flush()
-        if (i < text.length) {
-          const next = text[i]
-          if ((ch === "\r" && next === "\n") || (ch === "\n" && next === "\r")) {
-            i += 1
-          }
-        }
-        buf.newline()
-        changed = true
-        continue
-      }
-      if (ch === "\t" || isPrintableChar(ch)) run += ch
-    }
-    flush()
-    return changed
+    return insertLiteral(this.host.buf, stripEscapeSequences(tail))
   }
 }
 

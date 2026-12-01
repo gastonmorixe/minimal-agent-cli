@@ -35,6 +35,12 @@ export interface ResultRowInput {
   job: Pick<JobRowView, "id" | "tool" | "title" | "status" | "elapsedMs" | "delivered" | "detail">
   /** Terminal width. The row is at most `columns - 1` cells wide. */
   columns: number
+  /**
+   * Leave out the words about where the result went
+   * (`result sent to the agent`). The live host sets it while core has no delivery report yet, so
+   * the row only says that the job finished.
+   */
+  noDestination?: boolean
 }
 
 /**
@@ -72,7 +78,7 @@ export function renderResultRow(input: ResultRowInput): string {
   const title = cleanText(job.title)
   const outcome = describeOutcome(job)
   const time = job.status === "lost" ? "" : formatDuration(job.elapsedMs)
-  const where = destination(job)
+  const where = input.noDestination ? { full: "", short: "" } : destination(job)
   const tails = [
     [outcome, time, where.full],
     [outcome, time, where.short],
