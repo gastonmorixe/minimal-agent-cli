@@ -26,10 +26,17 @@
  * @module print-mode
  */
 
-import type { AgentEvent, StatusEvent } from "@minimal-agent/core/sdk/events"
+import type {
+  AgentEvent,
+  JobDeliveredEvent,
+  JobSettledEvent,
+  JobWaitEvent,
+  StatusEvent,
+} from "@minimal-agent/core/sdk/events"
 import { serializeEvent } from "@minimal-agent/core/sdk/events"
 import { errorEventText } from "./startup/core-text.ts"
 import { turnNoticePlainText } from "./startup/turn-notice-text.ts"
+import { formatDuration } from "./ui/format/time.ts"
 
 // ---------------------------------------------------------------------------
 // Output mode
@@ -194,11 +201,48 @@ export function renderHumanProgressLine(event: AgentEvent): string {
       return ""
     case "run_finished":
       return `· run ${event.outcome}`
+    case "tool_call_promoted":
+      return `· ${event.tool} moved to the background as ${event.jobId} (${event.trigger})`
+    case "job_settled":
+      return settledLine(event)
+    case "job_delivered":
+      return deliveredLine(event)
+    case "job_wait":
+      return waitLine(event)
+    case "job_pending":
+    case "job_hold":
+      // Idle-host signals (wake a run, show a held count). A headless run
+      // has no idle moment and no Esc hold, so they carry no progress here.
+      return ""
     default: {
       const _exhaustive: never = event
       return _exhaustive
     }
   }
+}
+
+/** `exit 1, 1m33s` for a settled job (the exit code only when the job has one). */
+function jobFacts(job: { exitCode?: number; durationMs: number }): string {
+  const exit = job.exitCode === undefined ? "" : `exit ${job.exitCode}, `
+  return `${exit}${formatDuration(job.durationMs)}`
+}
+
+/** One `human` progress line for a `job_settled` event. */
+function settledLine(event: JobSettledEvent): string {
+  const title = event.title.replace(/\s+/gu, " ").trim()
+  return `· job ${event.jobId} ${event.status}: ${title} (${jobFacts(event)})`
+}
+
+/** One `human` progress line for a `job_wait` event (a headless run waits for jobs). */
+function waitLine(event: JobWaitEvent): string {
+  const ids = event.running.join(", ")
+  return `· waiting for ${ids} (${formatDuration(event.waitedMs)}). Ctrl+C ends the wait.`
+}
+
+/** One `human` progress line for a `job_delivered` event. */
+function deliveredLine(event: JobDeliveredEvent): string {
+  const items = event.items.map((i) => `${i.jobId} ${i.status}${i.fitted ? " (cut)" : ""}`)
+  return `· job results to the model: ${items.join(", ")}`
 }
 
 /** One `human` progress line for a `status` event (a wait inside the run). */
@@ -233,4 +277,52 @@ function renderStatusLine(event: StatusEvent): string {
  */
 export function renderEvent(event: AgentEvent, mode: OutputMode): string {
   return mode === "json" ? renderJsonEvent(event) : renderHumanProgressLine(event)
+}
+
+// ---------------------------------------------------------------------------
+// Background job lines for the text route (`-p`, design 11.3)
+// ---------------------------------------------------------------------------
+
+/** The least gap between two `job_wait` lines on stderr (core sends one every 60 s). */
+export const JOB_WAIT_LINE_EVERY_MS = 10 * 60_000
+
+/**
+ * Build the `onEvent` hook of the text route (`-p`, no `--output-format`).
+ * It writes a plain stderr line for each background job event and nothing
+ * for any other event, so a run with no job provider writes no byte more
+ * than before. Stdout is never touched: the answer stays clean.
+ *
+ * - `tool_call_promoted`, `job_settled`, `job_delivered`: one line each.
+ * - `job_wait`: a line when the wait starts, then one per
+ *   {@link JOB_WAIT_LINE_EVERY_MS} of waiting (a new wait starts again).
+ * - `job_pending`, `job_hold`: no line. They are idle-host signals.
+ *
+ * `write` gets one line with no trailing newline.
+ */
+export function backgroundLineWriter(write: (line: string) => void): (event: AgentEvent) => void {
+  /** `waitedMs` of the last `job_wait` line written, or undefined before the first. */
+  let lastLine: number | undefined
+  /** `waitedMs` of the last `job_wait` event seen. It goes back when a new wait starts. */
+  let lastSeen = 0
+  return (event) => {
+    switch (event.type) {
+      case "tool_call_promoted":
+      case "job_settled":
+      case "job_delivered":
+        write(renderHumanProgressLine(event))
+        return
+      case "job_wait": {
+        const waited = event.waitedMs
+        const newWait = waited < lastSeen
+        lastSeen = waited
+        const due = lastLine === undefined || newWait || waited - lastLine >= JOB_WAIT_LINE_EVERY_MS
+        if (!due) return
+        lastLine = waited
+        write(renderHumanProgressLine(event))
+        return
+      }
+      default:
+        return
+    }
+  }
 }

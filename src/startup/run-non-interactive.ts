@@ -105,6 +105,7 @@ import {
   resultText,
   type SchemaOutcome,
 } from "../oneshot/result-line.ts"
+import { backgroundLineWriter } from "../print-mode.ts"
 import { enforceOutputSchema, PrintOutput, resolvePrintModeOptions } from "../print-output.ts"
 import type { ReplAgentLike } from "../repl.ts"
 import { applyTurnWillStart } from "../repl-editor-hooks.ts"
@@ -290,7 +291,10 @@ export interface RunNonInteractivePromptInput {
    * (`ch:"event"` and `ch:"diag"`) instead of bare events.
    */
   readonly diagnostics?: boolean
-  /** Where the guard's failure note goes. Defaults to `process.stderr`. */
+  /**
+   * Where the guard's failure note and the text route's background job
+   * lines go. Defaults to `process.stderr`.
+   */
   readonly stderr?: (chunk: string) => void
   /**
    * `--output-format open-responses`: the request had `stream: true`, so
@@ -784,6 +788,12 @@ export async function runNonInteractivePrompt(input: RunNonInteractivePromptInpu
     stdoutIsTTY,
     ...(outputSchema !== undefined ? { outputSchema } : {}),
   })
+  const writeStderrLine = (line: string): void => {
+    if (line.length === 0) return
+    const chunk = `${line}\n`
+    if (input.stderr !== undefined) input.stderr(chunk)
+    else process.stderr.write(chunk)
+  }
   const printOut = new PrintOutput(printOpts, {
     stdout: process.stdout,
     stderr: process.stderr,
@@ -818,10 +828,12 @@ export async function runNonInteractivePrompt(input: RunNonInteractivePromptInpu
       if (input.oneShotRunOptions !== undefined) {
         armOneShotRun(agentCoreOf(agent), input.oneShotRunOptions)
       }
-      const gen = agent.run(
-        prompt,
-        turnContext.length > 0 ? { additionalContext: [...turnContext] } : undefined,
-      )
+      const gen = agent.run(prompt, {
+        ...(turnContext.length > 0 ? { additionalContext: [...turnContext] } : {}),
+        // Background job events become stderr lines (design 11.3). Any other
+        // event writes nothing, so a run with no job provider is unchanged.
+        onEvent: backgroundLineWriter(writeStderrLine),
+      })
       while (true) {
         const { done, value } = await gen.next()
         if (done) break

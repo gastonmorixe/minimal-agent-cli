@@ -68,6 +68,10 @@ describe("turn.willStart entries pass through unchanged", () => {
     } finally {
       ;(process.stdout as unknown as { write: typeof orig }).write = orig
     }
-    expect(runs).toEqual([{ prompt: "go", opts: { additionalContext: ENTRIES } }])
+    // The text route also passes an `onEvent` hook (background job lines), so
+    // compare the context the entries came through in, not the whole opts.
+    expect(runs.map((r) => r.prompt)).toEqual(["go"])
+    const opts = (runs[0] as { opts: { additionalContext?: unknown } }).opts
+    expect(opts.additionalContext).toEqual(ENTRIES)
   })
 })

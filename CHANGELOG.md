@@ -21,6 +21,13 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Added
 
+- The six background job events of core (`tool_call_promoted`,
+  `job_settled`, `job_pending`, `job_delivered`, `job_hold`, `job_wait`) in
+  the non-interactive routes. Text (`-p`) writes one plain stderr line for a
+  promote, a settle, a delivery and a wait (`job_wait` at the start and then
+  every 10 min). Stdout stays the answer. `--output-format stream-json`
+  passes all six as lines with the usual envelope. `json` passes none. A run
+  with no job provider gets none of them, so its output is unchanged.
 - A compiled darwin binary embeds the computer-use helper of
   `ma-computer-use-plugin` (`scripts/computer-use-helper.ts`). `compile.ts`
   builds it with `xcrun swiftc` from `native/Sources` into
