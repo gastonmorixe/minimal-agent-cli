@@ -17,6 +17,7 @@ import { displayWidth } from "@minimal-agent/core/plugin-api/utils/term-width"
 
 import {
   buildQueueDecorationLines,
+  QUEUE_HEADER_GLYPH,
   QUEUE_ITEM_SEPARATOR,
   QUEUE_MAX_VISIBLE_ITEMS,
   QUEUE_PREVIEW_W,
@@ -33,45 +34,45 @@ describe("buildQueueDecorationLines", () => {
   it("single entry: header + closing ╰ on the one item row", () => {
     const lines = buildQueueDecorationLines(["only one"])
     expect(lines.length).toBe(2)
-    expect(noAnsi(lines[0])).toBe("  ⏳ queued · 1  ·  ↑ edit")
-    expect(noAnsi(lines[1])).toBe("  ╰  1 ▸ only one")
+    expect(noAnsi(lines[0])).toBe("  ⧗ queued · 1  ·  ↑ edit")
+    expect(noAnsi(lines[1])).toBe("  ╰ 1 ▸ only one")
   })
 
   it("two entries: first row ┊, second row ╰ (last item closes)", () => {
     const lines = buildQueueDecorationLines(["first", "second"])
     expect(lines.length).toBe(3)
-    expect(noAnsi(lines[0])).toBe("  ⏳ queued · 2  ·  ↑ edit")
-    expect(noAnsi(lines[1])).toBe("  ┊  1 ▸ first")
-    expect(noAnsi(lines[2])).toBe("  ╰  2 ▸ second")
+    expect(noAnsi(lines[0])).toBe("  ⧗ queued · 2  ·  ↑ edit")
+    expect(noAnsi(lines[1])).toBe("  ┊ 1 ▸ first")
+    expect(noAnsi(lines[2])).toBe("  ╰ 2 ▸ second")
   })
 
   it("three entries: three numbered rows, last is ╰ (well within cap)", () => {
     const lines = buildQueueDecorationLines(["a", "b", "c"])
     expect(lines.length).toBe(4)
-    expect(noAnsi(lines[0])).toBe("  ⏳ queued · 3  ·  ↑ edit")
-    expect(noAnsi(lines[1])).toBe("  ┊  1 ▸ a")
-    expect(noAnsi(lines[2])).toBe("  ┊  2 ▸ b")
-    expect(noAnsi(lines[3])).toBe("  ╰  3 ▸ c")
+    expect(noAnsi(lines[0])).toBe("  ⧗ queued · 3  ·  ↑ edit")
+    expect(noAnsi(lines[1])).toBe("  ┊ 1 ▸ a")
+    expect(noAnsi(lines[2])).toBe("  ┊ 2 ▸ b")
+    expect(noAnsi(lines[3])).toBe("  ╰ 3 ▸ c")
   })
 
   it("ten entries exactly at the cap: ten numbered rows, last is ╰", () => {
     const queue = Array.from({ length: 10 }, (_, i) => `item-${i + 1}`)
     const lines = buildQueueDecorationLines(queue)
     expect(lines.length).toBe(11) // header + 10 items, no overflow tail
-    expect(noAnsi(lines[0])).toBe("  ⏳ queued · 10  ·  ↑ edit")
-    expect(noAnsi(lines[1])).toBe("  ┊  1 ▸ item-1")
-    expect(noAnsi(lines[9])).toBe("  ┊  9 ▸ item-9")
-    expect(noAnsi(lines[10])).toBe("  ╰  10 ▸ item-10")
+    expect(noAnsi(lines[0])).toBe("  ⧗ queued · 10  ·  ↑ edit")
+    expect(noAnsi(lines[1])).toBe("  ┊ 1 ▸ item-1")
+    expect(noAnsi(lines[9])).toBe("  ┊ 9 ▸ item-9")
+    expect(noAnsi(lines[10])).toBe("  ╰ 10 ▸ item-10")
   })
 
   it("overflow (>10): ten ┊ item rows, tail carries ╰ ... and N more", () => {
     const queue = Array.from({ length: 12 }, (_, i) => `item-${i + 1}`)
     const lines = buildQueueDecorationLines(queue)
     expect(lines.length).toBe(12) // header + 10 items + elision tail
-    expect(noAnsi(lines[0])).toBe("  ⏳ queued · 12  ·  ↑ edit")
-    expect(noAnsi(lines[1])).toBe("  ┊  1 ▸ item-1")
-    expect(noAnsi(lines[10])).toBe("  ┊  10 ▸ item-10")
-    expect(noAnsi(lines[11])).toBe("  ╰  ... and 2 more")
+    expect(noAnsi(lines[0])).toBe("  ⧗ queued · 12  ·  ↑ edit")
+    expect(noAnsi(lines[1])).toBe("  ┊ 1 ▸ item-1")
+    expect(noAnsi(lines[10])).toBe("  ┊ 10 ▸ item-10")
+    expect(noAnsi(lines[11])).toBe("  ╰ ... and 2 more")
   })
 
   it("FIFO order: first queued is row 1", () => {
@@ -82,40 +83,56 @@ describe("buildQueueDecorationLines", () => {
 
   it("collapses internal whitespace in preview", () => {
     const lines = buildQueueDecorationLines(["multi\n   line   text"])
-    expect(noAnsi(lines[1])).toBe("  ╰  1 ▸ multi line text")
+    expect(noAnsi(lines[1])).toBe("  ╰ 1 ▸ multi line text")
   })
 
   it("trims leading/trailing whitespace in preview", () => {
     const lines = buildQueueDecorationLines(["   padded   "])
-    expect(noAnsi(lines[1])).toBe("  ╰  1 ▸ padded")
+    expect(noAnsi(lines[1])).toBe("  ╰ 1 ▸ padded")
   })
 
   it("truncates long previews with (+Nch) hint, preserves prefix", () => {
     const long = "x".repeat(120)
     const item = noAnsi(buildQueueDecorationLines([long])[1])
-    expect(item.startsWith("  ╰  1 ▸ ")).toBe(true)
+    expect(item.startsWith("  ╰ 1 ▸ ")).toBe(true)
     expect(item).toContain("(+")
     expect(item).toContain("ch)")
     // The preview itself is at most QUEUE_PREVIEW_W cells (truncation
     // happens BEFORE the hint suffix, so the body proper fits the cap).
-    const body = item.slice("  ╰  1 ▸ ".length)
+    const body = item.slice("  ╰ 1 ▸ ".length)
     const hintIdx = body.lastIndexOf("(+")
     const previewBody = body.slice(0, body.lastIndexOf("...(", hintIdx))
     expect(displayWidth(previewBody) <= QUEUE_PREVIEW_W).toBe(true)
   })
 
-  it("item-row prefix: 2 spaces + glyph + 2 spaces + num + space + ▸ + space", () => {
-    // The two-space gap after the 1-cell `┊` / `╰` glyph is deliberate:
-    // it compensates for the header's `⏳` rendering as 2 cells in
-    // iTerm / WezTerm / most modern terminals, even though the
-    // codebase's `displayWidth` (term-width.ts) currently scores it
-    // at 1 cell. The byte tests above already pin the visible shape;
-    // this case just locks the prefix length so future "simplify the
-    // padding" edits trigger a test failure rather than silently
-    // re-introducing the alignment bug the May 2026 fix addressed.
-    const item = noAnsi(buildQueueDecorationLines(["x"])[1])
-    expect(item.startsWith("  ╰  1 ▸ ")).toBe(true)
-    expect(item).toBe("  ╰  1 ▸ x")
+  it("header glyph is U+29D7 BLACK HOURGLASS (1-cell, non-emoji) and every row aligns on column 4", () => {
+    expect(QUEUE_HEADER_GLYPH).toBe("⧗")
+    expect(QUEUE_HEADER_GLYPH.codePointAt(0)).toBe(0x29d7)
+    expect(displayWidth(QUEUE_HEADER_GLYPH)).toBe(1)
+    expect(/\p{Emoji}/u.test(QUEUE_HEADER_GLYPH)).toBe(false)
+
+    // Plain block: header label, item ordinal, and overflow tail all start at cell 4.
+    const plain = buildQueueDecorationLines(
+      Array.from({ length: 12 }, (_, i) => `item-${i + 1}`),
+    ).map(noAnsi)
+    expect(displayWidth(plain[0].slice(0, plain[0].indexOf("queued")))).toBe(4)
+    expect(displayWidth(plain[1].slice(0, plain[1].indexOf("1 ▸")))).toBe(4)
+    expect(displayWidth(plain[11].slice(0, plain[11].indexOf("...")))).toBe(4)
+
+    // Nav block: header, top elision, item, selected row, bottom elision, and hint start at cell 4.
+    const nav = buildQueueDecorationLines(
+      Array.from({ length: 30 }, (_, i) => `item-${i + 1}`),
+      { selectedIndex: 15 },
+    ).map(noAnsi)
+    expect(displayWidth(nav[0].slice(0, nav[0].indexOf("queued")))).toBe(4)
+    expect(displayWidth(nav[1].slice(0, nav[1].indexOf("↑")))).toBe(4)
+    expect(displayWidth(nav[2].slice(0, nav[2].indexOf("11 ▸")))).toBe(4)
+    const selRow = nav.find((l) => l.includes("▌"))!
+    expect(displayWidth(selRow.slice(0, selRow.indexOf("16 ▸")))).toBe(4)
+    const downElision = nav[nav.length - 2]
+    expect(displayWidth(downElision.slice(0, downElision.indexOf("↓")))).toBe(4)
+    const hintRow = nav[nav.length - 1]
+    expect(displayWidth(hintRow.slice(0, hintRow.indexOf("↑↓")))).toBe(4)
   })
 
   it("separator constant is the BLACK RIGHT-POINTING SMALL TRIANGLE", () => {
@@ -125,9 +142,9 @@ describe("buildQueueDecorationLines", () => {
 
   it("colors the header in violet (non-dim) and dims the badge count", () => {
     const lines = buildQueueDecorationLines(["a"])
-    // Header: violet ⏳ + violet "queued" + faintWhite "· 1"
+    // Header: violet ⧗ + violet "queued" + faintWhite "· 1"
     // Violet is truecolor rgb(180, 140, 255) — matches mdstream inline-code.
-    expect(lines[0]).toContain("\x1b[38;2;180;140;255m") // violet open (⏳ and "queued")
+    expect(lines[0]).toContain("\x1b[38;2;180;140;255m") // violet open (⧗ and "queued")
     expect(lines[0]).toContain("\x1b[39m") // violet close
     expect(lines[0]).toContain("\x1b[2;37m") // faintWhite "· N" open
     expect(lines[0]).toContain("\x1b[22;39m") // faintWhite close
@@ -171,14 +188,14 @@ describe("buildQueueDecorationLines", () => {
 describe("buildQueueDecorationLines — ↑ edit affordance", () => {
   it("plain header carries a faint '↑ edit' discoverability hint", () => {
     const lines = buildQueueDecorationLines(["a", "b"])
-    expect(noAnsi(lines[0])).toBe("  ⏳ queued · 2  ·  ↑ edit")
+    expect(noAnsi(lines[0])).toBe("  ⧗ queued · 2  ·  ↑ edit")
     // The affordance is dim, not a fresh accent color.
     expect(lines[0]).toContain("\x1b[2m")
   })
 
   it("nav header omits the affordance (the hint row covers actions)", () => {
     const lines = buildQueueDecorationLines(["a", "b"], { selectedIndex: 0 })
-    expect(noAnsi(lines[0])).toBe("  ⏳ queued · 2")
+    expect(noAnsi(lines[0])).toBe("  ⧗ queued · 2")
     expect(noAnsi(lines[0])).not.toContain("↑ edit")
   })
 })
@@ -214,11 +231,11 @@ describe("buildQueueDecorationLines — navigation mode (selectedIndex)", () => 
   it("selected row uses the ▌ marker and a violet background bar", () => {
     const lines = buildQueueDecorationLines(["a", "b"], { selectedIndex: 1 })
     const selected = lines[2] // header(0) + item-1(1) + item-2 selected(2)
-    expect(noAnsi(selected)).toContain("▌  2 ▸ b")
+    expect(noAnsi(selected)).toContain("▌ 2 ▸ b")
     expect(selected).toContain("\x1b[48;2;55;45;85m") // bg open
     expect(selected).toContain("\x1b[49m") // bg close (background-only reset)
     // Non-selected rows keep the plain ┊ marker, no background.
-    expect(noAnsi(lines[1])).toContain("┊  1 ▸ a")
+    expect(noAnsi(lines[1])).toContain("┊ 1 ▸ a")
     expect(lines[1]).not.toContain("\x1b[48;2;55;45;85m")
   })
 
@@ -243,7 +260,7 @@ describe("buildQueueDecorationLines — navigation mode (selectedIndex)", () => 
   it("clamps an out-of-range selectedIndex into the queue", () => {
     const lines = buildQueueDecorationLines(["a", "b"], { selectedIndex: 99 })
     // Last item (index 1) ends up selected.
-    expect(noAnsi(lines[2])).toContain("▌  2 ▸ b")
+    expect(noAnsi(lines[2])).toContain("▌ 2 ▸ b")
   })
 
   it("windows a deep queue around the selection with ↑/↓ more elisions", () => {
@@ -252,9 +269,9 @@ describe("buildQueueDecorationLines — navigation mode (selectedIndex)", () => 
     const plain = lines.map(noAnsi)
     // header + (↑ more) + 10 rows + hint  (selection near the bottom, so
     // the window clips the top and the bottom edge reaches the last item)
-    expect(plain[0]).toBe("  ⏳ queued · 14")
+    expect(plain[0]).toBe("  ⧗ queued · 14")
     expect(plain[1]).toContain("↑ 4 more")
-    expect(plain.some((l) => l.includes("▌  13 ▸ item-13"))).toBe(true)
+    expect(plain.some((l) => l.includes("▌ 13 ▸ item-13"))).toBe(true)
     expect(plain[plain.length - 1]).toContain("↑↓ select")
     // No "↓ N more" elision : the window already reaches item-14. (The
     // hint row's "↑↓ select" contains ↓, so match the elision shape.)
@@ -268,6 +285,6 @@ describe("buildQueueDecorationLines — navigation mode (selectedIndex)", () => 
     const plain = lines.map(noAnsi)
     expect(plain.some((l) => /↑ \d+ more/.test(l))).toBe(true)
     expect(plain.some((l) => /↓ \d+ more/.test(l))).toBe(true)
-    expect(plain.some((l) => l.includes("▌  16 ▸ item-16"))).toBe(true)
+    expect(plain.some((l) => l.includes("▌ 16 ▸ item-16"))).toBe(true)
   })
 })

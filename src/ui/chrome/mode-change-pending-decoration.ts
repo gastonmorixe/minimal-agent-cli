@@ -23,14 +23,14 @@
  *
  * Layout (single row):
  *
- *     `  ⏳ mode   default → ASK   pending · ⌥M to apply now`
+ *     `  ⧗ mode   default → ASK   pending · ⌥M to apply now`
  *        ▲        ▲       ▲ ▲     ▲                ▲
  *        │        │       │ │     │                └─ dim hint
  *        │        │       │ │     └─ dim "pending"
  *        │        │       │ └─ target label, accent + bold
  *        │        │       └─ dim separator
  *        │        └─ source label, accent (or dim for "default")
- *        └─ violet ⏳ glyph, matching the user-text queue family
+ *        └─ violet ⧗ glyph (U+29D7), matching the user-text queue family
  *
  * Returns `null` when no change is pending (active matches
  * lastAdvertised). Pure: no I/O, no closure state.
@@ -45,6 +45,7 @@
 
 import type { PendingModeAttachment } from "@minimal-agent/core/host-kit/modes"
 import { ANSI_CODES, ansiStyle as c } from "../../terminal-kit/ansi.ts"
+import { QUEUE_HEADER_GLYPH } from "./queue-decoration.ts"
 
 // ---------------------------------------------------------------------------
 // Public renderer
@@ -77,9 +78,9 @@ export function buildPendingModeChangeDecoration(
   if (pending == null) return null
   const fromLbl = paintFlat(resolveLabel(pending.fromId), resolveFgOpen(pending.fromId))
   const toLbl = paintBold(resolveLabel(pending.toId), resolveFgOpen(pending.toId))
-  // Layout: `  ⏳ mode   <FROM> → <TO>   pending · ⌥M to apply now`
+  // Layout: `  ⧗ mode   <FROM> → <TO>   pending · ⌥M to apply now`
   return (
-    `  ${c.violet("⏳")} ${c.dim("mode")}   ` +
+    `  ${c.violet(QUEUE_HEADER_GLYPH)} ${c.dim("mode")}   ` +
     `${fromLbl} ${c.dim("→")} ${toLbl}   ` +
     `${c.dim("pending")} ${c.dim("·")} ${c.dim("⌥M to apply now")}`
   )

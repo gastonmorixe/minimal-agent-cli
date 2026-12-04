@@ -202,7 +202,7 @@ describe("runReplLiveArea : submit-queue navigation overlay", () => {
     expect(r.handled).toBe(true)
     expect(r.buffer).toBeUndefined() // overlay opened, nothing dequeued yet
     const deco = editor.decoLines()
-    expect(deco.some((l) => l.includes("▌  3 ▸ q3"))).toBe(true) // last selected
+    expect(deco.some((l) => l.includes("▌ 3 ▸ q3"))).toBe(true) // last selected
     expect(deco.at(-1)).toContain("↑↓ select") // hint row present
     await teardown()
   })
@@ -211,14 +211,14 @@ describe("runReplLiveArea : submit-queue navigation overlay", () => {
     const { editor, teardown } = await setup(["q1", "q2", "q3"])
     editor.queueKey("ArrowUp") // open → select q3 (idx 2)
     editor.queueKey("ArrowUp") // → q2 (idx 1)
-    expect(editor.decoLines().some((l) => l.includes("▌  2 ▸ q2"))).toBe(true)
+    expect(editor.decoLines().some((l) => l.includes("▌ 2 ▸ q2"))).toBe(true)
     editor.queueKey("ArrowDown") // → q3 (idx 2)
-    expect(editor.decoLines().some((l) => l.includes("▌  3 ▸ q3"))).toBe(true)
+    expect(editor.decoLines().some((l) => l.includes("▌ 3 ▸ q3"))).toBe(true)
     // clamp at the top
     editor.queueKey("ArrowUp") // q2
     editor.queueKey("ArrowUp") // q1
     editor.queueKey("ArrowUp") // clamp at q1
-    expect(editor.decoLines().some((l) => l.includes("▌  1 ▸ q1"))).toBe(true)
+    expect(editor.decoLines().some((l) => l.includes("▌ 1 ▸ q1"))).toBe(true)
     await teardown()
   })
 
@@ -253,7 +253,7 @@ describe("runReplLiveArea : submit-queue navigation overlay", () => {
     expect(deco.some((l) => l.includes("· 2"))).toBe(true) // q1 + q2 remain
     // still in the overlay (selection clamped to the new last row)
     expect(deco.some((l) => l.includes("↑↓ select"))).toBe(true)
-    expect(deco.some((l) => l.includes("▌  2 ▸ q2"))).toBe(true)
+    expect(deco.some((l) => l.includes("▌ 2 ▸ q2"))).toBe(true)
     await teardown()
   })
 

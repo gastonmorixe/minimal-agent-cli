@@ -35,8 +35,8 @@ describe("buildPendingModeChangeDecoration", () => {
     )
     expect(out).toBe(
       "  " +
-        // violet ⏳ glyph
-        "\x1b[38;2;180;140;255m⏳\x1b[39m" +
+        // violet ⧗ glyph (U+29D7)
+        "\x1b[38;2;180;140;255m⧗\x1b[39m" +
         " " +
         // dim "mode" category
         "\x1b[2mmode\x1b[22m" +
