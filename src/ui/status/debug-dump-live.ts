@@ -223,12 +223,14 @@ export function attachLiveAreaRequestDump(
     ...opts,
     describeSystemBlock: opts.describeSystemBlock ?? describeSystemBlock,
   })
+  const verbose = opts.verbose ?? (() => liveDumpVerbose(env))
   return attachRequestDumpRenderer({
     inspector: opts.inspector ?? processRequestInspector(),
     write: (text) => compositor.writeStream(text),
-    width: () => liveDumpWidth(env),
+    // The same gate as `verbose`: a verbose dump promises untruncated lines.
+    width: () => (verbose() ? undefined : terminalColumns()),
     wrapWidth: opts.wrapWidth ?? liveDumpWrapWidth,
-    verbose: opts.verbose ?? (() => liveDumpVerbose(env)),
+    verbose,
     ...(origins === undefined ? {} : { origins }),
   })
 }

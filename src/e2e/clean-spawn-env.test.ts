@@ -14,4 +14,9 @@ describe("cleanSpawnEnv", () => {
     expect("MINIMAL_AGENT_DISABLE_PLUGINS" in out).toBe(false)
     expect("MINIMAL_AGENT_FOO" in out).toBe(false)
   })
+
+  it("drops COLUMNS and LINES, so the child output does not follow the shell width", () => {
+    const out = cleanSpawnEnv({ PATH: "/bin", COLUMNS: "71", LINES: "60" })
+    expect(out).toEqual({ PATH: "/bin" })
+  })
 })
