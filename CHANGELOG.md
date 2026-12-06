@@ -6,7 +6,7 @@ status: living
 scope: cli
 working-dir: "."
 created-at: "2026-08-07T13:45:26-0400"
-updated-at: "2026-11-27T00:00:00-0500"
+updated-at: "2026-12-06T00:00:00-0500"
 format: "Keep a Changelog (pragmatic, date-stamped)"
 ---
 
@@ -18,6 +18,23 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 (cutover lands at Program 3B).
 
 ## [Unreleased]
+
+### Changed
+
+- 2026-12-06 `a6db8c1`: **One wall-aligned frame clock for all live
+  clocks** (`src/ui/frame-clock.ts`, `src/editor/live-batch.ts`). Live
+  clocks skipped or repeated a second, because each slot re-armed its timer
+  after its handler settled and each clock had its own phase. Now one timer
+  on a wall-aligned grid drives all live content. Slot handlers start at
+  T-400 ms with `ctx.nowMs = T`, and all results and the tool tree commit at
+  T+5 ms in one paint. A `refreshOn` event paints at once and does not move
+  the grid. A wall-clock step back of more than 1 s re-bases the grid, so
+  clocks never freeze. Paints drop from about 7 to 1 per second for all 1 Hz
+  content. A 10-minute seeded soak and the adversarial cases (wall jumps,
+  event storms, slow and hung handlers) are tests.
+- 2026-12-06 `a6db8c1`: **The tool tree has no truecolor fade.** Its dot is
+  the 1 Hz `●`/`○` blink, the same as the Jobs and fleet widgets.
+- 2026-12-06 `bea94ce`: core pin moved to `532a2d5` (live-area `nowMs`).
 
 ### Added
 
