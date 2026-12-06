@@ -45,6 +45,7 @@ describe("LiveAreaScheduler — first-tick semantics", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -68,6 +69,7 @@ describe("LiveAreaScheduler — first-tick semantics", () => {
     const sched = new LiveAreaScheduler([slot], makeSink(), {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -87,6 +89,7 @@ describe("LiveAreaScheduler — repaint dedup & routing", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -109,6 +112,7 @@ describe("LiveAreaScheduler — repaint dedup & routing", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -134,6 +138,7 @@ describe("LiveAreaScheduler — repaint dedup & routing", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -193,6 +198,7 @@ describe("LiveAreaScheduler — repaint dedup & routing", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -213,6 +219,7 @@ describe("LiveAreaScheduler — repaint dedup & routing", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -237,6 +244,7 @@ describe("LiveAreaScheduler — repaint dedup & routing", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: (m) => warnings.push(m),
     })
     sched.start()
@@ -262,6 +270,7 @@ describe("LiveAreaScheduler — repaint dedup & routing", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -291,6 +300,7 @@ describe("LiveAreaScheduler — decoration suffix", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     setDecorationSuffix("  · ♻ sk-lsp · · tsgo")
@@ -312,6 +322,7 @@ describe("LiveAreaScheduler — decoration suffix", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     setDecorationSuffix("  · ♻ sk-lsp")
@@ -334,6 +345,7 @@ describe("LiveAreaScheduler — decoration suffix", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     // Leave suffix empty (default)
@@ -355,6 +367,7 @@ describe("LiveAreaScheduler — decoration suffix", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     setDecorationSuffix("  · ♻ sk-lsp")
@@ -380,6 +393,7 @@ describe("LiveAreaScheduler — failure modes", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: (m) => logs.push(m),
     })
     sched.start()
@@ -409,6 +423,7 @@ describe("LiveAreaScheduler — failure modes", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -444,6 +459,7 @@ describe("LiveAreaScheduler — failure modes", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -500,6 +516,7 @@ describe("LiveAreaScheduler — failure modes", () => {
       const sched = new LiveAreaScheduler([slot], makeSink(), {
         setTimeout: clock.setTimeout,
         clearTimeout: clock.clearTimeout,
+        now: clock.now,
         bus,
         logger: (m) => logs.push(m),
       })
@@ -573,6 +590,7 @@ describe("LiveAreaScheduler — failure modes", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -592,6 +610,7 @@ describe("LiveAreaScheduler — lifecycle", () => {
     const sched = new LiveAreaScheduler([slot], makeSink(), {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -609,6 +628,7 @@ describe("LiveAreaScheduler — lifecycle", () => {
     const sched = new LiveAreaScheduler([slot], makeSink(), {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -634,6 +654,7 @@ describe("LiveAreaScheduler — placeholder + refreshOn", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -669,6 +690,7 @@ describe("LiveAreaScheduler — placeholder + refreshOn", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -695,6 +717,7 @@ describe("LiveAreaScheduler — placeholder + refreshOn", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -722,6 +745,7 @@ describe("LiveAreaScheduler — placeholder + refreshOn", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       bus,
       logger: () => {},
     })
@@ -745,7 +769,7 @@ describe("LiveAreaScheduler — placeholder + refreshOn", () => {
     sched.stop()
   })
 
-  it("refreshOn drops events that arrive while a previous tick is in-flight", async () => {
+  it("refreshOn collapses events that arrive while a call is in flight into one call at settle", async () => {
     const { EventBus } = await import("@minimal-agent/core/host/event-bus")
     const bus = new EventBus(() => {})
     let invokeCount = 0
@@ -766,6 +790,7 @@ describe("LiveAreaScheduler — placeholder + refreshOn", () => {
     const sched = new LiveAreaScheduler([slot], makeSink(), {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       bus,
       logger: () => {},
     })
@@ -773,17 +798,19 @@ describe("LiveAreaScheduler — placeholder + refreshOn", () => {
     await clock.tick(0)
     expect(invokeCount).toBe(1) // first fire hangs
 
-    // Burst of events while in-flight — none cause a new invoke.
+    // Burst of events while in-flight — none cause a new invoke now.
     for (let i = 0; i < 5; i++) bus.emit("evt.refresh")
     await clock.tick(0)
     expect(invokeCount).toBe(1)
 
-    // Resolve the first; subsequent emit fires normally.
+    // Resolve the first: the burst runs ONE call at the settle, not five.
     resolveFirst("first")
     await clock.tick(0)
+    expect(invokeCount).toBe(2)
+    // A later emit fires normally.
     bus.emit("evt.refresh")
     await clock.tick(0)
-    expect(invokeCount).toBe(2)
+    expect(invokeCount).toBe(3)
     sched.stop()
   })
 
@@ -802,6 +829,7 @@ describe("LiveAreaScheduler — placeholder + refreshOn", () => {
     const sched = new LiveAreaScheduler([slot], makeSink(), {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       bus,
       logger: () => {},
     })
@@ -824,6 +852,7 @@ describe("LiveAreaScheduler — placeholder + refreshOn", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -885,6 +914,7 @@ describe("LiveAreaScheduler — post-turn quota footer refresh (E2E seam)", () =
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       bus,
       logger: () => {},
     })

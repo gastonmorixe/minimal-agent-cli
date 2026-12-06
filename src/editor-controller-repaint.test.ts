@@ -154,3 +154,36 @@ describe("EditorController — paint amplification (B3)", () => {
     ed.stop()
   })
 })
+
+describe("EditorController.batch: one live-area paint per frame", () => {
+  it("paints status, footer and decoration rows of one batch in one setLiveArea", () => {
+    const stdin = new FakeStdin()
+    const output = new FakeOutput()
+    const spy = makeCompositorSpy()
+    const ed = new EditorController({
+      exitFn: () => {},
+      prompt: "❯ ",
+      continuationPrompt: "  ",
+      compositor: spy.compositor,
+      stdin: stdin as any,
+      output: output as any,
+    })
+    ed.start()
+    spy.calls.length = 0
+    ed.batch(() => {
+      ed.setStatus("● Running Bash · 3s")
+      ed.setFooterLines(["Jobs 0:03"])
+      ed.batch(() => ed.setDecorationLines(["fleet 0:03"]))
+      expect(spy.calls.length).toBe(0)
+    })
+    expect(spy.calls.length).toBe(1)
+    const lines = spy.calls[0]?.lines ?? []
+    expect(lines.some((l) => l.includes("Running Bash"))).toBe(true)
+    expect(lines.some((l) => l.includes("Jobs 0:03"))).toBe(true)
+    expect(lines.some((l) => l.includes("fleet 0:03"))).toBe(true)
+    // Outside a batch each change paints at once, as before.
+    ed.setFooterLines(["Jobs 0:04"])
+    expect(spy.calls.length).toBe(2)
+    ed.stop()
+  })
+})

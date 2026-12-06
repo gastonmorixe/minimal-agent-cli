@@ -1,9 +1,10 @@
 ---
 title: Data flows
 created_at: "2026-05-27T10:14:30.725679000-0400"
-updated_at: "2026-05-27T10:14:30.725679000-0400"
-tags: [tui, data-flow, sequence, sigwinch, mount]
+updated_at: "2026-11-30T21:00:00-0500"
+tags: [tui, data-flow, sequence, sigwinch, mount, frame-clock]
 taillog:
+ - "2026-11-30T21:00:00-0500 | One live-area frame: prefetch, commit in one batch, event paints"
  - "2026-05-27T10:14:30.725679000-0400 | Initial: end-to-end flows for keystroke, stream chunk, SIGWINCH, mount"
 ---
 
@@ -105,6 +106,42 @@ See [chapter 05](./05-input-pipeline.md) for the input-side details and [chapter
 ```
 
 Key invariant: even `console.log` from a third-party library goes through this exact path. The `StdioInterceptor.makeWrapper` patches the underlying `write` so any caller (logger, error reporter, debug print) lands in `compositor.writeStream` and the live area survives.
+
+## One live-area frame (clocks, tool tree, plugin slots)
+
+One `FrameClock` (`src/ui/frame-clock.ts`) per REPL. `src/repl-live-area.ts` builds it and gives it to the `LiveAreaStatusController` and the `LiveAreaScheduler`. The frame `T` is a whole second.
+
+```
+ T - 400 ms   FrameClock timer: prefetch(T)
+              └─ LiveAreaScheduler.onPrefetch (each slot due at T)
+                 ├─ slot in flight? skip T. The grid does not move.
+                 └─ invoke(ctx) with ctx.nowMs = T, ctx.tick = n
+                    └─ result -> held as pending (T)
+
+ T + 5 ms     FrameClock timer: editor.batch(() => {
+                LiveAreaStatusController.onFrame(T)  -> setStatus(tree or row at T)
+                LiveAreaScheduler.onCommit(T)        -> pending -> current
+                                                     -> setFooterLines / setDecorationLines
+              })                                     -> ONE repaint -> ONE compositor write
+
+ then         FrameClock.arm(): next due time computed from now()
+```
+
+- `periodMs` of a slot is `ceil(max(1000, refreshMs) / 1000) * 1000`. A 5 s slot has frames on multiples of 5 s.
+- A result that comes after `T + 5 ms` (latency over 400 ms) paints on its own, at once. An older result never replaces a newer one.
+- With latency over the period (overrun), one call stays in flight and the slot skips frames. Its clock is monotonic, and it can step by 2.
+
+Events do not touch the grid:
+
+```
+ refreshOn event / bus update / tool call start or end
+ ├─ slot not in flight: invoke with ctx.nowMs = floor(now, 1 s), paint at once
+ │    (in the last 400 ms before a frame: the call is for that frame, held)
+ ├─ slot in flight: mark dirty, run ONE call at the settle (a burst = one call)
+ └─ status row / tool tree: paint with floor(now, 1 s)
+```
+
+A slot handler renders its time text with `ctx.nowMs`, and uses `Date.now()` only for logic (a prefetch `nowMs` is up to 400 ms in the future). With an older plugin that reads `Date.now()`, the frame is still aligned, but its clock can still skip.
 
 ## SIGWINCH (terminal resize)
 

@@ -8,6 +8,7 @@
 
 import type { StatusBus } from "@minimal-agent/core/host/status-bus"
 import { TOOL_PRESENTATION } from "../../plugins-ui/tool-presentation.ts"
+import type { FrameClock } from "../frame-clock.ts"
 import type { Spinner } from "../spinner/index.ts"
 import type { StatusSpinnerTheme } from "./line-renderer.ts"
 import { LiveAreaStatusController } from "./live-area-controller.ts"
@@ -18,20 +19,28 @@ export interface StatusEditor {
   setStatus?(text: string | readonly string[] | null): void
   beginFrame?(): void
   endFrame?(): void
+  /** One live-area paint for all the changes in `fn`. */
+  batch?(fn: () => void): void
 }
 
 /**
  * The status controller. With a `tracker`, the open tool calls show as rows
  * of the status slot, and a call row goes away in the same frame as the
- * block of that call.
+ * block of that call. `frameClock` is the shared clock of the live area:
+ * the controller and the slot scheduler paint on its frames. Throws when the
+ * editor has no `setStatus`.
  */
 export function createLiveAreaStatus(opts: {
   bus: StatusBus
   editor: StatusEditor
   spinner: Spinner<StatusSpinnerTheme> | undefined
   tracker: ToolCallTracker | null
+  frameClock?: FrameClock
 }): LiveAreaStatusController {
-  const { bus, editor, spinner, tracker } = opts
+  const { bus, editor, spinner, tracker, frameClock } = opts
+  if (typeof editor.setStatus !== "function") {
+    throw new Error("runRepl: editor.setStatus is required when statusRenderer is omitted")
+  }
   if (tracker) {
     tracker.setFrameHooks({
       begin: () => editor.beginFrame?.(),
@@ -43,6 +52,7 @@ export function createLiveAreaStatus(opts: {
     { setStatus: (text) => editor.setStatus?.(text) },
     {
       spinner,
+      ...(frameClock ? { frameClock } : {}),
       ...(tracker ? { toolTree: { tracker, presentation: TOOL_PRESENTATION } } : {}),
     },
   )

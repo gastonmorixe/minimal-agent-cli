@@ -45,6 +45,7 @@ describe("LiveAreaScheduler — diagnosticBus integration", () => {
     const sched = new LiveAreaScheduler([slot], makeSink(), {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       diagnosticBus: bus,
     })
     sched.start()
@@ -84,6 +85,7 @@ describe("LiveAreaScheduler — diagnosticBus integration", () => {
     const sched = new LiveAreaScheduler([slot], makeSink(), {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       diagnosticBus: bus,
     })
     sched.start()
@@ -129,6 +131,7 @@ describe("LiveAreaScheduler — diagnosticBus integration", () => {
     const sched = new LiveAreaScheduler([slot], makeSink(), {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       diagnosticBus: bus,
     })
     sched.start()
@@ -166,6 +169,7 @@ describe("LiveAreaScheduler — diagnosticBus integration", () => {
     const sched = new LiveAreaScheduler([slot], makeSink(), {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       diagnosticBus: bus,
     })
     sched.start()
@@ -193,6 +197,7 @@ describe("LiveAreaScheduler — diagnosticBus integration", () => {
     const sched = new LiveAreaScheduler([slot], makeSink(), {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       diagnosticBus: bus,
       logger: (m) => logs.push(m),
     })
@@ -226,6 +231,7 @@ describe("LiveAreaScheduler — ctx.emit side-channel (prompt.inject port)", () 
     const sched = new LiveAreaScheduler([slot], makeSink(), {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       bus,
       logger: () => {},
     })
@@ -256,6 +262,7 @@ describe("LiveAreaScheduler — ctx.emit side-channel (prompt.inject port)", () 
     const sched = new LiveAreaScheduler([slot], makeSink(), {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
       // no bus
     })

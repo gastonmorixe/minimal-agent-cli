@@ -1,12 +1,26 @@
 /**
  * Periodic scheduler that drives plugin-contributed live-area slots.
  *
- * Each {@link ResolvedLiveAreaSlot} is invoked once at start (`tick=0`)
- * and then every `definition.refreshMs` thereafter. Per-invocation
- * timeouts (`definition.timeoutMs`) are enforced by an `AbortController`
- * so a slow producer can't pile up multiple in-flight calls; the
- * scheduler also skips a tick if the previous invocation hasn't
- * resolved yet.
+ * Each {@link ResolvedLiveAreaSlot} is invoked once at start (`tick=0`).
+ * Then it runs on the shared frame clock (`../frame-clock.ts`), on a
+ * wall-aligned grid of `periodMs = ceil(max(1000, refreshMs) / 1000) * 1000`:
+ *
+ * - Prefetch: at `T - 400 ms` the slot handler runs with `ctx.nowMs = T`
+ *   (the frame time, a whole second). The handler renders all its time text
+ *   with `ctx.nowMs`, so its clocks show exactly `T`.
+ * - Commit: at `T + 5 ms` the held results of all slots go to the sink in
+ *   one batch, with the tool tree and the status row. One paint per frame.
+ * - A slot in flight skips the tick. The skip does not move the grid. One
+ *   call runs at the settle, for the next frame when it is near.
+ * - A result that comes after its commit paints on its own (rare).
+ * - `refreshOn` events call the slot at once and paint at once, with
+ *   `ctx.nowMs` = the real time floored to the second. In the lead window
+ *   of the next frame the event result waits for that frame. An event never
+ *   moves the grid.
+ *
+ * Per-invocation timeouts (`definition.timeoutMs`) are enforced by an
+ * `AbortController` so a slow producer can't pile up multiple in-flight
+ * calls.
  *
  * Results are aggregated by `position` (`"header"` → above input via
  * `setDecorationLines`, `"footer"` → below input via `setFooterLines`).
@@ -30,12 +44,39 @@ import type { EventBus } from "@minimal-agent/core/host/event-bus"
 import type { PluginHost } from "@minimal-agent/core/plugin-api/types/host-capabilities"
 import type {
   AgentContext,
+  LiveAreaHandlerContext,
   PluginLogger,
   ResolvedLiveAreaSlot,
 } from "@minimal-agent/core/plugin-api/types/plugin"
 import { displayWidth, truncateDisplayWidth } from "@minimal-agent/core/plugin-api/utils/term-width"
 import { getDecorationSuffix, setDecorationSuffix } from "../../terminal-kit/decoration-suffix.ts"
 import { getFooterTails, setFooterTail } from "../../terminal-kit/footer-tail.ts"
+import {
+  FrameClock,
+  floorSec,
+  floorTo,
+  LEAD_MS,
+  MAX_PERIOD_MS,
+  OFFSET_MS,
+  reportFrameClockError,
+} from "../frame-clock.ts"
+
+/**
+ * The handler context with the frame time. `nowMs` is optional in the core
+ * contract, and an older core has no such field. The intersection type
+ * checks with both.
+ */
+type SlotHandlerContext = LiveAreaHandlerContext & { nowMs?: number }
+
+/**
+ * The grid period of a slot: a whole number of seconds, at least one, at
+ * most {@link MAX_PERIOD_MS}. `undefined` and `NaN` give 60 s. A larger (or
+ * infinite) `refreshMs` gives the maximum, so the timer does not overflow.
+ */
+export function slotPeriodMs(refreshMs: number | undefined): number {
+  const ms = refreshMs === undefined || Number.isNaN(refreshMs) ? 60_000 : refreshMs
+  return Math.min(MAX_PERIOD_MS, Math.ceil(Math.max(1000, ms) / 1000) * 1000)
+}
 
 /**
  * Local port of `createPluginLogger` (`@minimal-agent/core`'s
@@ -119,6 +160,14 @@ export interface LiveAreaSchedulerDeps {
   setTimeout?: (cb: () => void, ms: number) => unknown
   /** `clearTimeout` injection paired with {@link setTimeout}. */
   clearTimeout?: (handle: unknown) => void
+  /** The wall clock, epoch ms. Default `Date.now`. Fake-timer tests set it. */
+  now?: () => number
+  /**
+   * The shared frame clock of the live area. The REPL gives the clock of
+   * the status controller, so the slots and the tool tree paint in one
+   * frame. Default: an own clock on {@link setTimeout} and {@link now}.
+   */
+  frameClock?: FrameClock
   /**
    * Diagnostic bus for scheduler-emitted timeout / failure events.
    * Defaults to the process-wide singleton ({@link getDiagnosticBus}).
@@ -175,9 +224,30 @@ interface SlotState {
   tick: number
   current: string | null
   inFlight: boolean
-  /** Opaque handle from {@link LiveAreaSchedulerDeps.setTimeout}. */
-  timer: unknown
   abort: AbortController | null
+  /** The grid period on the frame clock. See {@link slotPeriodMs}. */
+  periodMs: number
+  /** The last frame that the clock committed for this slot. */
+  lastCommitT: number
+  /** The frame time of the shown value. An older result is not shown. */
+  shownT: number
+  /** A result for the frame `T`, held until the commit of `T`. */
+  pending: { T: number; value: string | null } | null
+  /** A call came while the slot was in flight. One call runs at the settle. */
+  dirty: boolean
+  /** The frame whose prefetch an event call made the slot skip. */
+  missedT: number | null
+  /** The frame time of the call in flight. */
+  inFlightT: number
+  /** True when the call in flight is an event call, not a prefetch. */
+  inFlightEvent: boolean
+  /**
+   * Counts the re-bases of the frame clock (a wall step back). A call of an
+   * older epoch renders on the old grid: its result is not shown.
+   */
+  epoch: number
+  /** Removes the frame clock subscription. */
+  unsubscribe: (() => void) | null
   /**
    * `true` when the previous tick emitted a timeout or failure diag
    * event. The next successful tick emits a recovery notice (via
@@ -199,6 +269,9 @@ export class LiveAreaScheduler {
   private readonly sink: LiveAreaSink
   private readonly setT: (cb: () => void, ms: number) => unknown
   private readonly clearT: (h: unknown) => void
+  private readonly clock: FrameClock
+  /** True when the clock is our own, so `stop()` stops it. */
+  private readonly ownClock: boolean
   private readonly diagnosticBus: DiagnosticBus
   private readonly legacyLogger: ((msg: string) => void) | null
   private readonly bus: EventBus | null
@@ -226,9 +299,18 @@ export class LiveAreaScheduler {
       // and the bug-1 analysis in the WT-quota-live-area worktree.
       current: slot.definition.placeholder ?? null,
       inFlight: false,
-      timer: null,
       abort: null,
       hadFailure: false,
+      periodMs: slotPeriodMs(slot.definition.refreshMs),
+      lastCommitT: Number.NEGATIVE_INFINITY,
+      shownT: Number.NEGATIVE_INFINITY,
+      pending: null,
+      dirty: false,
+      missedT: null,
+      inFlightT: Number.NEGATIVE_INFINITY,
+      inFlightEvent: false,
+      epoch: 0,
+      unsubscribe: null,
     }))
     this.sink = sink
     this.bus = deps.bus ?? null
@@ -238,6 +320,18 @@ export class LiveAreaScheduler {
     // shape is internally consistent (cast safely confined here).
     this.clearT =
       deps.clearTimeout ?? ((h) => clearTimeout(h as Parameters<typeof clearTimeout>[0]))
+    this.ownClock = deps.frameClock === undefined
+    this.clock =
+      deps.frameClock ??
+      new FrameClock({
+        setTimeout: this.setT,
+        clearTimeout: this.clearT,
+        ...(deps.now ? { now: deps.now } : {}),
+        onError: (err, source) =>
+          this.legacyLogger
+            ? this.legacyLogger(`frame clock ${source} threw: ${String(err)}`)
+            : reportFrameClockError(err, source, this.diagnosticBus),
+      })
     this.diagnosticBus = deps.diagnosticBus ?? getDiagnosticBus()
     this.legacyLogger = deps.logger ?? null
     this.agent = deps.agent
@@ -336,15 +430,21 @@ export class LiveAreaScheduler {
     this.repaint()
     this.subscribeRefreshOn()
     for (const s of this.slots) {
-      this.fire(s)
+      s.unsubscribe = this.clock.subscribe({
+        periodMs: s.periodMs,
+        prefetch: (T) => this.onPrefetch(s, T),
+        commit: (T) => this.onCommit(s, T),
+        rebase: () => this.onRebase(s),
+      })
+      // The first call. In the lead window it is the call of the next frame.
+      this.fireNow(s)
     }
   }
 
   /**
    * Install a bus listener for every `(slot, event)` pair. Each
-   * listener calls `fire(slot)` with the standard in-flight skip
-   * semantics, so a burst of events while a previous tick is in
-   * flight collapses to one (subsequent) refresh. Stored disposers
+   * listener calls the slot at once. While a call is in flight, a burst
+   * of events collapses to one call at the settle. Stored disposers
    * are walked at `stop()` to avoid leaking listeners across REPL
    * teardown.
    */
@@ -355,7 +455,11 @@ export class LiveAreaScheduler {
       for (const evt of events) {
         const dispose = this.bus.on(evt, () => {
           if (this.stopped) return
-          this.fire(s)
+          if (s.inFlight) {
+            s.dirty = true
+            return
+          }
+          this.fireNow(s)
         })
         this.busDisposers.push(dispose)
       }
@@ -375,10 +479,9 @@ export class LiveAreaScheduler {
     }
     this.busDisposers.length = 0
     for (const s of this.slots) {
-      if (s.timer) {
-        this.clearT(s.timer)
-        s.timer = null
-      }
+      s.unsubscribe?.()
+      s.unsubscribe = null
+      s.pending = null
       if (s.abort) {
         try {
           s.abort.abort()
@@ -388,6 +491,7 @@ export class LiveAreaScheduler {
         s.abort = null
       }
     }
+    if (this.ownClock) this.clock.stop()
   }
 
   /** Snapshot of current values, indexed by slot id. Useful for tests. */
@@ -397,19 +501,134 @@ export class LiveAreaScheduler {
     return m
   }
 
-  private fire(s: SlotState): void {
+  /** The frame clock calls this at `T - LEAD_MS`: start the call for `T`. */
+  private onPrefetch(s: SlotState, T: number): void {
     if (this.stopped) return
     if (s.inFlight) {
-      // Previous tick still running — skip rather than pile up.
-      this.scheduleNext(s)
+      // Skip this frame. The grid does not move. When an event call for an
+      // older frame holds the slot, its settle runs one call for this frame
+      // (see `takeRefire`). An overrun of a periodic call only skips.
+      if (s.inFlightEvent && s.inFlightT < T) s.missedT = T
       return
     }
+    this.fire(s, T, true, false)
+  }
+
+  /** The frame clock calls this at `T + OFFSET_MS`, inside the frame batch. */
+  private onCommit(s: SlotState, T: number): void {
+    if (T > s.lastCommitT) s.lastCommitT = T
+    const held = s.pending
+    if (!held || held.T > T) return
+    s.pending = null
+    if (held.T < T - s.periodMs) {
+      // A forward wall step or a long stall: the held result is more than
+      // one period old, so its time text is wrong. Do not show it. Get a new
+      // value now (or at the settle of the call in flight).
+      if (s.inFlight) s.dirty = true
+      else this.fireNow(s)
+      return
+    }
+    if (held.T >= s.shownT) {
+      s.current = held.value
+      s.shownT = held.T
+    }
+    this.repaint()
+  }
+
+  /**
+   * The wall clock went back (see `FrameSubscriber.rebase`). Forget all
+   * frame times of the old grid, so a result of the new grid shows. The
+   * result of a call in flight is on the old grid: drop it, and run one new
+   * call at its settle. Else run a new call now.
+   */
+  private onRebase(s: SlotState): void {
+    s.epoch++
+    s.shownT = Number.NEGATIVE_INFINITY
+    s.lastCommitT = Number.NEGATIVE_INFINITY
+    s.pending = null
+    s.missedT = null
+    if (s.inFlight) s.dirty = true
+    else this.fireNow(s)
+  }
+
+  /**
+   * An event call (start, `refreshOn`, settle re-fire). In the lead window
+   * of the next frame the call is for that frame, and its result waits for
+   * the commit. Else the call renders at the real time floored to the
+   * second, and its result paints at once. The grid does not move.
+   */
+  private fireNow(s: SlotState, event = true): void {
+    const now = this.clock.now()
+    if (floorSec(now) + 1000 < s.shownT) {
+      // The wall clock is more than 1 s before the shown frame, but the
+      // clock did not re-base (an event paint can be up to one period past
+      // the last commit). Without a reset, `accept` drops the new result.
+      // Do the same reset as a re-base. `onRebase` calls this method again,
+      // and then `shownT` is -Infinity.
+      this.onRebase(s)
+      return
+    }
+    const nextT = floorTo(now - OFFSET_MS, s.periodMs) + s.periodMs
+    if (now >= nextT - LEAD_MS && now < nextT) this.fire(s, nextT, true, event)
+    else this.fire(s, floorSec(now), false, event)
+  }
+
+  /**
+   * At the settle: the kind of the one more call that must run. `dirty`:
+   * events came while the call was in flight. `missed`: an event call made
+   * the slot skip the prefetch of the next frame, and that frame has not
+   * started yet. A `missed` call counts as periodic, so its own overrun only
+   * skips (no chain of calls).
+   */
+  private takeRefire(s: SlotState): "dirty" | "missed" | null {
+    const missed = s.missedT
+    s.missedT = null
+    const dirty = s.dirty
+    s.dirty = false
+    if (dirty) return "dirty"
+    const have = Math.max(s.shownT, s.pending?.T ?? Number.NEGATIVE_INFINITY)
+    const due = missed !== null && missed > have
+    return due && this.clock.now() < missed ? "missed" : null
+  }
+
+  /**
+   * The result of a call for the frame `T`. A held result waits for the
+   * commit of `T`. A result that is older than the shown value is not shown.
+   * `paint: false` when a new call follows at once: its result paints.
+   */
+  private accept(s: SlotState, T: number, hold: boolean, value: string | null, paint: boolean) {
+    if (T >= s.shownT) {
+      if (hold && T > s.lastCommitT) {
+        if (!s.pending || s.pending.T <= T) s.pending = { T, value }
+        return
+      }
+      // Newer data for the same frame replaces a held older result.
+      if (s.pending && s.pending.T <= T) s.pending = null
+      s.current = value
+      s.shownT = T
+    }
+    // Tail-only slots (tps) return null every tick and publish via
+    // `setFooterTail`, so repaint also when the value did not change.
+    // flushFooter dedups identical arrays.
+    if (paint) this.clock.batch(() => this.repaint())
+  }
+
+  /**
+   * Call the slot handler for the frame `nowMs`. `hold`: the result waits
+   * for the commit of that frame. `event`: not a periodic prefetch. One
+   * call per slot at a time.
+   */
+  private fire(s: SlotState, nowMs: number, hold: boolean, event: boolean): void {
+    if (this.stopped || s.inFlight) return
     s.inFlight = true
+    s.inFlightT = nowMs
+    s.inFlightEvent = event
     const ac = new AbortController()
     s.abort = ac
     const timeoutMs = s.slot.definition.timeoutMs ?? 5000
     const tick = s.tick++
-    const ctx = {
+    const epoch = s.epoch
+    const ctx: SlotHandlerContext = {
       packageDir: s.slot.packageDir,
       cwd: process.cwd(),
       env: {
@@ -452,6 +671,11 @@ export class LiveAreaScheduler {
       // Computed per fire: a tail appearing mid-session re-renders with
       // the new budget.
       footerReservedWidth: this.reservedWidth(),
+      // The frame time, epoch ms (a whole second). The handler renders all
+      // its time text with it, not with `Date.now()`, so all clocks of the
+      // live area show the same second. For a prefetch it is up to 400 ms
+      // in the future: use `Date.now()` for logic.
+      nowMs,
     }
 
     // Single-fire latch shared between the timeout path and the
@@ -502,13 +726,15 @@ export class LiveAreaScheduler {
       // prevent. When no placeholder is configured this collapses to
       // the previous behavior (s.current = null → row disappears).
       const resolved = next ?? s.slot.definition.placeholder ?? null
-      s.current = resolved
-      // Always repaint. Tail-only slots (tps) return null every tick and
-      // publish via `setFooterTail`; skipping when `resolved === current`
-      // left the footer stale even though the registry changed. flushFooter
-      // already dedups identical arrays, so unchanged slots stay cheap.
-      this.repaint()
-      this.scheduleNext(s)
+      // With one more call, the result paints only when its frame is newer
+      // than the shown frame. Thus a storm of events (each settle is dirty)
+      // still paints each new second, and an equal frame waits for the next
+      // call: one paint for the event, not two.
+      const refire = this.takeRefire(s)
+      if (epoch === s.epoch) {
+        this.accept(s, nowMs, hold, resolved, refire === null || nowMs > s.shownT)
+      }
+      if (refire) this.fireNow(s, refire === "dirty")
     }
 
     const timeoutHandle = this.setT(() => {
@@ -565,22 +791,6 @@ export class LiveAreaScheduler {
           handle(null)
         },
       )
-  }
-
-  private scheduleNext(s: SlotState): void {
-    if (this.stopped) return
-    // One periodic timer per slot. A `refreshOn` event fires the slot while
-    // its periodic timer is still pending, and each settle comes back here.
-    // Without this clear, every event left one more self-re-arming chain.
-    if (s.timer) {
-      this.clearT(s.timer)
-      s.timer = null
-    }
-    const refreshMs = Math.max(1000, s.slot.definition.refreshMs ?? 60_000)
-    s.timer = this.setT(() => {
-      s.timer = null
-      this.fire(s)
-    }, refreshMs)
   }
 
   /**

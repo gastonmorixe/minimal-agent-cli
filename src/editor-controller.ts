@@ -27,6 +27,7 @@ import {
 import { BufferStyleLayers } from "./editor/buffer-style-layers.ts"
 import { FooterLayers } from "./editor/footer-layers.ts"
 import { EditorKeyDispatcher, type KeyDispatchHost } from "./editor/key-dispatch.ts"
+import { LiveBatch, statusBand, statusRowsEqual } from "./editor/live-batch.ts"
 import { exitOnSignal } from "./editor/signal-exit.ts"
 import {
   BUFFER_STYLE_SOURCE_DEFAULT,
@@ -94,17 +95,6 @@ export {
  */
 const activeControllers = new Set<EditorController>()
 
-/** True when two status row lists have the same rows. */
-function statusRowsEqual(a: readonly string[] | null, b: readonly string[] | null): boolean {
-  if (a === b) return true
-  if (a === null || b === null || a.length !== b.length) return false
-  return a.every((row, idx) => row === b[idx])
-}
-
-/** The status band: each row clamped to the live width. At least one row. */
-function statusBand(rows: readonly string[], clamp: (line: string) => string): string[] {
-  return rows.length === 0 ? [""] : rows.map(clamp)
-}
 let cleanupHooksInstalled = false
 function installCleanupHooksOnce(): void {
   if (cleanupHooksInstalled) return
@@ -168,6 +158,8 @@ export class EditorController extends EventEmitter {
    */
   private clipboardPaste?: () => string | null
   private started = false
+  /** Holds the live-area repaints of one frame (see {@link batch}). */
+  private readonly liveBatch = new LiveBatch(() => this.repaint())
   private cycleForward: (() => void) | null = null
   private cycleBackward: (() => void) | null = null
   /**
@@ -907,7 +899,17 @@ export class EditorController extends EventEmitter {
     if (filled) this.statusRowReserved = true
     if (statusRowsEqual(this.statusLines, next)) return
     this.statusLines = next
-    this.repaint()
+    this.liveBatch.request()
+  }
+
+  /**
+   * Run `fn` as one live-area frame. Inside it, `setStatus`,
+   * `setFooterLines` and `setDecorationLines` only store their rows. One
+   * repaint runs at the end of the outer batch. The frame clock uses it, so
+   * all clocks of one frame change in one paint. Stream writes are not held.
+   */
+  batch(fn: () => void): void {
+    this.liveBatch.run(fn)
   }
 
   /**
@@ -1175,7 +1177,7 @@ export class EditorController extends EventEmitter {
       return
     }
     this.decorationLines = [...lines]
-    if (this.started) this.repaint()
+    if (this.started) this.liveBatch.request()
   }
 
   /**
@@ -1220,7 +1222,7 @@ export class EditorController extends EventEmitter {
   // layer does NOT trigger a repaint (no flicker, no work).
 
   private readonly footerLayers = new FooterLayers(() => {
-    if (this.started) this.repaint()
+    if (this.started) this.liveBatch.request()
   })
 
   /**

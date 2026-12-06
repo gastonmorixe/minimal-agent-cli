@@ -1,9 +1,10 @@
 ---
 title: Live-area layout
 created_at: "2026-05-27T10:14:30.725679000-0400"
-updated_at: "2026-11-13T17:43:59-0500"
-tags: [tui, layout, status-row, footer-layers, indicator]
+updated_at: "2026-11-30T21:00:00-0500"
+tags: [tui, layout, status-row, footer-layers, indicator, frame-clock]
 taillog:
+ - "2026-11-30T21:00:00-0500 | Frame clock: one wall-aligned timer, one batched paint per frame, ctx.nowMs for slots, no tree fade"
  - "2026-11-13T17:43:59-0500 | Height budget: maxLiveHeight limits the editor rows only, the compositor clips the whole frame"
  - "2026-05-27T10:14:30.725679000-0400 | Initial: row-by-row layout, cursor math, footer-layer priorities"
 ---
@@ -52,6 +53,25 @@ controller.setStatus(text: string | null): void
 - Truncated to `cols` so a too-long status never wraps and bumps the editor.
 
 Typical content: spinner glyph + state label + elapsed seconds + token count.
+
+The tool tree also paints here (`src/ui/status/tool-tree.ts`). Its dots blink `●` / `○` one frame per second, the same as the Jobs and fleet widgets. There is no truecolor fade.
+
+## Frame clock and batched paints
+
+All live text that shows a time (the status row `Thinking (3s)`, the tool tree times and blink, the clocks of the plugin slots) changes on one wall-aligned grid. `src/ui/frame-clock.ts` owns it:
+
+- One host timer for the whole live area. Each arm computes the next due time from `now()`, so the grid does not drift and a stall (event loop, SIGTSTP) does not cause a burst. After a stall each subscriber gets one frame, at the latest boundary.
+- A frame has one logical time `T` (epoch ms). For 1 Hz content `T` is a whole second. Sub-second spinner frames use a period that divides 1000 (125, 200, 250, 500 ms), on the same grid.
+- Commit at `T + 5 ms`: all subscribers of the frame paint inside one `editor.batch()`, so the compositor writes one frame.
+- Prefetch at `T - 400 ms`: a slot handler starts its IO early, with `ctx.nowMs = T`, so its result is ready for the commit.
+- Idle: no subscriber, no timer. The status controller subscribes only while a status row or a tool call shows. The scheduler subscribes one entry per slot.
+- Event paints (a bus update, a call start or end, a `refreshOn` event) render with `renderNow()`, the real time floored to the second. So a clock never shows a second before the frame of that second has started, and it never goes back.
+
+The cost: a clock lags the true elapsed time by up to 999 ms. All clocks agree, and each steps by exactly +1.
+
+### `editor.batch(fn)`
+
+`EditorController.batch(fn)` holds the live-area repaints of `fn` (`src/editor/live-batch.ts`). Inside a batch, `setStatus`, `setFooterLines` (and each footer layer) and `setDecorationLines` only store their rows and mark the frame dirty. One `repaint()` runs when the outer batch ends. Batches nest (a depth counter). Stream and scrollback writes do not go through the batch, so the order of the scrollback bytes does not change.
 
 ### Decoration rows
 

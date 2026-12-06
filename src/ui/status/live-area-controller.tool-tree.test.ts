@@ -50,7 +50,6 @@ function setup() {
       cwd: "/work",
       columns: () => 100,
       rows: () => 50,
-      fade: false,
     },
   })
   ctrl.start()

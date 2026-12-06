@@ -25,7 +25,7 @@ interface Frame {
   tracker: ToolCallTracker
   clock: { now: number }
   start(id: string, name: string, input?: Record<string, unknown>, concurrent?: boolean): void
-  render(opts?: { columns?: number; rows?: number; paused?: boolean; fade?: boolean }): string[]
+  render(opts?: { columns?: number; rows?: number; paused?: boolean }): string[]
   plain(opts?: { columns?: number; rows?: number; paused?: boolean }): string[]
 }
 
@@ -40,7 +40,6 @@ function harness(cap?: number): Frame {
       columns: opts.columns ?? 100,
       rows: opts.rows ?? 50,
       ...(opts.paused ? { paused: true } : {}),
-      fade: opts.fade ?? false,
       presentation: TOOL_PRESENTATION,
       cwd: CWD,
     })
@@ -228,34 +227,21 @@ describe("blink phases", () => {
     expect(rows[2]?.[2]).toBe("○")
   })
 
-  it("fades the ● in truecolor in steps, and only changes the glyph in 16 colors", () => {
-    const look = {
-      icon: "⤓",
-      paint: (t: string) => `\x1b[36m${t}\x1b[39m`,
-      rgb: [0, 215, 255] as const,
-    }
+  it("changes only the glyph of the dot, one color for the whole frame", () => {
+    const look = { icon: "⤓", paint: (t: string) => `\x1b[36m${t}\x1b[39m` }
     const seen = new Set<string>()
-    for (let ms = 0; ms < BLINK_FRAME_MS; ms += 50) {
-      seen.add(blinkDot(0, T0 + ms, look, true))
-    }
-    expect(seen.size).toBeGreaterThanOrEqual(4)
-    expect(seen.size).toBeLessThanOrEqual(6)
-    expect([...seen].every((dot) => dot.includes("38;2;") && stripAnsi(dot) === "●")).toBe(true)
-    // 16 colors: no fade, one color for the whole frame.
-    const plain = new Set<string>()
-    for (let ms = 0; ms < BLINK_FRAME_MS; ms += 50) plain.add(blinkDot(0, T0 + ms, look, false))
-    expect(plain.size).toBe(1)
-    expect([...plain][0]).not.toContain("38;2;")
-    expect(stripAnsi(blinkDot(0, T0 + BLINK_FRAME_MS, look, false))).toBe("○")
+    for (let ms = 0; ms < BLINK_FRAME_MS; ms += 50) seen.add(blinkDot(0, T0 + ms, look))
+    expect([...seen]).toEqual(["\x1b[36m●\x1b[39m"])
+    expect(blinkDot(0, T0 + BLINK_FRAME_MS, look)).toBe("\x1b[36m○\x1b[39m")
+    expect(blinkDot(1, T0, look)).toBe("\x1b[36m○\x1b[39m")
   })
 
   it("never uses the terminal blink code", () => {
     const h = harness()
     h.start("a", "Fetch", { url: "https://a.com" })
     h.start("b", "Fetch", { url: "https://b.com" })
-    for (const fade of [true, false]) {
-      expect(h.render({ fade }).join("\n")).not.toContain("\x1b[5m")
-    }
+    expect(h.render().join("\n")).not.toContain("\x1b[5m")
+    expect(h.render().join("\n")).not.toContain("38;2;")
   })
 })
 

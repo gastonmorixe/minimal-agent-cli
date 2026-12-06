@@ -57,6 +57,7 @@ import { buildPendingModeChangeDecoration } from "./ui/chrome/mode-change-pendin
 import { buildQueueDecorationLines } from "./ui/chrome/queue-decoration.ts"
 import { coerceNoticeBlock, renderCommandNoticeBlock } from "./ui/command-notice.ts"
 import { Formatter } from "./ui/formatter/formatter.ts"
+import { createFrameClock } from "./ui/frame-clock.ts"
 import {
   prefixSubmittedAtLines,
   type SubmittedAtStyle,
@@ -236,18 +237,19 @@ export async function runReplLiveArea(
   // spinner+label as the top row of the live area. Tests can pass `null` to
   // disable, or supply their own controller.
   let statusRenderer: StatusController | null
+  // One frame clock: the status row and the slots paint on its frames.
+  const frameClock = createFrameClock(editor)
   if (opts && "statusRenderer" in opts) {
     statusRenderer = opts.statusRenderer ?? null
   } else {
     const { createLiveAreaStatus } = await import("./ui/status/live-area-status-factory.ts")
-    if (typeof editor.setStatus !== "function") {
-      throw new Error("runRepl: editor.setStatus is required when statusRenderer is omitted")
-    }
+    // It throws when the editor has no `setStatus`.
     statusRenderer = createLiveAreaStatus({
       bus: statusBus,
       editor,
       spinner: opts.spinner,
       tracker: agent.toolCallTracker?.() ?? null,
+      frameClock,
     })
   }
   const loader = agent.pluginLoader()
@@ -876,6 +878,7 @@ export async function runReplLiveArea(
           // Loader's event bus drives `refreshOn` slot events
           // (e.g. `quota.headersReceived` from `client.ts`).
           bus: loader?.bus(),
+          frameClock, // shared: all clocks change in one paint
           // Same frozen AgentContext the loader threads through every
           // other plugin context. Live-area slots see `ctx.agent` with
           // the SAME values as a TUI handler in the same session.
@@ -1478,6 +1481,7 @@ export async function runReplLiveArea(
     disposeExitGuard()
     liveAreaScheduler?.stop()
     tuiDiagnosticSurface?.detach()
+    // The frame clock has no timer now: each consumer above unsubscribed.
     statusRenderer?.stop()
     editor.stop()
     compositor.unmount()

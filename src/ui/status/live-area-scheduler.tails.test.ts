@@ -38,6 +38,7 @@ describe("LiveAreaScheduler — footer tails", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -71,6 +72,7 @@ describe("LiveAreaScheduler — footer tails", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -97,6 +99,7 @@ describe("LiveAreaScheduler — footer tails", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -121,6 +124,7 @@ describe("LiveAreaScheduler — footer tails", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     setDecorationSuffix("  · ♻ sk-lsp")
@@ -144,6 +148,7 @@ describe("LiveAreaScheduler — footer tails", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     setFooterTail("tps", "42/tps")
@@ -190,6 +195,7 @@ describe("LiveAreaScheduler — footer tails", () => {
     const sched = new LiveAreaScheduler([roster, quota, tps], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -216,6 +222,7 @@ describe("LiveAreaScheduler — footer tails", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     setFooterTail("tps", "42/tps")
@@ -264,6 +271,7 @@ describe("LiveAreaScheduler — footer tails", () => {
     const sched = new LiveAreaScheduler([carrier, a, b], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     sched.start()
@@ -289,6 +297,7 @@ describe("LiveAreaScheduler — suffix + tails coexistence", () => {
     const sched = new LiveAreaScheduler([slot], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       logger: () => {},
     })
     // Real-world scenario: diagnostics LSP badge inline + tps tail.
@@ -322,6 +331,7 @@ describe("LiveAreaScheduler — tail width budget", () => {
       const sched = new LiveAreaScheduler([slot], sink, {
         setTimeout: clock.setTimeout,
         clearTimeout: clock.clearTimeout,
+        now: clock.now,
         logger: () => {},
       })
       setFooterTail("tps", "28/tps")
@@ -352,6 +362,7 @@ describe("LiveAreaScheduler — tail width budget", () => {
       const sched = new LiveAreaScheduler([slot], sink, {
         setTimeout: clock.setTimeout,
         clearTimeout: clock.clearTimeout,
+        now: clock.now,
         logger: () => {},
       })
       setFooterTail("tps", "28/tps")
@@ -397,6 +408,7 @@ describe("LiveAreaScheduler — tail-only slot refresh", () => {
     const sched = new LiveAreaScheduler([quota, tps], sink, {
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      now: clock.now,
       bus,
       logger: () => {},
     })

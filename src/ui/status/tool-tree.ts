@@ -15,8 +15,8 @@
  *   in its first second. The limit comes from core (`resolveBashTimeout`).
  * - The header counts from the oldest call that still runs.
  * - The dot of a row blinks `●` / `○`, one frame per second. Its phase is
- *   fixed when the call starts (see `tool-calls.ts`). In truecolor the `●`
- *   fades from the tool color to dim in {@link FADE_STEPS} steps.
+ *   fixed when the call starts (see `tool-calls.ts`). The blink changes
+ *   only on a whole-second frame of the frame clock (`../frame-clock.ts`).
  * - At most {@link MAX_TREE_ROWS} call rows, and fewer when the tree would
  *   take more than half the terminal height. The calls that do not fit, and
  *   the queued calls, go side by side on the last tree row, in short form.
@@ -34,9 +34,6 @@ import { HEADER_PHASE, type LiveToolCall, type ToolCallsSnapshot } from "./tool-
 
 /** The most call rows of the tree (the side-by-side row counts as one). */
 export const MAX_TREE_ROWS = 10
-
-/** The steps of the fade of a `●` in truecolor. */
-export const FADE_STEPS = 5
 
 /** One blink frame lasts this long. A full cycle is two frames. */
 export const BLINK_FRAME_MS = 1000
@@ -67,70 +64,11 @@ export interface ToolTreeInput {
   rows: number
   /** A modal is open: dim `○` dots, no blink, no timer growth. */
   paused?: boolean
-  /** Fade the `●` in truecolor. `false`: only the glyph changes. */
-  fade?: boolean
   presentation: ReadonlyMap<string, ToolPresentation>
   /** The dir that paths are shown relative to. */
   cwd: string
   /** The user's home dir, for `~` paths outside the cwd. */
   home?: string
-}
-
-type RGB = readonly [number, number, number]
-
-/** The dim end of the fade, and the color of a dim dot. */
-const DIM_RGB: RGB = [96, 96, 96]
-
-const LEGACY_RGB: readonly RGB[] = [
-  [0, 0, 0],
-  [205, 49, 49],
-  [13, 188, 121],
-  [229, 229, 16],
-  [36, 114, 200],
-  [188, 63, 188],
-  [17, 168, 205],
-  [229, 229, 229],
-]
-
-const CUBE_LEVELS = [0, 95, 135, 175, 215, 255] as const
-
-/** The RGB of an xterm 256-color index. */
-function xterm256ToRgb(index: number): RGB {
-  if (index < 8) return LEGACY_RGB[index] ?? DIM_RGB
-  if (index < 16) return LEGACY_RGB[index - 8] ?? DIM_RGB
-  if (index >= 232) {
-    const level = 8 + (index - 232) * 10
-    return [level, level, level]
-  }
-  const n = index - 16
-  return [
-    CUBE_LEVELS[Math.floor(n / 36)] ?? 0,
-    CUBE_LEVELS[Math.floor(n / 6) % 6] ?? 0,
-    CUBE_LEVELS[n % 6] ?? 0,
-  ]
-}
-
-/** The RGB behind a foreground SGR open sequence, or `null` when unknown. */
-export function sgrToRgb(open: string): RGB | null {
-  const rgb = /\x1b\[38;2;(\d+);(\d+);(\d+)m/.exec(open)
-  if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])]
-  const idx = /\x1b\[38;5;(\d+)m/.exec(open)
-  if (idx) return xterm256ToRgb(Number(idx[1]))
-  const legacy = /\x1b\[(3[0-7]|9[0-7])m/.exec(open)
-  if (legacy) {
-    const code = Number(legacy[1])
-    return xterm256ToRgb(code >= 90 ? code - 90 + 8 : code - 30)
-  }
-  return null
-}
-
-function mix(from: RGB, to: RGB, t: number): RGB {
-  const at = (i: 0 | 1 | 2): number => Math.round(from[i] + (to[i] - from[i]) * t)
-  return [at(0), at(1), at(2)]
-}
-
-function fgRgb([r, g, b]: RGB): (text: string) => string {
-  return (text) => `\x1b[38;2;${r};${g};${b}m${text}\x1b[39m`
 }
 
 /** The foreground SGR open sequence of a color name of the `c` helper set. */
@@ -145,7 +83,6 @@ function openOf(color: string | undefined): string {
 interface ToolLook {
   icon: string
   paint: (text: string) => string
-  rgb: RGB | null
 }
 
 function lookOf(name: string, presentation: ReadonlyMap<string, ToolPresentation>): ToolLook {
@@ -154,7 +91,6 @@ function lookOf(name: string, presentation: ReadonlyMap<string, ToolPresentation
   return {
     icon: pres?.icon || DEFAULT_TOOL_ICON,
     paint: (text) => `${open}${text}\x1b[39m`,
-    rgb: sgrToRgb(open),
   }
 }
 
@@ -196,17 +132,13 @@ function limitTimeText(ms: number, limitMs: number, showElapsed: boolean): strin
 
 /**
  * The dot of a running call at `now`. A call of phase `p` shows `●` while
- * `floor(now / 1000) + p` is even. Without fade only the glyph changes;
- * with fade the `●` goes from the tool color to dim over its frame.
+ * `floor(now / 1000) + p` is even, else `○`. Only the glyph changes, one
+ * frame per second, the same as the Jobs and fleet widgets.
  */
-export function blinkDot(phase: 0 | 1, now: number, look: ToolLook, fade: boolean): string {
+export function blinkDot(phase: 0 | 1, now: number, look: ToolLook): string {
   const second = Math.floor(now / BLINK_FRAME_MS)
   const on = (second + phase) % 2 === 0
-  if (!on) return fade ? fgRgb(DIM_RGB)(DOT_OFF) : look.paint(DOT_OFF)
-  if (!fade || !look.rgb) return look.paint(DOT_ON)
-  const into = now - second * BLINK_FRAME_MS
-  const step = Math.min(FADE_STEPS - 1, Math.floor((into / BLINK_FRAME_MS) * FADE_STEPS))
-  return fgRgb(mix(look.rgb, DIM_RGB, step / FADE_STEPS))(DOT_ON)
+  return look.paint(on ? DOT_ON : DOT_OFF)
 }
 
 function dimDot(glyph: string): string {
@@ -302,12 +234,6 @@ export function shortTarget(
   return ""
 }
 
-/** True when the terminal can show 24-bit color (`COLORTERM`). */
-export function supportsTruecolor(env: Readonly<Record<string, string | undefined>>): boolean {
-  const value = (env.COLORTERM ?? "").toLowerCase()
-  return value === "truecolor" || value === "24bit"
-}
-
 /** One call, with what the rows need. */
 interface Item {
   call: LiveToolCall
@@ -327,7 +253,7 @@ function itemOf(call: LiveToolCall, input: ToolTreeInput): Item {
 function dotOf(item: Item, input: ToolTreeInput): string {
   if (item.call.state === "queued") return dimDot(DOT_QUEUED)
   if (input.paused) return dimDot(DOT_OFF)
-  return blinkDot(item.call.phase, input.now, item.look, input.fade === true)
+  return blinkDot(item.call.phase, input.now, item.look)
 }
 
 /** The oldest start among the running calls. */
@@ -358,9 +284,7 @@ function headerRow(input: ToolTreeInput, items: readonly Item[]): string {
   if (input.paused) {
     return `${dimDot(DOT_OFF)} ${ansiStyle.dim(`Paused · ${toolsWord(running.length)}`)}${time}`
   }
-  const dot = first
-    ? blinkDot(HEADER_PHASE, input.now, first.look, input.fade === true)
-    : dimDot(DOT_OFF)
+  const dot = first ? blinkDot(HEADER_PHASE, input.now, first.look) : dimDot(DOT_OFF)
   const wait = queued.length > 0 ? ansiStyle.dim(` · ${queued.length} queued`) : ""
   return `${dot} Running ${toolsWord(running.length)}${wait}${time}`
 }

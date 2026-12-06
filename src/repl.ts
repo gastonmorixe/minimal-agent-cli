@@ -241,6 +241,8 @@ export interface ReplEditor {
   beginFrame?(): void
   /** Optional. End the frame of {@link beginFrame}. */
   endFrame?(): void
+  /** Optional. One live-area paint for all the status, footer and header changes in `fn`. */
+  batch?(fn: () => void): void
   /** Called after terminal resize so live-area rows can reflow immediately. */
   notifyResize?(): void
   /**

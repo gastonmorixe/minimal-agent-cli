@@ -193,7 +193,14 @@ function fmtTokens(n: number): string {
 }
 
 export interface FormatActivityOptions {
+  /** The real time, for the stall verdict and the rate. */
   now?: number
+  /**
+   * The frame time for the time text (`Thinking · 14s` and
+   * `last output 3s ago`): the frame clock time floored to the second.
+   * Default: `now`.
+   */
+  displayNow?: number
   maxWidth?: number
   stallThresholdMs?: number
   entryStartedAt?: number
@@ -218,6 +225,7 @@ export function formatActivityInfix(
   const activity: StatusActivity =
     direction === rawActivity.direction ? rawActivity : { ...rawActivity, direction }
   const now = opts.now ?? Date.now()
+  const shownNow = opts.displayNow ?? now
   const stallThresh = opts.stallThresholdMs ?? stallThresholdFor(activity)
   const dir = activity.direction
   // Judge progress by content, not bytes, when core reports it: a
@@ -241,9 +249,9 @@ export function formatActivityInfix(
     activity.phase &&
     BLOCK_PHASES.has(activity.phase) &&
     activity.phaseStartedAt != null &&
-    now - activity.phaseStartedAt >= 1_000
+    shownNow - activity.phaseStartedAt >= 1_000
   ) {
-    segs.push(c.faintWhite(formatElapsed(now - activity.phaseStartedAt)))
+    segs.push(c.faintWhite(formatElapsed(shownNow - activity.phaseStartedAt)))
   }
 
   if (!opts.hideBytes) {
@@ -274,7 +282,7 @@ export function formatActivityInfix(
   }
 
   if (stalled && progressAt != null) {
-    const sinceMs = now - progressAt
+    const sinceMs = shownNow - progressAt
     const sinceS = Math.max(1, Math.floor(sinceMs / 1000))
     const what = usesContent ? "last output" : "last byte"
     segs.unshift(c.faintWhite(`${what} ${formatElapsed(sinceS * 1000)} ago`))

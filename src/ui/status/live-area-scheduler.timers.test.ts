@@ -1,6 +1,6 @@
 /**
- * Timer tests for `LiveAreaScheduler`: each slot keeps exactly one periodic
- * timer, also when `refreshOn` events fire it off-cycle.
+ * Timer tests for `LiveAreaScheduler`: the slots share one frame-clock
+ * timer, also when `refreshOn` events fire them off-cycle.
  *
  * Regression: `scheduleNext` armed a new timer and did not clear the pending
  * one. Each `refreshOn` event (and each event dropped while a tick was in
@@ -14,11 +14,15 @@ import { describe, expect, it } from "bun:test"
 
 import { EventBus } from "@minimal-agent/core/host/event-bus"
 
+import type { LiveAreaHandlerContext } from "@minimal-agent/core/plugin-api/types/plugin"
 import { FakeClock, makeSink, makeSlot } from "./live-area-scheduler.fixtures.ts"
 import { LiveAreaScheduler } from "./live-area-scheduler.ts"
 
+/** The handler context with the frame time (optional in an older core). */
+type SlotCtx = LiveAreaHandlerContext & { nowMs?: number }
+
 /** One slot on a 1 s period that also re-fires on `x.event`. */
-function rig(invoke: () => Promise<string | null>) {
+function rig(invoke: (ctx: SlotCtx) => Promise<string | null>) {
   const clock = new FakeClock()
   const bus = new EventBus(() => {})
   const slot = makeSlot({ id: "probe", refreshMs: 1000, invoke })
@@ -27,6 +31,7 @@ function rig(invoke: () => Promise<string | null>) {
     bus,
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
+    now: clock.now,
     logger: () => {},
   })
   return { clock, bus, sched }
@@ -90,27 +95,35 @@ describe("LiveAreaScheduler: one pending timer per slot", () => {
     sched.stop()
   })
 
-  it("counts the period from the last fire: a steady event stream has no extra periodic run", async () => {
-    let runs = 0
-    const { clock, bus, sched } = rig(async () => {
-      runs++
+  it("keeps the grid: an event stream does not move the periodic prefetch", async () => {
+    const calls: Array<{ at: number; nowMs: number }> = []
+    let clockRef: FakeClock | null = null
+    const { clock, bus, sched } = rig(async (ctx) => {
+      calls.push({ at: clockRef?.now() ?? 0, nowMs: ctx.nowMs ?? -1 })
       return "row"
     })
+    clockRef = clock
     sched.start()
     await clock.tick(10)
-    expect(runs).toBe(1)
-
-    // 12 events, 400 ms apart: 4.8 s, closer together than the 1 s period.
+    calls.length = 0
+    // 12 events, 430 ms apart: closer together than the 1 s period. No
+    // event lands exactly on a prefetch time (600 mod 1000).
     for (let i = 0; i < 12; i++) {
       bus.emit("x.event", {})
-      await clock.tick(400)
+      await clock.tick(430)
     }
-    // One run for each event, and no periodic run between them.
-    expect(runs).toBe(13)
-
-    // The periodic run comes back one period after the last fire.
-    await clock.tick(1000)
-    expect(runs).toBe(14)
+    // A periodic call starts 400 ms before its frame. Events do not move it.
+    const periodic = calls.filter((c) => c.nowMs - c.at === 400)
+    expect(periodic.length).toBeGreaterThanOrEqual(4)
+    for (const c of periodic) expect(c.at % 1000).toBe(600)
+    for (let i = 1; i < periodic.length; i++) {
+      expect((periodic[i]?.nowMs ?? 0) - (periodic[i - 1]?.nowMs ?? 0)).toBe(1000)
+    }
+    // Each event call renders a whole second, never the future past the next frame.
+    for (const c of calls) {
+      expect(c.nowMs % 1000).toBe(0)
+      expect(c.nowMs - c.at).toBeLessThanOrEqual(400)
+    }
     expect(clock.pendingCount()).toBe(1)
     sched.stop()
   })

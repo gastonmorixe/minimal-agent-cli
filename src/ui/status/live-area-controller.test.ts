@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { StatusBus } from "@minimal-agent/core/host/status-bus"
 import { displayWidth, stripAnsi } from "@minimal-agent/core/plugin-api/utils/term-width"
 import { _resetNerdGlyphCellsForTest, setNerdGlyphCells } from "../../terminal/nerd-glyph-width.ts"
+import { FrameClock } from "../frame-clock.ts"
 import { BlinkingNerdSpinner, type Spinner } from "../spinner/index.ts"
-
-import { LiveAreaStatusController } from "./live-area-controller.ts"
+import { framePeriodFor, LiveAreaStatusController } from "./live-area-controller.ts"
+import { FakeClock } from "./live-area-scheduler.fixtures.ts"
 
 class FakeEditor {
   readonly statuses: Array<string | null> = []
@@ -170,32 +171,87 @@ describe("LiveAreaStatusController", () => {
     ctrl.stop()
   })
 
-  it("animates status rows by default (timer ticks while a status is active)", async () => {
+  it("animates status rows on the frame clock (one frame per spinner period, aligned)", async () => {
     // Spinner that emits a DIFFERENT glyph on every render call so the
     // controller's `editor.setStatus` short-circuit (skip when text
-    // unchanged) does not mask the animation timer. If the timer fires
-    // at all, additional paints land in `editor.statuses` beyond the
-    // single paint triggered by `bus.create`.
+    // unchanged) does not mask the frames. A 500 ms blink asks for 2 fps.
     let renders = 0
     const tickingSpinner: Spinner = {
       ...fakeSpinner,
-      render: () => ({ glyph: String(renders++) }),
+      preferredFps: 2,
+      render: () => ({ glyph: String(renders++), requestedFps: 2 }),
     }
+    const fake = new FakeClock({ start: 1_700_000_000_123 })
+    const frameClock = new FrameClock({
+      now: fake.now,
+      setTimeout: fake.setTimeout,
+      clearTimeout: fake.clearTimeout,
+    })
     const bus = new StatusBus()
     const editor = new FakeEditor()
     const ctrl = new LiveAreaStatusController(bus, editor, {
       spinner: tickingSpinner,
-      // 20 fps → 50 ms tick. With a 200 ms wait we expect 3-4 ticks.
-      maxFps: 20,
+      maxFps: 8,
+      now: fake.now,
+      frameClock,
     })
     ctrl.start()
+    expect(fake.pendingCount()).toBe(0) // no status: no timer
     bus.create("steady", { notificationId: "n4", category: "agent" })
     const afterCreate = editor.statuses.length
-
-    await new Promise((resolve) => setTimeout(resolve, 200))
-
-    expect(editor.statuses.length).toBeGreaterThan(afterCreate)
+    // One timer, on the 500 ms grid (T + 5 ms).
+    expect(fake.pendingTimes()).toEqual([1_700_000_000_505])
+    await fake.tick(2_000)
+    expect(editor.statuses.length - afterCreate).toBe(4)
     ctrl.stop()
+    expect(fake.pendingCount()).toBe(0)
+  })
+
+  it("steps the (Ns) suffix by +1 on whole-second frames only", async () => {
+    const fake = new FakeClock({ start: 1_700_000_000_737 })
+    const frameClock = new FrameClock({
+      now: fake.now,
+      setTimeout: fake.setTimeout,
+      clearTimeout: fake.clearTimeout,
+    })
+    const bus = new StatusBus()
+    const seen: Array<{ at: number; secs: number }> = []
+    const editor = {
+      setStatus(text: string | readonly string[] | null) {
+        const m = typeof text === "string" ? /\((\d+)s\)/.exec(stripAnsi(text)) : null
+        seen.push({ at: fake.now(), secs: m ? Number(m[1]) : 0 })
+      },
+    }
+    const ctrl = new LiveAreaStatusController(bus, editor, {
+      spinner: new BlinkingNerdSpinner(),
+      now: fake.now,
+      frameClock,
+    })
+    ctrl.start()
+    bus.create("Thinking", { notificationId: "n", category: "agent" })
+    await fake.tick(30_000)
+    let last = 0
+    for (const s of seen) {
+      if (s.secs !== last) {
+        expect(s.secs - last).toBe(1)
+        expect(s.at % 1000).toBe(5) // the commit of a whole-second frame
+      }
+      last = s.secs
+    }
+    expect(last).toBeGreaterThanOrEqual(29)
+    ctrl.stop()
+    expect(fake.pendingCount()).toBe(0)
+  })
+
+  it("picks a frame period that divides one second", () => {
+    expect(framePeriodFor(2)).toBe(500)
+    expect(framePeriodFor(8)).toBe(125)
+    expect(framePeriodFor(5)).toBe(200)
+    expect(framePeriodFor(4)).toBe(250)
+    expect(framePeriodFor(3)).toBe(500)
+    expect(framePeriodFor(1)).toBe(1000)
+    expect(framePeriodFor(0.5)).toBe(1000)
+    expect(1000 % framePeriodFor(12.5)).toBe(0)
   })
 
   it("blink-stable when PUA is detected as 2 cells (patched Nerd Font)", () => {
