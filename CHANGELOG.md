@@ -103,6 +103,12 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Fixed
 
+- 2026-12-08: **The shell layout timing test failed most umbrella CI runs**
+  (`src/cli/shell-layout/corpus.test.ts`). It timed one layout of a 128 KB
+  input against 50 ms. A laptop takes 20 to 30 ms, but a busy CI runner took
+  up to 169 ms. With all CPU cores busy, 7 of 10 local runs failed. Now the
+  test takes the best of 5 runs against 200 ms. The same load gives 0 of 10
+  failures, and a quadratic layout (626 ms) still fails the test.
 - Computer-use helper build (`compile.ts`, `computer-use-helper.ts`,
   `gen-embedded-plugins.ts`):
   1. The helper dir `tmp/cu-helper/<target id>/` goes into the compile

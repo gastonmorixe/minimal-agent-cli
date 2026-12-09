@@ -48,18 +48,26 @@ describe("layoutShell corpus invariants", () => {
     }
   })
 
-  test("a 128 KB input lays out in under 50 ms", () => {
+  // A linear layout of 128 KB takes 20 to 30 ms on a laptop (2026-12-08). A
+  // quadratic one takes seconds. The best of 5 runs drops the slow runs that a
+  // busy CI runner gives, and 200 ms still catches a quadratic layout. A single
+  // run against 50 ms failed in most umbrella CI runs.
+  test("a 128 KB input lays out in linear time", () => {
     const inputs = [
       'for f in *; do echo "$f" | grep -v x && cat <<EOF\nline\nEOF\ndone; '.repeat(1900),
       "x".repeat(128 * 1024),
       `bash -c '${"echo a; ".repeat(16000)}'`,
     ]
     for (const big of inputs) {
-      layoutShell(big, 100)
-      const t0 = performance.now()
       const rows = layoutShell(big, 100)
-      expect(performance.now() - t0).toBeLessThan(50)
       expect(rows.length).toBeLessThanOrEqual(200)
+      let best = Number.POSITIVE_INFINITY
+      for (let i = 0; i < 5; i++) {
+        const t0 = performance.now()
+        layoutShell(big, 100)
+        best = Math.min(best, performance.now() - t0)
+      }
+      expect(best).toBeLessThan(200)
     }
   })
 })
