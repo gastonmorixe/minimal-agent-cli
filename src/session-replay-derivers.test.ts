@@ -10,8 +10,11 @@ import {
   type ReplayToolRenderInput,
   registerReplayRenderer,
 } from "./session-replay-derivers.ts"
-import { testSideband } from "./test-utils/sideband-fixture.ts"
+import { sidebandFixturePresent, testSideband } from "./test-utils/sideband-fixture.ts"
 import { newFileDisplay } from "./ui/tool-transcript/diff-rows.ts"
+
+/** A test that needs the real sideband codec of the plugins checkout. It skips when the checkout is missing. */
+const itCodec = it.skipIf(!sidebandFixturePresent())
 
 function stripAnsi(s: string): string {
   return s.replace(/\x1b\[[0-9;]*m/g, "")
@@ -92,7 +95,7 @@ describe("deriveTaskDisplay", () => {
     expect(deriveTaskDisplay({ sideband: testSideband, content: "\n\n\n" })).toBeUndefined()
   })
 
-  it("strips trailing <ma::agent::output-preview> annotation before splitting", () => {
+  itCodec("strips trailing <ma::agent::output-preview> annotation before splitting", () => {
     // The agent appends this when a TUI preview was clamped : we don't
     // want it bleeding into the derived footer.
     const content = [
@@ -109,7 +112,7 @@ describe("deriveTaskDisplay", () => {
     expect(d?.display).toBe("  body 1\n  body 2")
   })
 
-  it("strips trailing [truncated:] annotation before splitting", () => {
+  itCodec("strips trailing [truncated:] annotation before splitting", () => {
     const content = ["header", "body", "footer", "", "[truncated: at 64 KB...]"].join("\n")
     const d = deriveTaskDisplay({ sideband: testSideband, content })
     expect(d?.displayHeader).toBe("header")
@@ -135,7 +138,7 @@ describe("deriveTaskDisplay with a stored outcome (T8 replay parity)", () => {
     return { v: 1, bodyEnd: start, annotations: [{ kind, start, end: content.length }] }
   }
 
-  it("output-preview: the body from outcome equals the body from the regex", () => {
+  itCodec("output-preview: the body from outcome equals the body from the regex", () => {
     const opener = "\n\n<ma::agent::output-preview"
     const content = `${BODY}${opener} shown="3" total="5" tool="Task">noise</ma::agent::output-preview>`
     const outcome = outcomeFor(content, opener, "output-preview")
@@ -146,7 +149,7 @@ describe("deriveTaskDisplay with a stored outcome (T8 replay parity)", () => {
     expect(withOutcome?.displayFooter).toBe("footer line")
   })
 
-  it("[truncated:] footer: the body from outcome equals the body from the regex", () => {
+  itCodec("[truncated:] footer: the body from outcome equals the body from the regex", () => {
     const opener = "\n\n[truncated:"
     const content = `${BODY}${opener} at 64 KB...]`
     const outcome = outcomeFor(content, opener, "output-truncated")
@@ -194,7 +197,7 @@ describe("deriveTaskDisplay with a stored outcome (T8 replay parity)", () => {
     }
   })
 
-  it("no outcome: the regex path is unchanged", () => {
+  itCodec("no outcome: the regex path is unchanged", () => {
     const content = `${BODY}\n\n[note: x]`
     expect(deriveTaskDisplay({ sideband: testSideband, content, outcome: undefined })).toEqual(
       deriveTaskDisplay({ sideband: testSideband, content }),

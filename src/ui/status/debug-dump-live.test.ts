@@ -24,6 +24,7 @@ import {
 } from "@minimal-agent/core/host/request-inspector"
 import { attachRequestDumpLog } from "../../logging/request-dump-log.ts"
 import { stripSizeLabels } from "../../logging/request-dump-size.fixtures.ts"
+import { sidebandFixturePresent } from "../../test-utils/sideband-fixture.ts"
 import { fakeOrigins, type SnapInput, snapOf, VERBOSE_REQUEST } from "./debug-dump.fixtures.ts"
 import {
   attachLiveAreaRequestDump,
@@ -34,6 +35,9 @@ import {
   liveDumpWrapWidth,
 } from "./debug-dump-live.ts"
 import { ScrollbackDiagnosticSink } from "./scrollback.ts"
+
+/** A test that needs the real sideband codec of the plugins checkout. It skips when the checkout is missing. */
+const itCodec = it.skipIf(!sidebandFixturePresent())
 
 /** Strip SGR so assertions can look for text, not escapes. */
 const strip = (s: string): string => stripSizeLabels(s.replace(/\x1b\[[0-9;]*m/g, ""))
@@ -143,7 +147,7 @@ describe("attachRequestDumpRenderer", () => {
     handle.dispose()
   })
 
-  it("origins reach the renderer", () => {
+  itCodec("origins reach the renderer", () => {
     const inspector = createRequestInspector()
     const writes: string[] = []
     const handle = attachRequestDumpRenderer({

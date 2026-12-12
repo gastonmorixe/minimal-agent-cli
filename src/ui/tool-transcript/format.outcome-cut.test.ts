@@ -7,13 +7,17 @@
 
 import { describe, expect, it } from "bun:test"
 import type { ToolViewOutcome } from "@minimal-agent/core/host-kit/tool-executor-adapter"
-import { testSideband } from "../../test-utils/sideband-fixture.ts"
+import { sidebandFixturePresent, testSideband } from "../../test-utils/sideband-fixture.ts"
 import type {
   CodeHighlighter,
   CodeHighlightRequest,
 } from "../formatter/mdstream-code-highlighter.ts"
 import { formatToolPreview } from "./format.ts"
 import { createReplToolView } from "./tool-view.ts"
+
+/** A test that needs the real sideband codec of the plugins checkout. It skips when the checkout is missing. */
+const itCodec = it.skipIf(!sidebandFixturePresent())
+const describeCodec = describe.skipIf(!sidebandFixturePresent())
 
 const BODY = Array.from({ length: 14 }, (_, i) => `line ${i + 1}`).join("\n")
 
@@ -40,7 +44,7 @@ describe("formatToolPreview: bodyEnd parity with the regex cut", () => {
   })
 
   for (const [kind, text] of Object.entries(ANNOTATIONS)) {
-    it(`${kind}: bodyEnd gives the same rows as the regex`, () => {
+    itCodec(`${kind}: bodyEnd gives the same rows as the regex`, () => {
       const content = BODY + text
       const withEnd = formatToolPreview(content, false, undefined, bashOpts(BODY.length))
       expect(withEnd).toEqual(formatToolPreview(content, false, undefined, bashOpts()))
@@ -49,27 +53,30 @@ describe("formatToolPreview: bodyEnd parity with the regex cut", () => {
     })
   }
 
-  it("all annotations stacked in the fixed order: same rows", () => {
+  itCodec("all annotations stacked in the fixed order: same rows", () => {
     const content = BODY + Object.values(ANNOTATIONS).join("")
     expect(formatToolPreview(content, false, undefined, bashOpts(BODY.length))).toEqual(
       formatToolPreview(content, false, undefined, bashOpts()),
     )
   })
 
-  it("INTENDED FIX (R3, CLI display only): a body with a log line `\\n\\n[note:` is not cut by bodyEnd", () => {
-    const body = "start\n\n[note: this is a log line]\nend"
-    const content = body + ANNOTATIONS["output-truncated"]
-    const regexRows = formatToolPreview(content, false, undefined, bashOpts()).join("\n")
-    const endRows = formatToolPreview(content, false, undefined, bashOpts(body.length)).join("\n")
-    // The old regex found the earliest prefix and cut inside the body. The
-    // sideband codec (step 13) reads only the trailing run, so the fallback
-    // now keeps the whole body too: the same rows as the bodyEnd path.
-    expect(regexRows).toBe(endRows)
-    // The bodyEnd path keeps the whole body.
-    expect(endRows).toContain("[note: this is a log line]")
-    expect(endRows).toContain("end")
-    expect(endRows).not.toContain("[truncated:")
-  })
+  itCodec(
+    "INTENDED FIX (R3, CLI display only): a body with a log line `\\n\\n[note:` is not cut by bodyEnd",
+    () => {
+      const body = "start\n\n[note: this is a log line]\nend"
+      const content = body + ANNOTATIONS["output-truncated"]
+      const regexRows = formatToolPreview(content, false, undefined, bashOpts()).join("\n")
+      const endRows = formatToolPreview(content, false, undefined, bashOpts(body.length)).join("\n")
+      // The old regex found the earliest prefix and cut inside the body. The
+      // sideband codec (step 13) reads only the trailing run, so the fallback
+      // now keeps the whole body too: the same rows as the bodyEnd path.
+      expect(regexRows).toBe(endRows)
+      // The bodyEnd path keeps the whole body.
+      expect(endRows).toContain("[note: this is a log line]")
+      expect(endRows).toContain("end")
+      expect(endRows).not.toContain("[truncated:")
+    },
+  )
 
   it("a bad bodyEnd gives the old result and never throws", () => {
     const content = BODY + ANNOTATIONS["output-truncated"]
@@ -83,7 +90,7 @@ describe("formatToolPreview: bodyEnd parity with the regex cut", () => {
   })
 })
 
-describe("REPL tool view: outcome.bodyEnd", () => {
+describeCodec("REPL tool view: outcome.bodyEnd", () => {
   const run = async (content: string, withOutcome: boolean): Promise<string[]> => {
     const rows: string[] = []
     const view = createReplToolView({
@@ -110,7 +117,7 @@ describe("REPL tool view: outcome.bodyEnd", () => {
   })
 })
 
-describe("REPL tool view: Read highlight with `outcome.bodyEnd`", () => {
+describeCodec("REPL tool view: Read highlight with `outcome.bodyEnd`", () => {
   // A Read body is `cat -n` text: `<number>\t<code>`.
   const CODE = [
     "const a = 1",

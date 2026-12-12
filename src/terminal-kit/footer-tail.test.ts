@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 
 import { applyFooterTails, clearFooterTails, getFooterTails, setFooterTail } from "./footer-tail.ts"
 
@@ -6,6 +6,9 @@ const widthOf = (s: string) => s.length
 
 describe("footer-tail registry", () => {
   beforeEach(() => clearFooterTails())
+  // The registry is module state: a tail left here shows in the footer
+  // lines of a later test file in the same process (the live-area soak).
+  afterEach(() => clearFooterTails())
 
   it("returns empty string when no tails published", () => {
     expect(getFooterTails()).toBe("")

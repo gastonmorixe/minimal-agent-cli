@@ -16,7 +16,10 @@ import type { ToolResultBlock } from "@minimal-agent/core/sdk/messages"
 
 import { replayToScrollback } from "./session-replay.ts"
 import { loadResumeState } from "./startup/resume-load.ts"
-import { testSideband } from "./test-utils/sideband-fixture.ts"
+import { sidebandFixturePresent, testSideband } from "./test-utils/sideband-fixture.ts"
+
+/** A test that needs the real sideband codec of the plugins checkout. It skips when the checkout is missing. */
+const itCodec = it.skipIf(!sidebandFixturePresent())
 
 const ANSI_RE = new RegExp(`${String.fromCodePoint(0x1b)}\\[[0-9;?]*[ -/]*[@-~]`, "g")
 const stripAnsi = (s: string): string => s.replace(ANSI_RE, "")
@@ -204,18 +207,21 @@ describe("M3-5: the Read highlight cut reads the stored outcome", () => {
     return out
   }
 
-  it("a Read with a [truncated:] footer and a valid outcome gives the same scrollback", async () => {
-    const without = await readScrollback(undefined)
-    const start = CODE.length
-    const valid = {
-      v: 1,
-      bodyEnd: start,
-      annotations: [{ kind: "output-truncated", start, end: start + FOOTER.length }],
-    }
-    const withValid = await readScrollback(valid)
-    expect(stripAnsi(without)).toContain("<<const a = 1>>")
-    expect(withValid).toBe(without)
-  })
+  itCodec(
+    "a Read with a [truncated:] footer and a valid outcome gives the same scrollback",
+    async () => {
+      const without = await readScrollback(undefined)
+      const start = CODE.length
+      const valid = {
+        v: 1,
+        bodyEnd: start,
+        annotations: [{ kind: "output-truncated", start, end: start + FOOTER.length }],
+      }
+      const withValid = await readScrollback(valid)
+      expect(stripAnsi(without)).toContain("<<const a = 1>>")
+      expect(withValid).toBe(without)
+    },
+  )
 
   it("a bad outcome gives the same scrollback and does not crash", async () => {
     const without = await readScrollback(undefined)

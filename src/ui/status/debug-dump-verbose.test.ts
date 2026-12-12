@@ -23,9 +23,12 @@ import type { VerboseRenderOptions } from "./debug-dump-verbose.ts"
 /** Strip SGR so assertions can look for text, not escapes. */
 const strip = (s: string): string => stripSizeLabels(s.replace(/\x1b\[[0-9;]*m/g, ""))
 
-/** Render a view in verbose form. */
-import { testSideband } from "../../test-utils/sideband-fixture.ts"
+import { sidebandFixturePresent, testSideband } from "../../test-utils/sideband-fixture.ts"
 
+/** A test that needs the real sideband codec of the plugins checkout. It skips when the checkout is missing. */
+const itCodec = it.skipIf(!sidebandFixturePresent())
+
+/** Render a view in verbose form. */
 function verbose(view: DumpView, opts: VerboseRenderOptions = {}): string[] {
   // The host always has a codec: the real one of the sibling checkout.
   return renderDumpBlock(view, undefined, { sideband: testSideband, ...opts, enabled: true })
@@ -127,7 +130,7 @@ describe("verbose dump: real lines", () => {
     expect(raw).toContain("\x1b[35mblock 0\x1b[39m \x1b[1m\x1b[92m[cached]\x1b[39m\x1b[22m")
   })
 
-  it("strips control bytes out of every reference-line source", () => {
+  itCodec("strips control bytes out of every reference-line source", () => {
     const request: SnapInput = {
       messages: [
         {
@@ -161,7 +164,7 @@ describe("verbose dump: real lines", () => {
     expect(raw).toContain("↳ p[31mid")
   })
 
-  it("fits a reference line to the wrap width", () => {
+  itCodec("fits a reference line to the wrap width", () => {
     const narrow = verbose(
       viewOf({ system: [{ type: "text", text: '<ma::sys::tool name="Skill">' }] }),
       {
@@ -303,7 +306,7 @@ describe("verbose dump: reference lines", () => {
     expect(plain).toContain("  │          ↳ tool_result · from tool_use Bash #a1")
   })
 
-  it("names the core slot and each plugin section of a system block", () => {
+  itCodec("names the core slot and each plugin section of a system block", () => {
     const i = plain.indexOf("  │          ↳ core · sessionContext")
     expect(i).toBeGreaterThan(0)
     const skill = plain.indexOf(
@@ -324,7 +327,7 @@ describe("verbose dump: reference lines", () => {
     expect(plain[i + 1]).toBe("  │          ↳ origin not recorded")
   })
 
-  it("names a <ma::agent::NAME> attachment, and its writer when the mark has one", () => {
+  itCodec("names a <ma::agent::NAME> attachment, and its writer when the mark has one", () => {
     // Built from parts, so the test adds no hand-written tag literal.
     const tasks = "ma::agent::tasks"
     const policy = "ma::agent::policy"
@@ -354,7 +357,7 @@ describe("verbose dump: reference lines", () => {
     )
   })
 
-  it("prints 'origin not recorded' when the loader has no data", () => {
+  itCodec("prints 'origin not recorded' when the loader has no data", () => {
     const bare = verbose(block).map(strip)
     const sys = bare.indexOf("  │       block 0 [cached]")
     expect(bare[sys + 1]).toBe("  │          ↳ origin not recorded")

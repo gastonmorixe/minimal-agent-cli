@@ -10,6 +10,7 @@ import type { LiveAreaHandlerContext } from "@minimal-agent/core/plugin-api/type
 import { stripAnsi } from "@minimal-agent/core/plugin-api/utils/term-width"
 import { LiveBatch, statusRowsEqual } from "../../editor/live-batch.ts"
 import { TOOL_PRESENTATION } from "../../plugins-ui/tool-presentation.ts"
+import { clearFooterTails } from "../../terminal-kit/footer-tail.ts"
 import { FrameClock, type FrameSubscriber } from "../frame-clock.ts"
 import type { Spinner } from "../spinner/index.ts"
 import { LiveAreaStatusController } from "./live-area-controller.ts"
@@ -137,6 +138,9 @@ const BASE_MS = 1_700_000_000_000
  * call (when on) starts at the rig start, at a random phase too.
  */
 export function soakRig(opts: SoakOptions): SoakRig {
+  // The footer tails are module state. A tail from an other test adds text
+  // to the slot lines, and then `clocksOf` cannot read the seconds.
+  clearFooterTails()
   const rand = seeded(opts.seed)
   const lateness = opts.lateness ?? ((r: () => number) => Math.floor(r() * 21))
   const fake = new FakeClock({

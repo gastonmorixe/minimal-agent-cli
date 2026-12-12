@@ -1,8 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import type { Message } from "@minimal-agent/core/sdk/messages"
 import { buildResumeHeader, replayToScrollback, stringifyUserText } from "./session-replay.ts"
-import { testSideband } from "./test-utils/sideband-fixture.ts"
+import { sidebandFixturePresent, testSideband } from "./test-utils/sideband-fixture.ts"
 import { ToolTimeTracker } from "./ui/tool-transcript/tool-time.ts"
+
+/** A test that needs the real sideband codec of the plugins checkout. It skips when the checkout is missing. */
+const itCodec = it.skipIf(!sidebandFixturePresent())
 
 class CaptureSink {
   out = ""
@@ -141,47 +144,50 @@ describe("replayToScrollback", () => {
     expect(stripAnsi(sink.out)).toContain("(no result on disk)")
   })
 
-  it("strips <mode-change> activation blocks and uses the per-mode prompt prefix", async () => {
-    const { ModeManager } = await import("@minimal-agent/core/host-kit/modes")
-    const ASK_MANIFEST = { id: "ask", label: "ASK" }
-    const modeManager = new ModeManager([ASK_MANIFEST])
-    const messages: Message[] = [
-      {
-        role: "user",
-        content: [
-          { type: "text", text: '<mode-change from="default" to="ask" />' },
-          { type: "text", text: "ask question" },
-        ],
-      },
-      { role: "assistant", content: [{ type: "text", text: "answer" }] },
-      {
-        role: "user",
-        content: [{ type: "text", text: "follow-up still in ask" }],
-      },
-      {
-        role: "user",
-        content: [
-          { type: "text", text: '<mode-change from="ask" to="default" />' },
-          { type: "text", text: "back to default" },
-        ],
-      },
-    ]
-    const sink = new CaptureSink()
-    await replayToScrollback(messages, sink, { sideband: testSideband, modeManager })
-    const plain = stripAnsi(sink.out)
-    // The activation tag itself never reaches the rendered output.
-    expect(plain).not.toContain("<mode-change")
-    // First turn renders under the ASK prompt prefix.
-    expect(plain).toContain("ASK ❯ ask question")
-    // Follow-up turn (no <mode-change>) inherits the prior mode.
-    expect(plain).toContain("ASK ❯ follow-up still in ask")
-    // After mode-change to default, the prefix returns to the bare arrow…
-    expect(plain).toContain("❯ back to default")
-    // …and specifically NOT under an ASK label.
-    expect(plain).not.toContain("ASK ❯ back to default")
-  })
+  itCodec(
+    "strips <mode-change> activation blocks and uses the per-mode prompt prefix",
+    async () => {
+      const { ModeManager } = await import("@minimal-agent/core/host-kit/modes")
+      const ASK_MANIFEST = { id: "ask", label: "ASK" }
+      const modeManager = new ModeManager([ASK_MANIFEST])
+      const messages: Message[] = [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: '<mode-change from="default" to="ask" />' },
+            { type: "text", text: "ask question" },
+          ],
+        },
+        { role: "assistant", content: [{ type: "text", text: "answer" }] },
+        {
+          role: "user",
+          content: [{ type: "text", text: "follow-up still in ask" }],
+        },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: '<mode-change from="ask" to="default" />' },
+            { type: "text", text: "back to default" },
+          ],
+        },
+      ]
+      const sink = new CaptureSink()
+      await replayToScrollback(messages, sink, { sideband: testSideband, modeManager })
+      const plain = stripAnsi(sink.out)
+      // The activation tag itself never reaches the rendered output.
+      expect(plain).not.toContain("<mode-change")
+      // First turn renders under the ASK prompt prefix.
+      expect(plain).toContain("ASK ❯ ask question")
+      // Follow-up turn (no <mode-change>) inherits the prior mode.
+      expect(plain).toContain("ASK ❯ follow-up still in ask")
+      // After mode-change to default, the prefix returns to the bare arrow…
+      expect(plain).toContain("❯ back to default")
+      // …and specifically NOT under an ASK label.
+      expect(plain).not.toContain("ASK ❯ back to default")
+    },
+  )
 
-  it("parses <mode-change> blocks that include the at= timestamp attribute", async () => {
+  itCodec("parses <mode-change> blocks that include the at= timestamp attribute", async () => {
     // Forward-compat: new logs carry `at="..."`. The replay should treat
     // them identically to the legacy no-`at` form (strip + thread mode).
     const { ModeManager } = await import("@minimal-agent/core/host-kit/modes")
@@ -206,59 +212,65 @@ describe("replayToScrollback", () => {
     expect(plain).toContain("ASK ❯ ask question")
   })
 
-  it("ignores a tool_result-only user message that also carries a <mode-change> block", async () => {
-    const { ModeManager } = await import("@minimal-agent/core/host-kit/modes")
-    const ASK_MANIFEST = { id: "ask", label: "ASK" }
-    const modeManager = new ModeManager([ASK_MANIFEST])
-    const messages: Message[] = [
-      { role: "user", content: [{ type: "text", text: "kick off" }] },
-      {
-        role: "assistant",
-        content: [{ type: "tool_use", id: "tu_1", name: "Bash", input: { command: "ls" } }],
-      },
-      {
-        role: "user",
-        content: [
-          { type: "tool_result", tool_use_id: "tu_1", content: "ok", is_error: false },
-          { type: "text", text: '<mode-change from="default" to="ask" />' },
-        ],
-      },
-      {
-        role: "user",
-        content: [{ type: "text", text: "now in ask" }],
-      },
-    ]
-    const sink = new CaptureSink()
-    await replayToScrollback(messages, sink, { sideband: testSideband, modeManager })
-    const plain = stripAnsi(sink.out)
-    // The mid-loop user message (tool_result + mode-change) renders no
-    // own header line, but its mode-change side effect carries forward.
-    expect(plain).not.toContain("<mode-change")
-    expect(plain).toContain("ASK ❯ now in ask")
-    // Only two `❯ ` arrows total: the kickoff and the post-toggle prompt.
-    const arrows = plain.match(/❯ /g)?.length ?? 0
-    expect(arrows).toBe(2)
-  })
+  itCodec(
+    "ignores a tool_result-only user message that also carries a <mode-change> block",
+    async () => {
+      const { ModeManager } = await import("@minimal-agent/core/host-kit/modes")
+      const ASK_MANIFEST = { id: "ask", label: "ASK" }
+      const modeManager = new ModeManager([ASK_MANIFEST])
+      const messages: Message[] = [
+        { role: "user", content: [{ type: "text", text: "kick off" }] },
+        {
+          role: "assistant",
+          content: [{ type: "tool_use", id: "tu_1", name: "Bash", input: { command: "ls" } }],
+        },
+        {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: "tu_1", content: "ok", is_error: false },
+            { type: "text", text: '<mode-change from="default" to="ask" />' },
+          ],
+        },
+        {
+          role: "user",
+          content: [{ type: "text", text: "now in ask" }],
+        },
+      ]
+      const sink = new CaptureSink()
+      await replayToScrollback(messages, sink, { sideband: testSideband, modeManager })
+      const plain = stripAnsi(sink.out)
+      // The mid-loop user message (tool_result + mode-change) renders no
+      // own header line, but its mode-change side effect carries forward.
+      expect(plain).not.toContain("<mode-change")
+      expect(plain).toContain("ASK ❯ now in ask")
+      // Only two `❯ ` arrows total: the kickoff and the post-toggle prompt.
+      const arrows = plain.match(/❯ /g)?.length ?? 0
+      expect(arrows).toBe(2)
+    },
+  )
 
-  it("falls back to the bare arrow when no modeManager is supplied (back-compat)", async () => {
-    const messages: Message[] = [
-      {
-        role: "user",
-        content: [
-          { type: "text", text: '<mode-change from="default" to="ask" />' },
-          { type: "text", text: "no manager" },
-        ],
-      },
-    ]
-    const sink = new CaptureSink()
-    await replayToScrollback(messages, sink, { sideband: testSideband })
-    const plain = stripAnsi(sink.out)
-    // Activation tag is still stripped (it's a transport detail)…
-    expect(plain).not.toContain("<mode-change")
-    // …and the prompt falls back to the bare arrow rather than crashing.
-    expect(plain).toContain("❯ no manager")
-    expect(plain).not.toContain("ASK ❯")
-  })
+  itCodec(
+    "falls back to the bare arrow when no modeManager is supplied (back-compat)",
+    async () => {
+      const messages: Message[] = [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: '<mode-change from="default" to="ask" />' },
+            { type: "text", text: "no manager" },
+          ],
+        },
+      ]
+      const sink = new CaptureSink()
+      await replayToScrollback(messages, sink, { sideband: testSideband })
+      const plain = stripAnsi(sink.out)
+      // Activation tag is still stripped (it's a transport detail)…
+      expect(plain).not.toContain("<mode-change")
+      // …and the prompt falls back to the bare arrow rather than crashing.
+      expect(plain).toContain("❯ no manager")
+      expect(plain).not.toContain("ASK ❯")
+    },
+  )
 
   // ──────────────────────────────────────────────────────────────────
   // Runtime-attachment stripping. The agent prepends several
@@ -267,7 +279,7 @@ describe("replayToScrollback", () => {
   // as if the user typed them.
   // ──────────────────────────────────────────────────────────────────
 
-  it("strips <ma::plugin::tasks> attachment from the rendered user turn", async () => {
+  itCodec("strips <ma::plugin::tasks> attachment from the rendered user turn", async () => {
     const tasksAttachment =
       '<ma::plugin::tasks total="2" done="0" doing="1" todo="1" canceled="0">\n' +
       "1  #abc123  doing  Phase 1: types.ts\n" +
@@ -298,27 +310,30 @@ describe("replayToScrollback", () => {
     expect(arrows).toBe(1)
   })
 
-  it("strips <ma::plugin::memory::short-term> attachment from the rendered user turn", async () => {
-    const stmAttachment =
-      "<ma::plugin::memory::short-term>\n[#1] hypothesis: wrap bug only at COLUMNS<80\n</ma::plugin::memory::short-term>"
-    const messages: Message[] = [
-      {
-        role: "user",
-        content: [
-          { type: "text", text: stmAttachment },
-          { type: "text", text: "what next?" },
-        ],
-      },
-    ]
-    const sink = new CaptureSink()
-    await replayToScrollback(messages, sink, { sideband: testSideband })
-    const plain = stripAnsi(sink.out)
-    expect(plain).not.toContain("<ma::plugin::memory::short-term")
-    expect(plain).not.toContain("hypothesis: wrap bug")
-    expect(plain).toContain("❯ what next?")
-  })
+  itCodec(
+    "strips <ma::plugin::memory::short-term> attachment from the rendered user turn",
+    async () => {
+      const stmAttachment =
+        "<ma::plugin::memory::short-term>\n[#1] hypothesis: wrap bug only at COLUMNS<80\n</ma::plugin::memory::short-term>"
+      const messages: Message[] = [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: stmAttachment },
+            { type: "text", text: "what next?" },
+          ],
+        },
+      ]
+      const sink = new CaptureSink()
+      await replayToScrollback(messages, sink, { sideband: testSideband })
+      const plain = stripAnsi(sink.out)
+      expect(plain).not.toContain("<ma::plugin::memory::short-term")
+      expect(plain).not.toContain("hypothesis: wrap bug")
+      expect(plain).toContain("❯ what next?")
+    },
+  )
 
-  it("strips <memory-saved> save-echo blocks from the rendered user turn", async () => {
+  itCodec("strips <memory-saved> save-echo blocks from the rendered user turn", async () => {
     const messages: Message[] = [
       {
         role: "user",
@@ -344,88 +359,94 @@ describe("replayToScrollback", () => {
     expect(plain).toContain("❯ carry on")
   })
 
-  it("strips a tool_result + <ma::agent::*> attachment user turn (no own arrow row)", async () => {
-    const messages: Message[] = [
-      { role: "user", content: [{ type: "text", text: "kick off" }] },
-      {
-        role: "assistant",
-        content: [{ type: "tool_use", id: "tu_1", name: "Bash", input: { command: "ls" } }],
-      },
-      {
-        role: "user",
-        content: [
-          { type: "tool_result", tool_use_id: "tu_1", content: "ok", is_error: false },
-          {
-            type: "text",
-            text:
-              '<ma::agent::example-notice round="50" />\n' +
-              "Soft checkpoint, not a stop signal. Briefly consider whether you are still on track.",
-          },
-        ],
-      },
-      { role: "assistant", content: [{ type: "text", text: "still on track" }] },
-    ]
-    const sink = new CaptureSink()
-    await replayToScrollback(messages, sink, { sideband: testSideband })
-    const plain = stripAnsi(sink.out)
-    // Neither the tag nor the prose body sneaks into the scrollback.
-    expect(plain).not.toContain("<ma::agent::example-notice")
-    expect(plain).not.toContain("Soft checkpoint")
-    // The mid-loop user turn renders no own arrow row (it's a
-    // tool_result + attachment pairing with no user payload).
-    const arrows = plain.match(/❯ /g)?.length ?? 0
-    expect(arrows).toBe(1) // only the original "kick off" prompt
-    expect(plain).toContain("still on track")
-  })
+  itCodec(
+    "strips a tool_result + <ma::agent::*> attachment user turn (no own arrow row)",
+    async () => {
+      const messages: Message[] = [
+        { role: "user", content: [{ type: "text", text: "kick off" }] },
+        {
+          role: "assistant",
+          content: [{ type: "tool_use", id: "tu_1", name: "Bash", input: { command: "ls" } }],
+        },
+        {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: "tu_1", content: "ok", is_error: false },
+            {
+              type: "text",
+              text:
+                '<ma::agent::example-notice round="50" />\n' +
+                "Soft checkpoint, not a stop signal. Briefly consider whether you are still on track.",
+            },
+          ],
+        },
+        { role: "assistant", content: [{ type: "text", text: "still on track" }] },
+      ]
+      const sink = new CaptureSink()
+      await replayToScrollback(messages, sink, { sideband: testSideband })
+      const plain = stripAnsi(sink.out)
+      // Neither the tag nor the prose body sneaks into the scrollback.
+      expect(plain).not.toContain("<ma::agent::example-notice")
+      expect(plain).not.toContain("Soft checkpoint")
+      // The mid-loop user turn renders no own arrow row (it's a
+      // tool_result + attachment pairing with no user payload).
+      const arrows = plain.match(/❯ /g)?.length ?? 0
+      expect(arrows).toBe(1) // only the original "kick off" prompt
+      expect(plain).toContain("still on track")
+    },
+  )
 
-  it("strips a mixed bag of attachments (mode-change + short-term + tasks + memory-saved + user text)", async () => {
-    // Mirror the exact ordering Agent.run uses at the initial seam:
-    // mode-change, ma::plugin::memory::short-term, ma::plugin::tasks, memory-saved, user text.
-    const messages: Message[] = [
-      {
-        role: "user",
-        content: [
-          { type: "text", text: '<mode-change from="default" to="ask" />' },
-          {
-            type: "text",
-            text: "<ma::plugin::memory::short-term>\n[#1] note\n</ma::plugin::memory::short-term>",
-          },
-          {
-            type: "text",
-            text:
-              '<ma::plugin::tasks total="1" done="0" doing="1" todo="0" canceled="0">\n' +
-              "1  #abc123  doing  do the thing\n" +
-              "</ma::plugin::tasks>",
-          },
-          {
-            type: "text",
-            text: '<memory-saved scope="project" id="x-1">prior save</ma::plugin::memory::saved>',
-          },
-          { type: "text", text: "all done?" },
-        ],
-      },
-    ]
-    const sink = new CaptureSink()
-    await replayToScrollback(messages, sink, { sideband: testSideband })
-    const plain = stripAnsi(sink.out)
-    expect(plain).not.toContain("<mode-change")
-    expect(plain).not.toContain("<ma::plugin::memory::short-term")
-    expect(plain).not.toContain("<ma::plugin::tasks")
-    expect(plain).not.toContain("<memory-saved")
-    expect(plain).not.toContain("[#1] note")
-    expect(plain).not.toContain("do the thing")
-    expect(plain).not.toContain("prior save")
-    // Exactly one rendered arrow row, carrying just the user's text.
-    expect(plain).toContain("❯ all done?")
-    const arrows = plain.match(/❯ /g)?.length ?? 0
-    expect(arrows).toBe(1)
-  })
+  itCodec(
+    "strips a mixed bag of attachments (mode-change + short-term + tasks + memory-saved + user text)",
+    async () => {
+      // Mirror the exact ordering Agent.run uses at the initial seam:
+      // mode-change, ma::plugin::memory::short-term, ma::plugin::tasks, memory-saved, user text.
+      const messages: Message[] = [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: '<mode-change from="default" to="ask" />' },
+            {
+              type: "text",
+              text: "<ma::plugin::memory::short-term>\n[#1] note\n</ma::plugin::memory::short-term>",
+            },
+            {
+              type: "text",
+              text:
+                '<ma::plugin::tasks total="1" done="0" doing="1" todo="0" canceled="0">\n' +
+                "1  #abc123  doing  do the thing\n" +
+                "</ma::plugin::tasks>",
+            },
+            {
+              type: "text",
+              text: '<memory-saved scope="project" id="x-1">prior save</ma::plugin::memory::saved>',
+            },
+            { type: "text", text: "all done?" },
+          ],
+        },
+      ]
+      const sink = new CaptureSink()
+      await replayToScrollback(messages, sink, { sideband: testSideband })
+      const plain = stripAnsi(sink.out)
+      expect(plain).not.toContain("<mode-change")
+      expect(plain).not.toContain("<ma::plugin::memory::short-term")
+      expect(plain).not.toContain("<ma::plugin::tasks")
+      expect(plain).not.toContain("<memory-saved")
+      expect(plain).not.toContain("[#1] note")
+      expect(plain).not.toContain("do the thing")
+      expect(plain).not.toContain("prior save")
+      // Exactly one rendered arrow row, carrying just the user's text.
+      expect(plain).toContain("❯ all done?")
+      const arrows = plain.match(/❯ /g)?.length ?? 0
+      expect(arrows).toBe(1)
+    },
+  )
 
   // Regression: stringifyUserText must filter the CURRENT canonical
   // <ma::agent::tasks> schema (not just the old <ma::plugin::tasks> one).
   // A user message with a prepended tasks block should render only the
   // user's text in scrollback during --resume.
-  it("stringifyUserText strips <ma::agent::tasks> (the live schema)", () => {
+  itCodec("stringifyUserText strips <ma::agent::tasks> (the live schema)", () => {
     const { text } = stringifyUserText(
       [
         {
@@ -444,7 +465,7 @@ describe("replayToScrollback", () => {
   })
 
   // Also verify the full integration: replayToScrollback with the live schema.
-  it("replayToScrollback strips <ma::agent::tasks> blocks from user messages", async () => {
+  itCodec("replayToScrollback strips <ma::agent::tasks> blocks from user messages", async () => {
     const messages: Message[] = [
       {
         role: "user",
@@ -713,7 +734,7 @@ describe("replayToScrollback", () => {
     expect(plain.match(suffixRe)?.length ?? 0).toBe(1)
   })
 
-  it("emits a mode-change chip with the user-record timestamp when replayed", async () => {
+  itCodec("emits a mode-change chip with the user-record timestamp when replayed", async () => {
     const { ModeManager } = await import("@minimal-agent/core/host-kit/modes")
     const ASK_MANIFEST = { id: "ask", label: "ASK" }
     const modeManager = new ModeManager([ASK_MANIFEST])
@@ -750,43 +771,46 @@ describe("replayToScrollback", () => {
     expect(arrowIdx).toBeGreaterThan(chipIdx)
   })
 
-  it("emits a chip for a tool_result-only user message that carries a mode-change", async () => {
-    const { ModeManager } = await import("@minimal-agent/core/host-kit/modes")
-    const ASK_MANIFEST = { id: "ask", label: "ASK" }
-    const modeManager = new ModeManager([ASK_MANIFEST])
-    const messages: Message[] = [
-      { role: "user", content: [{ type: "text", text: "kick off" }] },
-      {
-        role: "assistant",
-        content: [{ type: "tool_use", id: "tu_1", name: "Bash", input: { command: "ls" } }],
-      },
-      {
-        role: "user",
-        content: [
-          { type: "tool_result", tool_use_id: "tu_1", content: "ok", is_error: false },
-          { type: "text", text: '<mode-change from="default" to="ask" />' },
-        ],
-      },
-      {
-        role: "user",
-        content: [{ type: "text", text: "now in ask" }],
-      },
-    ]
-    const at = new Date(2026, 4, 22, 17, 52)
-    const sink = new CaptureSink()
-    await replayToScrollback(messages, sink, {
-      sideband: testSideband,
-      modeManager,
-      // Index 2 is the synthetic tool_result+mode-change user message.
-      userTimestamps: [null, null, at, null],
-    })
-    const plain = stripAnsi(sink.out)
-    expect(plain).toContain("default → ASK")
-    expect(plain).toContain("2026-05-22 17:52")
-    expect(plain).toContain("ASK ❯ now in ask")
-  })
+  itCodec(
+    "emits a chip for a tool_result-only user message that carries a mode-change",
+    async () => {
+      const { ModeManager } = await import("@minimal-agent/core/host-kit/modes")
+      const ASK_MANIFEST = { id: "ask", label: "ASK" }
+      const modeManager = new ModeManager([ASK_MANIFEST])
+      const messages: Message[] = [
+        { role: "user", content: [{ type: "text", text: "kick off" }] },
+        {
+          role: "assistant",
+          content: [{ type: "tool_use", id: "tu_1", name: "Bash", input: { command: "ls" } }],
+        },
+        {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: "tu_1", content: "ok", is_error: false },
+            { type: "text", text: '<mode-change from="default" to="ask" />' },
+          ],
+        },
+        {
+          role: "user",
+          content: [{ type: "text", text: "now in ask" }],
+        },
+      ]
+      const at = new Date(2026, 4, 22, 17, 52)
+      const sink = new CaptureSink()
+      await replayToScrollback(messages, sink, {
+        sideband: testSideband,
+        modeManager,
+        // Index 2 is the synthetic tool_result+mode-change user message.
+        userTimestamps: [null, null, at, null],
+      })
+      const plain = stripAnsi(sink.out)
+      expect(plain).toContain("default → ASK")
+      expect(plain).toContain("2026-05-22 17:52")
+      expect(plain).toContain("ASK ❯ now in ask")
+    },
+  )
 
-  it("falls back to epoch 1970 when the timestamp slot is null", async () => {
+  itCodec("falls back to epoch 1970 when the timestamp slot is null", async () => {
     const messages: Message[] = [
       {
         role: "user",
@@ -804,7 +828,7 @@ describe("replayToScrollback", () => {
     expect(plain).toContain("1970-01-01")
   })
 
-  it("renders chip even without a modeManager (uses uppercased ids)", async () => {
+  itCodec("renders chip even without a modeManager (uses uppercased ids)", async () => {
     const at = new Date(2026, 4, 22, 17, 52)
     const messages: Message[] = [
       {

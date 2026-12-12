@@ -42,7 +42,7 @@ import {
 } from "@minimal-agent/core/testing/provider-fixture"
 
 import { type DumpView, dumpView } from "../../logging/request-dump-model.ts"
-import { testSideband } from "../../test-utils/sideband-fixture.ts"
+import { sidebandFixturePresent, testSideband } from "../../test-utils/sideband-fixture.ts"
 import {
   CORE_VARIANTS,
   GOLDEN_SNAPSHOT,
@@ -286,9 +286,16 @@ afterEach(() => {
 // Tests
 // ---------------------------------------------------------------------------
 
+/**
+ * A verbose dump names the sideband tags with the real codec of the plugins
+ * checkout. Without the checkout, a verbose test skips. A compact test runs.
+ */
+const itCodec = it.skipIf(!sidebandFixturePresent())
+const itFor = (verbose: boolean) => (verbose ? itCodec : it)
+
 describe("debug dump golden: synthetic request", () => {
   for (const v of SYNTH_VARIANTS) {
-    it(v.name, () => {
+    itFor(v.verbose)(v.name, () => {
       const input = blockFromSnapshot(GOLDEN_SNAPSHOT, v.verbose)
       golden(`synthetic.${v.name}.ansi`, renderBytes(input, v, goldenOrigins()))
     })
@@ -303,7 +310,7 @@ describe("debug dump golden: synthetic request", () => {
     )
   })
 
-  it("verbose without origins", () => {
+  itCodec("verbose without origins", () => {
     const v: GoldenVariant = { name: "verbose-no-origins", verbose: true, wrapWidth: 100 }
     golden(
       `synthetic.${v.name}.ansi`,
@@ -316,18 +323,26 @@ describe("debug dump golden: real AgentCore request", () => {
   const origins = goldenOrigins(describeSystemBlock)
 
   for (const v of CORE_VARIANTS) {
-    it(v.name, async () => {
-      const inputs = await captureCoreRequests(v.verbose)
-      expect(inputs).toHaveLength(2)
-      golden(`core.${v.name}.ansi`, renderBytes(inputs[1] as DumpView, v, origins))
-    }, 20_000)
+    itFor(v.verbose)(
+      v.name,
+      async () => {
+        const inputs = await captureCoreRequests(v.verbose)
+        expect(inputs).toHaveLength(2)
+        golden(`core.${v.name}.ansi`, renderBytes(inputs[1] as DumpView, v, origins))
+      },
+      20_000,
+    )
   }
 
   for (const v of CORE_VARIANTS.filter((x) => x.name === "compact-w80" || x.verbose)) {
-    it(`live wiring paints the same bytes: ${v.name}`, async () => {
-      const painted = await captureLive(v, origins)
-      expect(painted).toHaveLength(2)
-      golden(`core.${v.name}.ansi`, painted[1] ?? "")
-    }, 20_000)
+    itFor(v.verbose)(
+      `live wiring paints the same bytes: ${v.name}`,
+      async () => {
+        const painted = await captureLive(v, origins)
+        expect(painted).toHaveLength(2)
+        golden(`core.${v.name}.ansi`, painted[1] ?? "")
+      },
+      20_000,
+    )
   }
 })

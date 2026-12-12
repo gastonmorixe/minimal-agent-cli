@@ -7,8 +7,11 @@
 
 import { describe, expect, it } from "bun:test"
 import { join } from "node:path"
-import { testSideband } from "../../test-utils/sideband-fixture.ts"
+import { sidebandFixturePresent, testSideband } from "../../test-utils/sideband-fixture.ts"
 import { blockRef, type DumpOriginSource, systemRefs, toolRef } from "./debug-dump-origins.ts"
+
+/** A test that needs the real sideband codec of the plugins checkout. It skips when the checkout is missing. */
+const itCodec = it.skipIf(!sidebandFixturePresent())
 
 const DIR = join(process.cwd(), "plugins", "ma-x-plugin")
 
@@ -78,7 +81,7 @@ describe("systemRefs", () => {
     ])
   })
 
-  it("matches a `-2` section name and unescapes the tag attribute", () => {
+  itCodec("matches a `-2` section name and unescapes the tag attribute", () => {
     const text = [
       '<ma::sys::behavior name="style">',
       "a",
@@ -179,7 +182,7 @@ describe("toolRef", () => {
 describe("blockRef", () => {
   const names = new Map([["t1", "Bash"]])
 
-  it("names text, attachments, tool_use, tool_result and other blocks", () => {
+  itCodec("names text, attachments, tool_use, tool_result and other blocks", () => {
     expect(blockRef({ block: 0, blockType: "text" }, names, "hi")).toEqual({ kind: "msg-text" })
     expect(
       blockRef({ block: 0, blockType: "text" }, names, '<ma::agent::tasks x="1">', testSideband),
@@ -206,7 +209,7 @@ describe("blockRef", () => {
     })
   })
 
-  it("an attachment keeps the origin label of its writer", () => {
+  itCodec("an attachment keeps the origin label of its writer", () => {
     // Built from parts, so the test adds no hand-written tag literal.
     const name = "ma::agent::policy"
     const line = `<${name}>x</${name}>`

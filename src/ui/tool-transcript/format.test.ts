@@ -25,6 +25,7 @@ import { describe, expect, it } from "bun:test"
 import type { TruncationInfo } from "@minimal-agent/core/host/truncation"
 import { displayWidth } from "@minimal-agent/core/plugin-api/utils/term-width"
 import type { ToolUseBlock } from "@minimal-agent/core/sdk/messages"
+// The `[truncated:` block needs the real codec (`testSideband.ready`), so it skips with no plugins checkout.
 import { testSideband } from "../../test-utils/sideband-fixture.ts"
 import {
   clampBodyWithHint,
@@ -551,7 +552,7 @@ describe("formatToolPreview — body preview budget", () => {
   })
 })
 
-describe("formatToolPreview — strips trailing `[truncated:` notice", () => {
+describe.skipIf(!testSideband.ready)("formatToolPreview — strips the `[truncated:` notice", () => {
   it("notice is invisible in the displayed body", () => {
     const body = Array.from({ length: 5 }, (_, i) => `line ${i}`).join("\n")
     const notice =
