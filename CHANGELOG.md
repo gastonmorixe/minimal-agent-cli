@@ -6,7 +6,7 @@ status: living
 scope: cli
 working-dir: "."
 created-at: "2026-08-07T13:45:26-0400"
-updated-at: "2026-12-06T00:00:00-0500"
+updated-at: "2026-12-12T13:18:00-0500"
 format: "Keep a Changelog (pragmatic, date-stamped)"
 ---
 
@@ -103,6 +103,12 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Fixed
 
+- 2026-12-12: **Queue decoration block aligns at column 0**
+  (`src/ui/chrome/queue-decoration.ts`,
+  `src/ui/chrome/queue-decoration.test.ts`). Removed the 2-space left margin
+  from the header, item rows, selected row, overflow tail, navigation elision
+  rows, and hint row so the queue block aligns vertically with the prompt,
+  status row, and footer widgets.
 - 2026-12-08: **The shell layout timing test failed most umbrella CI runs**
   (`src/cli/shell-layout/corpus.test.ts`). It timed one layout of a 128 KB
   input against 50 ms. A laptop takes 20 to 30 ms, but a busy CI runner took

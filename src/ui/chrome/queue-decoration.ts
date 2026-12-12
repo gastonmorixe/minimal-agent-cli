@@ -5,30 +5,30 @@
  * Layout (n = queue.length):
  *
  * ```text
- *   ⧗ queued · n             <- header: count as trailing badge
- *   ┊ 1 ▸ first preview      <- item rows: position + ▸ + preview
- *   ┊ 2 ▸ second preview
- *   ╰ 3 ▸ third preview      <- last visible row uses ╰
+ * ⧗ queued · n             <- header: count as trailing badge
+ * ┊ 1 ▸ first preview      <- item rows: position + ▸ + preview
+ * ┊ 2 ▸ second preview
+ * ╰ 3 ▸ third preview      <- last visible row uses ╰
  * ```
  *
  * Overflow (n exceeds QUEUE_MAX_VISIBLE_ITEMS):
  *
  * ```text
- *   ⧗ queued · n
- *   ┊ 1 ▸ first
- *   … (rows 2..10) …
- *   ╰ ... and (n-10) more    <- elision tail closes the block
+ * ⧗ queued · n
+ * ┊ 1 ▸ first
+ * … (rows 2..10) …
+ * ╰ ... and (n-10) more    <- elision tail closes the block
  * ```
  *
- * Item numbering is 1-based; the header glyph `⧗` (U+29D7 BLACK HOURGLASS,
- * 1 cell, `Emoji=No`) shares column 2 with the structural `┊` / `╰` / `▌`
- * rail, and a single space separates the rail from column 4 (`queued`, item
- * ordinals, elision labels, and navigation hints) so every row aligns cleanly
- * without emoji-width guesswork. The header count is placed as a trailing
- * `· n` badge so its digit does NOT share a column with the item ordinals
- * below — the previous "n queued" form put the count digit and the item digits
- * in the same column, reading as a confusing vertical strip (e.g. "2 / 1 / 2"
- * for a two-item queue).
+ * Item numbering is 1-based. The header glyph `⧗` (U+29D7 BLACK HOURGLASS,
+ * 1 cell, `Emoji=No`) shares column 0 with the structural `┊` / `╰` / `▌`
+ * rail, and a single space separates the rail from column 2 (`queued`, item
+ * ordinals, elision labels, and navigation hints) so every row aligns with
+ * other live-area components without emoji-width guesswork. The header count
+ * is placed as a trailing `· n` badge so its digit does NOT share a column
+ * with the item ordinals below. The previous "n queued" form put the count
+ * digit and the item digits in the same column, reading as a confusing
+ * vertical strip (e.g. "2 / 1 / 2" for a two-item queue).
  *
  * Each preview is whitespace-collapsed and display-width-truncated to
  * QUEUE_PREVIEW_W cells, with a `(+Nch)` hint when cut.
@@ -131,7 +131,7 @@ function buildHeader(count: number): string {
   // Header: violet `⧗ queued` (full color, no dim) + faint `· N` badge.
   // The count is intentionally dim so it reads as a trailing metadata
   // badge rather than competing with the label for attention.
-  return `  ${violet(QUEUE_HEADER_GLYPH)} ${violet("queued")} ${faintWhite(`· ${count}`)}`
+  return `${violet(QUEUE_HEADER_GLYPH)} ${violet("queued")} ${faintWhite(`· ${count}`)}`
 }
 
 /**
@@ -151,7 +151,7 @@ function buildPlainHeader(count: number): string {
  * "fainted out".
  */
 function buildItemRow(num: number, preview: string, glyph: "┊" | "╰"): string {
-  return `  ${dim(glyph)} ${dimViolet(`${num}`)} ${dim(QUEUE_ITEM_SEPARATOR)} ${faintWhite(preview)}`
+  return `${dim(glyph)} ${dimViolet(`${num}`)} ${dim(QUEUE_ITEM_SEPARATOR)} ${faintWhite(preview)}`
 }
 
 /**
@@ -162,8 +162,8 @@ function buildItemRow(num: number, preview: string, glyph: "┊" | "╰"): strin
  * near-white so the selection is unmistakable.
  */
 function buildSelectedRow(num: number, preview: string, cols?: number): string {
-  const plain = `  ${QUEUE_SELECTED_MARKER} ${num} ${QUEUE_ITEM_SEPARATOR} ${preview}`
-  const styled = `  ${brightViolet(QUEUE_SELECTED_MARKER)} ${brightViolet(`${num}`)} ${dim(
+  const plain = `${QUEUE_SELECTED_MARKER} ${num} ${QUEUE_ITEM_SEPARATOR} ${preview}`
+  const styled = `${brightViolet(QUEUE_SELECTED_MARKER)} ${brightViolet(`${num}`)} ${dim(
     QUEUE_ITEM_SEPARATOR,
   )} ${selectedText(preview)}`
   const plainW = displayWidth(plain)
@@ -185,7 +185,7 @@ function buildHintRow(): string {
     ["esc", "cancel"],
   ]
   const hint = pairs.map(([k, label]) => `${violet(k)} ${dim(label)}`).join(dim(" · "))
-  return `  ${dim("╰")} ${hint}`
+  return `${dim("╰")} ${hint}`
 }
 
 /** Build the plain (non-interactive) block, with the `↑ edit` affordance. */
@@ -204,7 +204,7 @@ function buildPlainBlock(queue: readonly string[], display?: (text: string) => s
   }
   if (hasOverflow) {
     const remaining = count - QUEUE_MAX_VISIBLE_ITEMS
-    lines.push(`  ${dim("╰")} ${faintWhite(`... and ${remaining} more`)}`)
+    lines.push(`${dim("╰")} ${faintWhite(`... and ${remaining} more`)}`)
   }
   return lines
 }
@@ -237,7 +237,7 @@ function buildNavBlock(
   const end = Math.min(count, start + QUEUE_MAX_VISIBLE_ITEMS)
 
   if (start > 0) {
-    lines.push(`  ${dim("┊")} ${faintWhite(`↑ ${start} more`)}`)
+    lines.push(`${dim("┊")} ${faintWhite(`↑ ${start} more`)}`)
   }
   for (let i = start; i < end; i++) {
     const preview = buildPreview(queue[i], display)
@@ -248,7 +248,7 @@ function buildNavBlock(
     }
   }
   if (end < count) {
-    lines.push(`  ${dim("┊")} ${faintWhite(`↓ ${count - end} more`)}`)
+    lines.push(`${dim("┊")} ${faintWhite(`↓ ${count - end} more`)}`)
   }
   lines.push(buildHintRow())
   return lines
