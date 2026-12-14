@@ -979,7 +979,7 @@ export function computeTuiElision(
  *
  * The terminal width takes precedence when narrower : see
  * {@link effectiveBodyLineWidth}. Lines are truncated **at render time**
- * with the current `process.stdout.columns` (or the snapshot the caller
+ * with the current `process.stdout.columns` (or the width the caller
  * passed via `opts.cols`), so a body line never overflows the visible
  * column count and the terminal never has to wrap it. Scrollback is
  * permanent : a later resize does not re-render older blocks, but every
@@ -1524,7 +1524,11 @@ export function renderStreamedTail(opts: {
   /** Paints the frame glyphs. Default: `c.dimCyan`. */
   tint?: AnsiWrapper
 }): void {
-  const { bufferedLastLine, streamedLineCount, budget, truncInfo, isError, writeTranscript } = opts
+  const { bufferedLastLine, streamedLineCount, budget, truncInfo, isError, cols } = opts
+  // Clamp each row to the terminal width (1 cell of wrap safety), so a
+  // long footer or a narrow terminal never soft-wraps a row into the
+  // gutter. With no `cols`, `clampTranscriptRow` passes the row through.
+  const writeTranscript = (row: string) => opts.writeTranscript(clampTranscriptRow(row, cols))
   const tint = opts.tint ?? c.dimCyan
   const visibleCount = Math.min(streamedLineCount, budget)
   const color = isError ? c.red : c.dim

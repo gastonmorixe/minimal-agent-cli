@@ -14,6 +14,7 @@ import type { CommandNoticeBlock } from "@minimal-agent/core/plugin-api/types/pl
 import { displayWidth, wordWrap } from "@minimal-agent/core/plugin-api/utils/term-width"
 
 import { c } from "./style/ansi.ts"
+import { clampTranscriptRow } from "./tool-transcript/format.ts"
 import { frameTint } from "./tool-transcript/frame-tint.ts"
 
 /**
@@ -111,7 +112,10 @@ export function renderCommandNoticeBlock(block: CommandNoticeBlock, cols?: numbe
   // The frame uses a dim form of the block color, the same as a tool block.
   // No color or an unknown key keeps the dim cyan frame.
   const tint = frameTint({ color: block.color })
-  const rows = [`  ${tint("╭")} ${icon}${title}${info}${timestamp}`]
+  // The header and the footer carry plugin text of any length. Clamp them to
+  // `cols - 1` cells, so the terminal never soft-wraps them into the gutter.
+  // No `cols`: the rows stay whole (legacy behavior).
+  const rows = [clampTranscriptRow(`  ${tint("╭")} ${icon}${title}${info}${timestamp}`, cols)]
 
   const body = block.body ?? []
   if (body.length > 0) {
@@ -133,6 +137,10 @@ export function renderCommandNoticeBlock(block: CommandNoticeBlock, cols?: numbe
     rows.push(`  ${tint("│")}`)
   }
 
-  rows.push(block.footer ? `  ${tint("╰")} ${c.dim(block.footer)}` : `  ${tint("╰")}`)
+  rows.push(
+    block.footer
+      ? clampTranscriptRow(`  ${tint("╰")} ${c.dim(block.footer)}`, cols)
+      : `  ${tint("╰")}`,
+  )
   return rows
 }

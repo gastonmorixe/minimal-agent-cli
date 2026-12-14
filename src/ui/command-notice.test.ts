@@ -211,6 +211,33 @@ describe("renderCommandNoticeBlock width wrapping (the toast frame-tear fix)", (
     expect(rows.filter((r) => r.startsWith("  │ "))).toEqual([`  │ ${long}`])
   })
 
+  it("clamps the header and footer rows to cols - 1 (no soft-wrap into the gutter)", () => {
+    const cols = 30
+    const rows = renderCommandNoticeBlock(
+      {
+        icon: "⇆",
+        title: "a very long notice title that does not fit",
+        info: "an info string that is also much too long",
+        timestamp: "12:34:56",
+        body: ["short"],
+        footer: "a footer that is far wider than thirty columns",
+        color: "magenta",
+      },
+      cols,
+    )
+    const plain = rows.map(stripAnsi)
+    expect(plain[0].startsWith("  ╭ ")).toBe(true)
+    expect(plain[plain.length - 1].startsWith("  ╰ ")).toBe(true)
+    for (const row of plain) expect(displayWidth(row)).toBeLessThanOrEqual(cols - 1)
+  })
+
+  it("keeps the header and footer rows whole when cols is omitted", () => {
+    const title = "a very long notice title that does not fit"
+    const footer = "a footer that is far wider than thirty columns"
+    const rows = renderCommandNoticeBlock({ title, footer }).map(stripAnsi)
+    expect(rows).toEqual([`  ╭ ${title}`, `  ╰ ${footer}`])
+  })
+
   it("preserves blank body rows as bare gutter rows when wrapping", () => {
     const rows = renderCommandNoticeBlock(
       { title: "intercom", body: ["line one", "", "line two"] },

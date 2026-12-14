@@ -88,8 +88,10 @@ export interface ReplToolViewOptions {
   /** Warm, fail-closed syntax highlighter for Read and Edit/Write bodies. */
   codeHighlighter?: CodeHighlighter | null
   /**
-   * The render width, read once when a tool call starts. Omitted: the
-   * formatter uses its own default width.
+   * The render width. The view reads it each time it makes rows, not once
+   * per call: a block reaches the scrollback when its call ends, and the
+   * terminal can resize while the call runs. Omitted: the formatter uses its
+   * own default width.
    */
   columns?: () => number | undefined
   /**
@@ -121,7 +123,6 @@ function trailingCut(content: string, sb: SidebandReader): number {
 
 /** The live state of one tool call. */
 interface CallState {
-  cols: number | undefined
   /** The frame glyph color of this block, from the tool presentation (`frameTint`). */
   tint: AnsiWrapper
   headerWritten: boolean
@@ -217,6 +218,8 @@ export function createReplToolView(opts: ReplToolViewOptions): ReplToolView {
   const sideband = opts.sideband ?? NO_SIDEBAND
   const { writeTranscript } = opts
   const calls = new Map<string, CallState>()
+  /** The width now. Read it at each render, never keep it in the call state. */
+  const cols = (): number | undefined => opts.columns?.()
 
   /** Write one row now, or keep it in the call's block (D11). */
   const emitRow = (state: CallState, row: string): void => {
@@ -254,7 +257,6 @@ export function createReplToolView(opts: ReplToolViewOptions): ReplToolView {
     const known = calls.get(tool.id)
     if (known) return known
     const state: CallState = {
-      cols: opts.columns?.(),
       tint: frameTint(opts.presentation.get(tool.name)),
       headerWritten: false,
       suppressToolTime: false,
@@ -283,7 +285,7 @@ export function createReplToolView(opts: ReplToolViewOptions): ReplToolView {
         presentation: opts.presentation.get(tool.name),
         headerOverride: override,
         timeText,
-        cols: state.cols,
+        cols: cols(),
         pathContext: opts.cwd !== undefined ? { cwd: opts.cwd } : undefined,
       })
       return rows.map((row, idx) => (idx === 0 ? `\n${row}` : row))
@@ -314,12 +316,12 @@ export function createReplToolView(opts: ReplToolViewOptions): ReplToolView {
     // ruined for the preview.
     const previewRaw =
       raw.length > STREAM_PENDING_LINE_MAX ? raw.slice(0, STREAM_PENDING_LINE_MAX) : raw
-    // Live width (no `cols` argument), so a resize takes effect on the next
-    // line. Expand tabs from the body start column first, so the width math
-    // counts the tab-stop advance.
+    // Read the injected width at each line, so a resize takes effect on the
+    // next line. Expand tabs from the body start column first, so the width
+    // math counts the tab-stop advance.
     state.bufferedLastLine = clampBodyWithHint(
       expandTabs(previewRaw, TOOL_PREVIEW_GUTTER_WIDTH),
-      effectiveBodyLineWidth(),
+      effectiveBodyLineWidth(cols()),
     )
     state.bufferedLastLineRaw = previewRaw
     state.streamedLineCount++
@@ -364,7 +366,7 @@ export function createReplToolView(opts: ReplToolViewOptions): ReplToolView {
       truncInfo: ev.truncInfo,
       isError: ev.isError,
       writeTranscript: (line) => emitRow(state, line),
-      cols: state.cols,
+      cols: cols(),
       tint: state.tint,
     })
   }
@@ -461,11 +463,14 @@ export function createReplToolView(opts: ReplToolViewOptions): ReplToolView {
       displayFooter ??= preview.footer
     }
 
+    // One width for the preview and the panel, so the two blocks of one
+    // frame line up.
+    const width = cols()
     const previewLines = formatToolPreview(previewContent, isError, display, {
       tool: tool.name,
       info: outcome.truncInfo,
       footer: displayFooter,
-      cols: state.cols,
+      cols: width,
       ansiContent: contentHasAnsi,
       ...(previewBodyEnd === undefined ? {} : { bodyEnd: previewBodyEnd }),
       sideband,
@@ -474,7 +479,7 @@ export function createReplToolView(opts: ReplToolViewOptions): ReplToolView {
     const panel =
       outcome.findings.length > 0
         ? renderFindingsPanel(outcome.findings, {
-            ...(state.cols ? { cols: state.cols } : {}),
+            ...(width ? { cols: width } : {}),
             tint: state.tint,
           })
         : []
