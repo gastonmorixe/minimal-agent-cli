@@ -333,3 +333,48 @@ function fmtByteRate(bps: number): string {
   if (bps < 1024) return `${Math.round(bps)} B/s`
   return `${(bps / 1024).toFixed(1)} KB/s`
 }
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const
+
+/** Format a span of ms as `5d 11h`, `11h 3m`, `3m 2s` or `9s`. */
+export function formatTimeLeft(ms: number): string {
+  const total = Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0
+  const d = Math.floor(total / 86_400)
+  const h = Math.floor((total % 86_400) / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  if (d > 0) return `${d}d ${h}h`
+  if (h > 0) return `${h}h ${m}m`
+  if (m > 0) return `${m}m ${s}s`
+  return `${s}s`
+}
+
+/**
+ * Format a quota reset as a local date and time plus the time left, for
+ * example `Sat 20 Dec 18:38 (5d 11h)`. A multi-day wait in seconds only
+ * (`sleeping 475200.0s`) tells the user nothing.
+ *
+ * @param resetAtMs - The reset time, epoch ms.
+ * @param nowMs - The current time, epoch ms.
+ */
+export function formatQuotaReset(resetAtMs: number, nowMs: number): string {
+  const d = new Date(resetAtMs)
+  const hh = String(d.getHours()).padStart(2, "0")
+  const mm = String(d.getMinutes()).padStart(2, "0")
+  const date = `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${hh}:${mm}`
+  return `${date} (${formatTimeLeft(resetAtMs - nowMs)})`
+}

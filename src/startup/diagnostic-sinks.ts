@@ -204,3 +204,41 @@ export function routeDiagnosticsThroughCompositor(
   if (sink === null) return () => undefined
   return sink.bindWriter((text) => compositor.writeBlock(text))
 }
+
+/** The part of the plugin hooks facade that {@link attachRetryChainTurnEnd} uses. */
+export interface TurnEndHooks {
+  on(
+    channel: string,
+    listener: (payload: unknown) => unknown,
+    opts: { caller: "agent"; label: string },
+  ): () => void
+}
+
+/** The hook channels that end a turn: a normal end, and an abort or a failure. */
+const TURN_END_CHANNELS = ["turn.didEnd", "turn.aborted"] as const
+
+/**
+ * End each open retry chain of the scrollback sink when a turn ends. A turn
+ * can end with no recovery notice (it paused, aborted or gave up). Then the
+ * chain must not stay open for its 10 min window, or the first failure of
+ * the next turn shows only a counter line of the old chain.
+ *
+ * @param sink - The scrollback sink, or `null` when the plan attached none.
+ * @param hooks - The plugin hooks facade (`loader.hooks()`).
+ * @returns A function that removes the listeners.
+ */
+export function attachRetryChainTurnEnd(
+  sink: ScrollbackDiagnosticSink | null,
+  hooks: TurnEndHooks,
+): () => void {
+  if (sink === null) return () => undefined
+  const offs = TURN_END_CHANNELS.map((channel) =>
+    hooks.on(channel, () => sink.endTurn(), {
+      caller: "agent",
+      label: `scrollback:${channel}`,
+    }),
+  )
+  return () => {
+    for (const off of offs) off()
+  }
+}

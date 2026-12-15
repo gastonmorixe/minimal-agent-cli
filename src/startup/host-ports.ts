@@ -28,6 +28,7 @@ import type { BuildAgentCoreDeps } from "@minimal-agent/core/host-kit/build-agen
 import type { ToolEnvPort } from "@minimal-agent/core/sdk/ports"
 
 import { TERMINAL_TOOL_ENV } from "../terminal/terminal-tool-env.ts"
+import { formatQuotaReset } from "../ui/status/format.ts"
 
 /** The engine's live status port, as the session deps declare it. */
 export type HostStatusPort = NonNullable<BuildAgentCoreDeps["statusPort"]>
@@ -61,7 +62,7 @@ function seconds(ms: number | undefined): string {
  * The status row for one engine phase. The labels are the same text the
  * engine wrote to the status bus before spec S23.
  */
-export function statusRowFor(fields: HostStatusFields): StatusRow {
+export function statusRowFor(fields: HostStatusFields, now: number = Date.now()): StatusRow {
   const cause = fields.cause ?? "error"
   const attempt = fields.attempt ?? "?"
   switch (fields.phase) {
@@ -82,12 +83,16 @@ export function statusRowFor(fields: HostStatusFields): StatusRow {
         notificationId: "network.retry",
         category: "network",
       }
-    case "waiting_for_quota":
+    case "waiting_for_quota": {
+      // A quota wait can be days long: show the reset as a local date and
+      // the time left, not only seconds.
+      const resetAt = fields.resetAt ?? now + (fields.nextDelayMs ?? 0)
       return {
-        label: `Waiting for quota reset after ${cause} (attempt ${attempt}) — sleeping ${seconds(fields.nextDelayMs)}s…`,
+        label: `Waiting for quota reset after ${cause} (attempt ${attempt}) — reset at ${formatQuotaReset(resetAt, now)}…`,
         notificationId: "network.retry",
         category: "network",
       }
+    }
     case "waiting_for_host":
       // Kept for exhaustiveness and for hosts that drive a port from SDK
       // `status` events. Core itself only EMITS this phase as an event

@@ -195,15 +195,35 @@ describe("statusRowFor", () => {
         "Retrying after overloaded (attempt 2) — sleeping 1.5s…",
       ],
       [
-        { phase: "waiting_for_quota", cause: "quota", attempt: 3, nextDelayMs: 60_000 },
-        "Waiting for quota reset after quota (attempt 3) — sleeping 60.0s…",
-      ],
-      [
         { phase: "waiting_for_host", cause: "auth" },
         "Paused after auth — waiting for the next prompt",
       ],
     ]
     for (const [fields, label] of cases) expect(statusRowFor(fields).label).toBe(label)
+  })
+
+  it("shows a quota wait as a local reset date and the time left, not seconds", () => {
+    const now = new Date(2026, 11, 15, 7, 38, 0).getTime()
+    const resetAt = now + (5 * 86_400 + 11 * 3600) * 1000
+    expect(
+      statusRowFor(
+        {
+          phase: "waiting_for_quota",
+          cause: "quota",
+          attempt: 3,
+          nextDelayMs: 475_200_000,
+          resetAt,
+        },
+        now,
+      ).label,
+    ).toBe("Waiting for quota reset after quota (attempt 3) — reset at Sun 20 Dec 18:38 (5d 11h)…")
+    // No resetAt: the reset is now plus the delay.
+    expect(
+      statusRowFor(
+        { phase: "waiting_for_quota", cause: "quota", attempt: 3, nextDelayMs: 60_000 },
+        now,
+      ).label,
+    ).toBe("Waiting for quota reset after quota (attempt 3) — reset at Tue 15 Dec 07:39 (1m 0s)…")
   })
 
   it("keeps the tool.running notification id that picks the tool spinner icon", () => {

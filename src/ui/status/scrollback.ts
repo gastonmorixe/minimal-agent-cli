@@ -53,7 +53,12 @@
  * most each 2 min. So 26 attempts of `stream_idle` in one turn give one
  * block and a few lines like
  * `stream_idle: attempt 14, 18m 45s lost, still retrying (×13 · last ..)`.
- * The recovery notice of the chain ends it.
+ * The key also holds the `curve` and `phase` attrs, so two curves never
+ * merge. The recovery notice of the chain ends it, and so does the end of
+ * the turn ({@link ScrollbackDiagnosticSink.endTurn}).
+ *
+ * A quota wait (`curve` "quota", or a `reset-at` attr) never joins a chain.
+ * It always paints a full block, with the reset as a local date and time.
  *
  * # Routing
  *
@@ -76,6 +81,7 @@ import { type DiagnosticBus, type LogEvent, Severity } from "@minimal-agent/core
 import { diagnosticKey, diagnosticText, hasDiagnosticText } from "../../logging/diagnostic-text.ts"
 import { ANSI_CODES } from "../../terminal-kit/ansi.ts"
 import { PALETTE } from "../../terminal-kit/palette.ts"
+import { formatQuotaReset } from "./format.ts"
 
 // ---------------------------------------------------------------------------
 // SGR helpers (no `c` import; these compose raw palette opens with attributes).
@@ -108,21 +114,39 @@ function attrsOf(e: LogEvent): Readonly<Record<string, unknown>> {
   return e.diagnostic?.attrs ?? e.structuredData ?? {}
 }
 
-/** True when the event is a member of a retry chain. */
+/**
+ * True when the event is a quota wait: `curve` "quota", a `reset-at` attr,
+ * or `phase` "waiting_for_quota". A quota wait can be days long, so the
+ * user must see each one with its reset time.
+ */
+export function isQuotaWaitEvent(e: LogEvent): boolean {
+  const attrs = attrsOf(e)
+  return (
+    attrs.curve === "quota" ||
+    attrs["reset-at"] !== undefined ||
+    attrs.phase === "waiting_for_quota"
+  )
+}
+
+/** True when the event is a member of a retry chain. A quota wait is never a member. */
 export function isRetryChainEvent(e: LogEvent): boolean {
-  return RETRY_CHAIN_SOURCES.has(e.source)
+  return RETRY_CHAIN_SOURCES.has(e.source) && !isQuotaWaitEvent(e)
+}
+
+function attrText(v: unknown): string {
+  return typeof v === "string" ? v : ""
 }
 
 /**
  * Dedup key of an event in the scrollback sink. A retry-chain event keys on
- * severity, source and `error-type` only, so attempt N and attempt N+1 of
- * the same error give the same key. Each other event keys on severity,
- * source and {@link diagnosticKey}.
+ * severity, source, `error-type`, `curve` and `phase`, so attempt N and
+ * attempt N+1 of the same error give the same key, and two curves never
+ * merge. Each other event keys on severity, source and {@link diagnosticKey}.
  */
 export function scrollbackDedupKey(e: LogEvent): string {
   if (isRetryChainEvent(e)) {
-    const type = attrsOf(e)["error-type"]
-    return `${e.severity}|${e.source}|chain:${typeof type === "string" ? type : ""}`
+    const a = attrsOf(e)
+    return `${e.severity}|${e.source}|chain:${attrText(a["error-type"])}|${attrText(a.curve)}|${attrText(a.phase)}`
   }
   return `${e.severity}|${e.source}|${diagnosticKey(e)}`
 }
@@ -296,6 +320,15 @@ export class ScrollbackDiagnosticSink {
   }
 
   /**
+   * End each open retry chain. The host calls it when a turn ends, also a
+   * turn that ends with no recovery notice. So the next failure starts a new
+   * chain with a full block, not a counter line of an old chain.
+   */
+  endTurn(): void {
+    for (const source of RETRY_CHAIN_SOURCES) this.active.delete(source)
+  }
+
+  /**
    * Direct event injection. The bus-attach path funnels here too;
    * exposed for tests so they don't need to wire a bus.
    */
@@ -318,7 +351,9 @@ export class ScrollbackDiagnosticSink {
     const windowMs = chain ? this.retryChainWindowMs : this.dedupWindowMs
     const repaintMinMs = chain ? this.retryChainRepaintMinMs : this.dedupRepaintMinMs
 
+    // A quota wait never folds: each one paints a full block with its reset.
     const sameTuple =
+      !isQuotaWaitEvent(e) &&
       existing !== undefined &&
       existing.key === key &&
       this.dedupWindowMs > 0 &&
@@ -345,7 +380,7 @@ export class ScrollbackDiagnosticSink {
       lastAt: tsNow,
       lastPaintedAt: tsNow,
     })
-    this.emit(`${renderBlock(e)}\n`)
+    this.emit(`${renderBlock(e, tsNow)}\n`)
   }
 
   /**
@@ -398,8 +433,12 @@ export function scrollbackSeverityChrome(sev: Severity): {
   return { icon: "✗", word, color: PALETTE.red }
 }
 
-/** Render a full multi-line block (head + body rows + close arm). */
-export function renderBlock(e: LogEvent): string {
+/**
+ * Render a full multi-line block (head + body rows + close arm). A quota
+ * wait with a `reset-at` attr gets one more row with the reset as a local
+ * date and time and the time left.
+ */
+export function renderBlock(e: LogEvent, nowMs: number = e.ts): string {
   const { icon, word, color } = scrollbackSeverityChrome(e.severity)
   const head =
     `  ${paint(color, icon)} ${bold(color, word)} ` +
@@ -425,6 +464,10 @@ export function renderBlock(e: LogEvent): string {
     }
   }
   body.push(...dataRows)
+  const resetAt = attrsOf(e)["reset-at"]
+  if (typeof resetAt === "number" && Number.isFinite(resetAt)) {
+    body.push(`waiting for quota reset at ${formatQuotaReset(resetAt, nowMs)}`)
+  }
 
   const out: string[] = [head]
   for (let i = 0; i < body.length; i++) {

@@ -36,7 +36,7 @@ import { attachLiveAreaRequestDumpIfWanted } from "../ui/status/debug-dump-live.
 import type { StatusSpinnerTheme } from "../ui/status/line-renderer.ts"
 import type { ScrollbackDiagnosticSink } from "../ui/status/scrollback.ts"
 import { c } from "../ui/style/ansi.ts"
-import { routeDiagnosticsThroughCompositor } from "./diagnostic-sinks.ts"
+import { attachRetryChainTurnEnd, routeDiagnosticsThroughCompositor } from "./diagnostic-sinks.ts"
 
 /** Inputs for {@link runLiveAreaRepl}. */
 export interface LiveAreaReplOptions {
@@ -294,6 +294,9 @@ export async function runLiveAreaRepl(opts: LiveAreaReplOptions): Promise<void> 
   // streaming response. Route it through `writeBlock`, which holds the block
   // until that row is complete.
   const restoreDiagnosticWriter = routeDiagnosticsThroughCompositor(scrollbackSink, compositor)
+  // A turn end also ends each open retry chain of the scrollback sink, when
+  // no recovery notice came (for example the turn paused or aborted).
+  const disposeChainEnd = attachRetryChainTurnEnd(scrollbackSink, loader.hooks())
   // One scrollback row for EVERY prompt-cache break, from the
   // `cache.didBreak` bus event, not from the log severity (the scrollback
   // sink drops info, so an expected TTL expiry was invisible). It also goes
@@ -349,6 +352,7 @@ export async function runLiveAreaRepl(opts: LiveAreaReplOptions): Promise<void> 
     disposeMediaPaste()
     disposeChipWatch()
     disposeCacheBreakRows()
+    disposeChainEnd()
     restoreDiagnosticWriter()
     interceptor.uninstall()
     process.stdout.off("resize", onResize)
