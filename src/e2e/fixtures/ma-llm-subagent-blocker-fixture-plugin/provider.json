@@ -1,0 +1,8 @@
+{
+  "id": "subagent-blocker-fixture",
+  "name": "LLM Provider: Sub-agent Blocker Fixture",
+  "version": "0.1.0",
+  "description": "Test-only provider for the headless sub-agent blocker e2e test. Each round answers with text and logs if the request holds the blocker body.",
+  "entry": "./index.ts",
+  "export": "subagentBlockerFixtureProviderPlugin"
+}
