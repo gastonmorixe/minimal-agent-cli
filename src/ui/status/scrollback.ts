@@ -48,6 +48,13 @@
  * window expiry resets the slot and the next event re-arms with a full
  * block.
  *
+ * A retry chain (`api.retry`, `api.stream-stalled`) keys on the source and
+ * the `error-type` attr only, with a 10 min window and one counter line at
+ * most each 2 min. So 26 attempts of `stream_idle` in one turn give one
+ * block and a few lines like
+ * `stream_idle: attempt 14, 18m 45s lost, still retrying (×13 · last ..)`.
+ * The recovery notice of the chain ends it.
+ *
  * # Routing
  *
  * Writes to `process.stderr` by default. In non-interactive mode that
@@ -83,8 +90,45 @@ const bold = (open: string, s: string): string =>
 // Dedup state (one entry per source id)
 // ---------------------------------------------------------------------------
 
+/**
+ * Sources of a retry chain. Core emits one event of each per failed attempt,
+ * and the message holds the attempt number and the delay. So the generic
+ * key never matches, and the gap between two attempts (a 30 s idle budget
+ * plus the backoff) is longer than the generic window.
+ */
+export const RETRY_CHAIN_SOURCES: ReadonlySet<string> = new Set(["api.retry", "api.stream-stalled"])
+
+/** Default dedup window of a retry chain (10 min). */
+export const RETRY_CHAIN_WINDOW_MS = 600_000
+
+/** Default minimum time between two counter lines of one retry chain (2 min). */
+export const RETRY_CHAIN_REPAINT_MIN_MS = 120_000
+
+function attrsOf(e: LogEvent): Readonly<Record<string, unknown>> {
+  return e.diagnostic?.attrs ?? e.structuredData ?? {}
+}
+
+/** True when the event is a member of a retry chain. */
+export function isRetryChainEvent(e: LogEvent): boolean {
+  return RETRY_CHAIN_SOURCES.has(e.source)
+}
+
+/**
+ * Dedup key of an event in the scrollback sink. A retry-chain event keys on
+ * severity, source and `error-type` only, so attempt N and attempt N+1 of
+ * the same error give the same key. Each other event keys on severity,
+ * source and {@link diagnosticKey}.
+ */
+export function scrollbackDedupKey(e: LogEvent): string {
+  if (isRetryChainEvent(e)) {
+    const type = attrsOf(e)["error-type"]
+    return `${e.severity}|${e.source}|chain:${typeof type === "string" ? type : ""}`
+  }
+  return `${e.severity}|${e.source}|${diagnosticKey(e)}`
+}
+
 interface DedupState {
-  /** Encoded `(severity, source, message)` tuple. */
+  /** Encoded dedup key ({@link scrollbackDedupKey}). */
   key: string
   count: number
   firstAt: number
@@ -122,6 +166,19 @@ export interface ScrollbackSinkOptions {
    */
   dedupRepaintMinMs?: number
 
+  /**
+   * Dedup window of a retry chain ({@link RETRY_CHAIN_SOURCES}). Default
+   * {@link RETRY_CHAIN_WINDOW_MS}. `dedupWindowMs: 0` disables it too.
+   */
+  retryChainWindowMs?: number
+
+  /**
+   * Minimum time between two counter lines of one retry chain. Default
+   * {@link RETRY_CHAIN_REPAINT_MIN_MS}, so a long chain paints one block and
+   * few counter lines, not one block for each attempt.
+   */
+  retryChainRepaintMinMs?: number
+
   /** Clock injection for deterministic tests. */
   now?: () => number
 }
@@ -141,6 +198,8 @@ export class ScrollbackDiagnosticSink {
   private writeImpl: (text: string) => void
   private dedupWindowMs: number
   private dedupRepaintMinMs: number
+  private retryChainWindowMs: number
+  private retryChainRepaintMinMs: number
   private now: () => number
   private active: Map<string, DedupState> = new Map() // keyed by source
   private disposeFn: (() => void) | null = null
@@ -161,6 +220,8 @@ export class ScrollbackDiagnosticSink {
     this.writeImpl = opts.write ?? ((s: string) => void process.stderr.write(s))
     this.dedupWindowMs = opts.dedupWindowMs ?? 30_000
     this.dedupRepaintMinMs = opts.dedupRepaintMinMs ?? 500
+    this.retryChainWindowMs = opts.retryChainWindowMs ?? RETRY_CHAIN_WINDOW_MS
+    this.retryChainRepaintMinMs = opts.retryChainRepaintMinMs ?? RETRY_CHAIN_REPAINT_MIN_MS
     this.now = opts.now ?? (() => Date.now())
   }
 
@@ -239,21 +300,30 @@ export class ScrollbackDiagnosticSink {
    * exposed for tests so they don't need to wire a bus.
    */
   onEvent(e: LogEvent): void {
+    const chain = isRetryChainEvent(e)
+    // The recovery notice of a retry chain ends the chain. The next failure
+    // starts a new chain with a full block.
+    if (chain && e.severity > Severity.Warning) {
+      if (attrsOf(e).recovery !== undefined) this.active.delete(e.source)
+      return
+    }
     // Only Warning and worse land in scrollback. File sink covers the
     // long tail (Notice/Info/Debug); the footer slot subscribes to its
     // own gating in TuiDiagnosticSurface.
     if (e.severity > Severity.Warning) return
 
-    // A set message keys the entry. An empty one keys on the sorted attrs.
-    const key = `${e.severity}|${e.source}|${diagnosticKey(e)}`
+    const key = scrollbackDedupKey(e)
     const tsNow = this.now()
     const existing = this.active.get(e.source)
+    const windowMs = chain ? this.retryChainWindowMs : this.dedupWindowMs
+    const repaintMinMs = chain ? this.retryChainRepaintMinMs : this.dedupRepaintMinMs
 
     const sameTuple =
       existing !== undefined &&
       existing.key === key &&
       this.dedupWindowMs > 0 &&
-      tsNow - existing.lastAt <= this.dedupWindowMs
+      windowMs > 0 &&
+      tsNow - existing.lastAt <= windowMs
 
     if (sameTuple && existing !== undefined) {
       existing.count += 1
@@ -261,9 +331,9 @@ export class ScrollbackDiagnosticSink {
       // Throttle dedup paints so a storm doesn't fill scrollback with
       // identical (×N) lines. The count keeps climbing; the next paint
       // after the cooldown reflects the true total.
-      if (tsNow - existing.lastPaintedAt >= this.dedupRepaintMinMs) {
+      if (tsNow - existing.lastPaintedAt >= repaintMinMs) {
         existing.lastPaintedAt = tsNow
-        this.emit(`${renderDedupLine(e, existing)}\n`)
+        this.emit(`${chain ? renderRetryChainLine(e, existing) : renderDedupLine(e, existing)}\n`)
       }
       return
     }
@@ -370,6 +440,36 @@ export function renderDedupLine(e: LogEvent, state: DedupState): string {
   return (
     `  ${paint(color, icon)} ${bold(color, word)} ` +
     `${paint(PALETTE.cyan, e.source)} ` +
+    dim(`(×${state.count} · last ${formatScrollbackTs(state.lastAt)})`)
+  )
+}
+
+/** Format a span of ms as `1h 2m 3s`, `18m 45s` or `9s`. */
+export function formatChainSpan(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  if (h > 0) return `${h}h ${m}m ${s}s`
+  if (m > 0) return `${m}m ${s}s`
+  return `${s}s`
+}
+
+/**
+ * Render the counter line of a retry chain, for example
+ * `⚠ warn api.retry stream_idle: attempt 14, 18m 45s lost, still retrying (×13 · last 11:02:03)`.
+ * The attempt number comes from the `attempt` attr when core sets it.
+ */
+export function renderRetryChainLine(e: LogEvent, state: DedupState): string {
+  const { icon, word, color } = scrollbackSeverityChrome(e.severity)
+  const attrs = attrsOf(e)
+  const type = typeof attrs["error-type"] === "string" ? attrs["error-type"] : "retry"
+  const attempt = typeof attrs.attempt === "number" ? `attempt ${attrs.attempt}, ` : ""
+  const lost = formatChainSpan(state.lastAt - state.firstAt)
+  return (
+    `  ${paint(color, icon)} ${bold(color, word)} ` +
+    `${paint(PALETTE.cyan, e.source)} ` +
+    `${type}: ${attempt}${lost} lost, still retrying ` +
     dim(`(×${state.count} · last ${formatScrollbackTs(state.lastAt)})`)
   )
 }
