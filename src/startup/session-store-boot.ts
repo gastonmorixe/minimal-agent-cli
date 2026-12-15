@@ -40,6 +40,10 @@ export interface SessionStoreBootOptions {
    * session file is opened with `existsOk:true` and appended to directly;
    * sidecar files and blob directory are reused. Mutually implied with
    * `resumeSid` (when set, `sid === resumeSid`).
+   *
+   * Guard: `resumeSid === sid` with this flag false (the pair `--resume X`
+   * and `--session-id X`) also opens in place. A fork onto its own file can
+   * only throw. The live-peer and drift warnings still run for that case.
    */
   resumeSameSid?: boolean
   /** The resolved model id recorded in the meta record. */
@@ -76,6 +80,12 @@ export interface SessionStoreBootResult {
    * files.
    */
   fileTrackingStore: FileTrackingStore | null
+  /**
+   * The open error of an in-place resume (same sid) that has no store.
+   * Unset on every other path. A sub-agent stops on it, because a resume
+   * that does not save is lost to the next resume (S1 4.5 B).
+   */
+  storeError?: string
 }
 
 /**
@@ -127,12 +137,15 @@ export async function bootSessionStores(
   //
   // Resume drift check emits a one-line yellow warning when system/tools
   // have changed since the parent was saved.
-  const resumeSame = opts.resumeSameSid === true
+  // `--resume X --session-id X` names one file two times. A fork onto itself
+  // can only throw, so append in place.
+  const resumeSame = opts.resumeSameSid === true || (resumeSid !== null && resumeSid === sid)
   // The session meta `agentVersion`: the plain semver from source, and
   // `<semver>+<cli sha7>.<mode>[.dirty]` from a compiled binary, so a
   // record names the exact build that wrote it (plan 2.2).
   const agentVersion = recordedAgentVersion(AGENT_VERSION)
   let store: SessionStore | null = null
+  let storeError: string | undefined
   try {
     store =
       resumeSid && !resumeSame
@@ -163,10 +176,9 @@ export async function bootSessionStores(
   } catch (err) {
     // Persistence is best-effort; never block startup on it. The agent
     // will work without a store (just no resume for THIS session).
-    writeCommandRows(
-      renderStoreUnavailableWarning("session", err instanceof Error ? err.message : String(err)),
-      output,
-    )
+    const message = err instanceof Error ? err.message : String(err)
+    if (resumeSame) storeError = message
+    writeCommandRows(renderStoreUnavailableWarning("session", message), output)
   }
   if (store && opts.sideband) store.setSideband(opts.sideband)
 
@@ -222,8 +234,10 @@ export async function bootSessionStores(
   // Liveness is OS-probed (kill(0) + ps -o lstart=) so this catches the
   // common cases (running, dead, pid-reused) without relying on clean
   // detach markers. See `src/session-liveness.ts`.
-  // On `--resume-same-sid` we ARE the continuation — skip the warning.
-  if (resumeSid && !resumeSame) {
+  // On `--resume-same-sid` we ARE the continuation — skip the warning. The
+  // same-sid guard (`--resume X --session-id X`) keeps it: X can be live in a
+  // different process.
+  if (resumeSid && opts.resumeSameSid !== true) {
     try {
       const { getSessionLiveness } = await import("@minimal-agent/core/host/session-liveness")
       const live = getSessionLiveness(resumeSid)
@@ -299,7 +313,12 @@ export async function bootSessionStores(
     })
   }
 
-  return { store, blobStore, fileTrackingStore }
+  return {
+    store,
+    blobStore,
+    fileTrackingStore,
+    ...(storeError === undefined ? {} : { storeError }),
+  }
 }
 
 /**

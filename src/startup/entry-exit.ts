@@ -13,6 +13,7 @@ import { getSessionId } from "@minimal-agent/core/host/session-id"
 import { AGENT_HOME_ENV, resolveAgentHome } from "@minimal-agent/core/plugin-api/utils/agent-paths"
 
 import { extractPromptFromArgs } from "../cli/extract-prompt.ts"
+import { c } from "../ui/style/ansi.ts"
 import { wantsStreamJsonFailureLines } from "./resume-mode.ts"
 import { type StreamInfo, writeStreamJsonFailure } from "./stream-json-writer.ts"
 
@@ -54,6 +55,38 @@ export function writeStreamFailure(state: StreamFailureState, err: unknown): boo
 export function endFailedRun(wroteStream: boolean, exit: (code: number) => never): number {
   if (!wroteStream) exit(1)
   return 1
+}
+
+/**
+ * Stop a sub-agent that resumes in place with no session store (S1 4.5 B).
+ * The resume does not save its turns, so the next resume loses them. The
+ * lead gets a `failed` record with the cause at once. A human run and a
+ * run with a store go on: then it returns `undefined` and writes nothing.
+ * `main.ts` calls it after `bootSessionStores` and before the host mode
+ * and the agent start. No child-process test reaches that call, because
+ * `loadResumeState` reads the same file first and fails before it.
+ *
+ * @param state - The stream-json failure state of the run.
+ * @param storeError - `bootSessionStores().storeError`.
+ * @param env - The process env. A sub-agent has `MINIMAL_AGENT_SUBAGENT_ID`
+ *   or `MINIMAL_AGENT_SUBAGENT_SID`.
+ * @param exit - Exits the process when no stream-json line was written.
+ * @returns 1 when the run must end, else `undefined`.
+ */
+export function failStorelessResume(
+  state: StreamFailureState,
+  storeError: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+  exit: (code: number) => never,
+): number | undefined {
+  if (storeError === undefined) return undefined
+  const subagent =
+    env.MINIMAL_AGENT_SUBAGENT_ID?.trim() || env.MINIMAL_AGENT_SUBAGENT_SID?.trim() || undefined
+  if (subagent === undefined) return undefined
+  const err = new Error(`session store unavailable on resume, the run cannot save: ${storeError}`)
+  const wrote = writeStreamFailure(state, err)
+  console.error(`  ${c.boldRed("error")} ${err.message}`)
+  return endFailedRun(wrote, exit)
 }
 
 /**

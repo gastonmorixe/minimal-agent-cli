@@ -92,6 +92,7 @@ import {
   currentExitCode,
   diag,
   endFailedRun,
+  failStorelessResume,
   publishAgentHomeEnv,
   type StreamFailureState,
   writeStreamFailure,
@@ -942,17 +943,15 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
       return failResume(err)
     }
     if (!target) {
-      const wrote = writeStreamFailure(
-        failure,
-        new Error("no saved sessions found to --resume last"),
-      )
-      console.error(`  ${c.boldRed("error")} no saved sessions found to --resume last`)
+      const noSessions = "no saved sessions found to --resume last"
+      const wrote = writeStreamFailure(failure, new Error(noSessions))
+      console.error(`  ${c.boldRed("error")} ${noSessions}`)
       return endFailedRun(wrote, exit)
     }
     resumeSid = target
     // A forked resume streams under a new id, so name the source.
-    // An in-place resume keeps the same id, so it stays null.
-    if (!resumeSameSid) {
+    // An in-place resume (also `--resume X --session-id X`) keeps it null.
+    if (!resumeSameSid && resumeSid !== getSessionId()) {
       streamInfo = { ...streamInfo, resumedFrom: resumeSid }
       failure.info = streamInfo
     }
@@ -1015,7 +1014,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   // see that module for the fork-on-resume + best-effort semantics.
   // The paste chain reads the active sid lazily from here on.
   const sid = cliPasteChain().bindSid(getSessionId(), getSessionId)
-  const { store, blobStore, fileTrackingStore } = await bootSessionStores({
+  const { store, blobStore, fileTrackingStore, storeError } = await bootSessionStores({
     sid,
     resumeSid,
     resumeSameSid,
@@ -1026,6 +1025,8 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
     toolsHash,
     sideband: sidebandOf(loader),
   })
+  const storeStop = failStorelessResume(failure, storeError, env, exit)
+  if (storeStop !== undefined) return storeStop
 
   // `--host-mode <id>` (ACP Level 1's dispatch slot): hand the whole
   // process to a plugin's `hostModes[]` entry instead of the human

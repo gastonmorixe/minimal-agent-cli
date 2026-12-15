@@ -186,6 +186,58 @@ describe("--resume waits for the user on an unfinished turn (S50)", () => {
   }, 60000)
 })
 
+/** The records of one session file, parsed. */
+function records(path: string) {
+  return lines(path).map((l) => JSON.parse(l) as { kind: string; content?: unknown })
+}
+
+/** The session files (`<uuid>.jsonl`) in a sessions dir. */
+function sessionFiles(sessions: string): string[] {
+  return readdirSync(sessions).filter((f) => /^[0-9a-f-]{36}\.jsonl$/.test(f))
+}
+
+// S1 (spec 10, 4.2): a resume onto the own sid appends in place. Child
+// processes, because a store that opens adds exit handlers to the process.
+describe("resume onto the same session id appends in place (S1)", () => {
+  it("U4: --resume S --session-id S opens S.jsonl in place, with no warning", async () => {
+    const files = homeFiles(mkdtempSync(join(HOME_DIR, "same-pair-")))
+    const sessions = join(files.home, ".minimal-agent", "sessions")
+    const sid = "9e4f5a6b-7c8d-4e9f-8a0b-2c3d4e5f6a7b"
+    const first = await runChild(["--session-id", sid, "-p", "go"], 0, files)
+    expect(first.exitCode).toBe(0)
+    const before = lines(join(sessions, `${sid}.jsonl`)).length
+
+    const second = await runChild(["--resume", sid, "--session-id", sid, "-p", "next"], 0, files)
+    expect(second.stderr).not.toContain("session store unavailable")
+    expect(second.exitCode).toBe(0)
+    const recs = records(join(sessions, `${sid}.jsonl`))
+    expect(recs.length).toBeGreaterThan(before)
+    expect(recs.filter((r) => r.kind === "meta")).toHaveLength(1)
+    expect(recs[0]?.kind).toBe("meta")
+    expect(JSON.stringify(recs.filter((r) => r.kind === "user").at(-1)?.content)).toContain("next")
+    // No fork: no new session file.
+    expect(sessionFiles(sessions)).toEqual([`${sid}.jsonl`])
+  }, 60000)
+
+  it("E1: --resume-same-sid S appends run 2 to S.jsonl, with no warning", async () => {
+    const files = homeFiles(mkdtempSync(join(HOME_DIR, "same-sid-")))
+    const sessions = join(files.home, ".minimal-agent", "sessions")
+    const sid = "0f5a6b7c-8d9e-4f0a-9b1c-3d4e5f6a7b8c"
+    const first = await runChild(["--session-id", sid, "-p", "go"], 0, files)
+    expect(first.exitCode).toBe(0)
+    const before = lines(join(sessions, `${sid}.jsonl`)).length
+
+    const second = await runChild(["--resume-same-sid", sid, "-p", "next"], 0, files)
+    expect(second.stderr).not.toContain("session store unavailable")
+    expect(second.exitCode).toBe(0)
+    const recs = records(join(sessions, `${sid}.jsonl`))
+    expect(recs.length).toBeGreaterThan(before)
+    expect(recs.filter((r) => r.kind === "meta")).toHaveLength(1)
+    expect(JSON.stringify(recs.filter((r) => r.kind === "user").at(-1)?.content)).toContain("next")
+    expect(sessionFiles(sessions)).toEqual([`${sid}.jsonl`])
+  }, 60000)
+})
+
 /** The round of a request: 1 + the count of tool results in its history. */
 function roundOf(opts: SendOptions): number {
   return 1 + (JSON.stringify(opts.messages).match(/"tool_result"/g)?.length ?? 0)
