@@ -163,7 +163,8 @@ export function followTargets(
 }
 
 /** The part of the worker's core this module uses. */
-export type ControlCore = Pick<AgentCore, "getTarget" | "switchTarget">
+export type ControlCore = Pick<AgentCore, "getTarget" | "switchTarget"> &
+  Partial<Pick<AgentCore, "recordControlAction">>
 
 /** What {@link createControlReader} needs. Injectable, so tests read no auth store. */
 export interface ControlReaderDeps {
@@ -242,10 +243,27 @@ export function createControlReader(env: ControlEnv, deps: ControlReaderDeps): C
   let busy = false
   type Reported = ControlReject | "switch_failed" | "bad_file"
   const reported = new Set<Reported>()
+  // N2 audit: at most one refused record per reject kind per minute (a planted
+  // file must not fill the session log). Never the mac, the key or the line text.
+  const refusedAt = new Map<Reported, number>()
+  const auditRefused = (kind: Reported): void => {
+    const now = Date.now()
+    const at = refusedAt.get(kind)
+    if (at !== undefined && now - at < 60_000) return
+    refusedAt.set(kind, now)
+    deps.core.recordControlAction?.({
+      action: "switch_target",
+      sender: `lead:${env.lead}`,
+      target: "worker target",
+      decision: "refused",
+      reason: kind,
+    })
+  }
   const warnOnce = (kind: Reported, message: string): void => {
     if (reported.has(kind)) return
     reported.add(kind)
     deps.warn(message)
+    auditRefused(kind)
   }
 
   const take = (): SwitchTargetLine[] => {
@@ -298,13 +316,16 @@ export function createControlReader(env: ControlEnv, deps: ControlReaderDeps): C
           normalizeModelForAPI(next.model),
           next.credentialName,
         )
-        deps.core.switchTarget({
-          providerId: next.providerId,
-          ...(next.credentialName !== undefined ? { credentialName: next.credentialName } : {}),
-          model: next.model,
-          effort: next.effort,
-          auth,
-        })
+        deps.core.switchTarget(
+          {
+            providerId: next.providerId,
+            ...(next.credentialName !== undefined ? { credentialName: next.credentialName } : {}),
+            model: next.model,
+            effort: next.effort,
+            auth,
+          },
+          { by: `lead:${env.lead}` },
+        )
       } catch (e) {
         warnOnce(
           "switch_failed",

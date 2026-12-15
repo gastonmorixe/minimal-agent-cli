@@ -34,7 +34,10 @@ export interface ReplQueueItem {
 /** Collaborators from the live-area closure. */
 export interface CompactWiringDeps {
   agent: Pick<ReplAgentLike, "agentCore" | "compact" | "noteSessionResumed">
-  loader: { hasCommand(name: string): boolean } | null
+  loader: {
+    hasCommand(name: string): boolean
+    listCommandInfo?(): { name: string; control?: boolean }[]
+  } | null
   abortBus: AbortBus
   statusBus: StatusBus
   editor: { notifyTurnStart?(): void; notifyTurnEnd?(): void }
@@ -60,7 +63,7 @@ type SlashRoute = "compact-fallback" | "continue-fallback" | "registry"
 export interface CompactWiring {
   readonly gate: CompactGate
   /** Route a submitted line. Returns false when it is a plain prompt. */
-  submitSlash(text: string, commitLines: string[], submittedAt?: Date): boolean
+  submitSlash(text: string, commitLines: string[], submittedAt?: Date, source?: string): boolean
   /** Run a queued `command` item (the turn loop awaits it). */
   runQueued(item: ReplQueueItem): Promise<void>
   /** The loop-head wait: the waiter, or the end of the compact job. */
@@ -92,6 +95,31 @@ export function createCompactWiring(deps: CompactWiringDeps): CompactWiring {
       deps.renderDecoration()
     },
   })
+
+  /** True when the registered command is a control command (N2: it switches target/credential). */
+  const isControl = (name: string): boolean =>
+    loader?.listCommandInfo?.().some((c) => c.name === name && c.control === true) === true
+
+  /**
+   * N2 / SPEC-FLEET-9: a control command runs only for the user. From an
+   * injected prompt it is refused, with one notice and one refused
+   * `control_action` record (the core writes it).
+   */
+  const refuseInject = (text: string, source: string): void => {
+    const name = parseCommandLine(text)?.name ?? "command"
+    deps.writeNoticeLines([
+      `refused /${name} from an injected prompt: only the user can change the target`,
+    ])
+    const core = agent.agentCore?.()
+    const sender = `inject:${source.length > 0 ? source : "unknown"}` as const
+    core?.recordControlAction?.({
+      action: "slash_command",
+      sender,
+      target: `/${name}`,
+      decision: "refused",
+      reason: "inject_source",
+    })
+  }
 
   const route = (text: string): SlashRoute | null => {
     const parsed = parseCommandLine(text)
@@ -145,9 +173,14 @@ export function createCompactWiring(deps: CompactWiringDeps): CompactWiring {
 
   return {
     gate,
-    submitSlash(text, commitLines, submittedAt) {
+    submitSlash(text, commitLines, submittedAt, source) {
       const kind = route(text)
       if (kind === null) return false
+      const name = parseCommandLine(text)?.name ?? ""
+      if (source !== undefined && source !== "user" && kind === "registry" && isControl(name)) {
+        refuseInject(text, source)
+        return true
+      }
       if (gate.active()) {
         const at = (submittedAt ?? new Date()).toISOString()
         queue.push({ text, commitLines, submittedAt: at, kind: "command" })

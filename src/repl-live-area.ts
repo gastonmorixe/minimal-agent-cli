@@ -48,6 +48,7 @@ import type {
 } from "./repl.ts"
 import { createCompactWiring, type ReplQueueItem } from "./repl-compact-wiring.ts"
 import { applyTurnWillStart, registerEditorPluginHooks } from "./repl-editor-hooks.ts"
+import { installPromptInject } from "./repl-prompt-inject.ts"
 import { contextNoticeText, errorText } from "./startup/core-text.ts"
 import { turnEventRenderer } from "./turn-event-render.ts"
 import type { StepLive } from "./turn-render-pump.ts"
@@ -747,7 +748,7 @@ export async function runReplLiveArea(
 
   // `source` is "user" for the editor (via `editorSubmitListener`) and "inject"
   // for a `prompt.inject` emit. It goes only to the plain prompt path.
-  const onSubmit: SubmitLine = (text, commitLines = [], submittedAt, source = "user") => {
+  const onSubmit: SubmitLine = (text, commitLines = [], submittedAt, source = "user", from) => {
     if (!text.trim()) return
     // Slash-command interception (REPL-scoped): the host `/compact` and
     // `/continue` fallbacks (no registry command), then a registered
@@ -755,7 +756,8 @@ export async function runReplLiveArea(
     // goes to the prompt queue. The dispatch is async so the editor's sync
     // submit event never blocks. While a compact runs, the slash line
     // queues FIFO with the prompts (`repl-compact-wiring.ts`).
-    if (compact.submitSlash(text, commitLines, submittedAt)) return
+    if (compact.submitSlash(text, commitLines, submittedAt, source === "inject" ? from : source))
+      return
     enqueuePrompt(text, commitLines, submittedAt, source)
   }
   const onCancel = (reason?: string): void => {
@@ -784,14 +786,7 @@ export async function runReplLiveArea(
   let disposeCommandRun: (() => void) | null = null
   let disposeNotification: (() => void) | null = null
   if (loader) {
-    disposePromptInject = loader
-      .bus()
-      .on<{ text?: unknown; source?: unknown }>("prompt.inject", (ctx) => {
-        const text = typeof ctx.payload?.text === "string" ? ctx.payload.text : ""
-        // onSubmit already drops blank/whitespace-only text. Each inject is
-        // "inject": the free-form plugin `source` does not go into PromptSource.
-        onSubmit(text, [], undefined, "inject")
-      })
+    disposePromptInject = installPromptInject(loader.bus(), onSubmit)
 
     // Async, between-turns USER notification (a framed scrollback toast),
     // NOT a model turn. Any plugin emits `notification.emit` with a

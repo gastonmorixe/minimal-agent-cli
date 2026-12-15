@@ -223,7 +223,7 @@ async function runProvider(deps: TargetCommandDeps, argv: string): Promise<Comma
         model: next,
         auth,
       },
-      { quiet: true },
+      { quiet: true, by: "user" },
     )
   } catch (e) {
     return failure(`cannot switch to ${shown(row.token)}: ${errorText(e)}`)
@@ -245,7 +245,7 @@ function runModel(deps: TargetCommandDeps, argv: string): CommandResult {
     ])
   }
   try {
-    core.setModel(model)
+    core.setModel(model, { by: "user" })
   } catch (e) {
     return failure(`cannot set model "${model}": ${errorText(e)}. Models: ${offered.join(", ")}`)
   }
@@ -268,7 +268,7 @@ function runEffort(deps: TargetCommandDeps, argv: string): CommandResult {
     ])
   }
   try {
-    core.setEffort(level === "default" ? undefined : level)
+    core.setEffort(level === "default" ? undefined : level, { by: "user" })
   } catch (e) {
     return failure(
       `cannot set effort "${level}": ${errorText(e)}. Levels: ${[...levels, "default"].join(", ")}`,
@@ -287,7 +287,13 @@ function command(
     pluginId: "host",
     packageDir: "",
     entryAbsolute: "",
-    spec: { name, summary, argHint, handler: { type: "module", path: "", export: "default" } },
+    spec: {
+      name,
+      summary,
+      argHint,
+      control: true,
+      handler: { type: "module", path: "", export: "default" },
+    },
     invoke: async (ctx: CommandContext) => run(ctx.argv ?? ""),
   }
 }

@@ -516,7 +516,7 @@ function buildHostRuntime(
       // AgentCore.setModel is the checked setter (registry check scoped to
       // the session's provider, effort reset when it no longer fits; throws
       // on an unknown id with state unchanged).
-      liveAgentCore.setModel(id)
+      liveAgentCore.setModel(id, { by: "acp_client" })
     },
     getEffort(): string | undefined {
       // Once a session is open, the live core is the only truth: its
@@ -528,7 +528,7 @@ function buildHostRuntime(
       if (!liveAgentCore) throw new Error("setEffort: no session open yet (call openSession first)")
       // AgentCore.setEffort validates against the current model's effort
       // levels and throws on a bad value, state unchanged.
-      liveAgentCore.setEffort(level)
+      liveAgentCore.setEffort(level, { by: "acp_client" })
     },
   }
 }

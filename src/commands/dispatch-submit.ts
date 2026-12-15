@@ -49,6 +49,8 @@ export type SubmitLine = (
   commitLines?: string[],
   submittedAt?: Date,
   source?: SubmitSource,
+  /** The plugin `source` of a `prompt.inject` emit (for example `cron:<id>`). */
+  pluginSource?: string,
 ) => void
 
 /**

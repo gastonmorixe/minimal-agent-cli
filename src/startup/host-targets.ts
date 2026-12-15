@@ -105,6 +105,7 @@ export async function setHostTarget(
   core: AgentCore,
   target: HostTargetSelection,
   resolveAuth: ResolveTargetAuth,
+  by: "acp_client" | "user" = "acp_client",
 ): Promise<void> {
   const current = core.getModel()
   const keep = findModelForProvider(normalizeModelForAPI(current), target.providerId) !== undefined
@@ -119,10 +120,13 @@ export async function setHostTarget(
     normalizeModelForAPI(model),
     target.credentialName,
   )
-  core.switchTarget({
-    providerId: target.providerId,
-    ...(target.credentialName !== undefined ? { credentialName: target.credentialName } : {}),
-    auth,
-    ...(keep ? { model } : { useProviderDefault: true }),
-  })
+  core.switchTarget(
+    {
+      providerId: target.providerId,
+      ...(target.credentialName !== undefined ? { credentialName: target.credentialName } : {}),
+      auth,
+      ...(keep ? { model } : { useProviderDefault: true }),
+    },
+    { by },
+  )
 }
