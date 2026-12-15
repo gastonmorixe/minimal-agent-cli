@@ -7,6 +7,8 @@
 
 import { beforeEach, describe, expect, it } from "bun:test"
 
+import { STREAM_JSON_EVENT_KINDS } from "@minimal-agent/core/sdk/events"
+
 import {
   resetStreamJsonWriterForTests,
   sessionStartedLine,
@@ -123,6 +125,40 @@ describe("resetStreamJsonWriterForTests", () => {
       ["session_started", 0],
       ["error", 1],
       ["run_finished", 2],
+    ])
+  })
+})
+
+describe("status lines (SPEC-FLEET-8)", () => {
+  it("the stream-json route keeps status, and a wait heartbeat is one line", () => {
+    // run-non-interactive keeps the kinds of STREAM_JSON_EVENT_KINDS. A
+    // sub-agent supervisor reads these lines to see a live worker.
+    expect(STREAM_JSON_EVENT_KINDS).toContain("status")
+    writeStreamJsonEvent(
+      {
+        type: "status",
+        phase: "waiting_for_quota",
+        attempt: 2,
+        nextDelayMs: 7_170_000,
+        resetAt: 1_800_000_000_000,
+        cause: "rate_limit_error",
+        heartbeat: true,
+      },
+      { sessionId: "sid-w", ts: 1_792_800_030_000 },
+    )
+    expect(lines()).toEqual([
+      {
+        type: "status",
+        phase: "waiting_for_quota",
+        attempt: 2,
+        nextDelayMs: 7_170_000,
+        resetAt: 1_800_000_000_000,
+        cause: "rate_limit_error",
+        heartbeat: true,
+        sessionId: "sid-w",
+        seq: 0,
+        ts: 1_792_800_030_000,
+      },
     ])
   })
 })

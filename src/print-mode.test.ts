@@ -128,6 +128,18 @@ describe("renderHumanProgressLine", () => {
     )
   })
 
+  test("a wait heartbeat gives no human line, the first wait status does", () => {
+    const wait = {
+      type: "status",
+      phase: "waiting_for_quota",
+      attempt: 2,
+      nextDelayMs: 60_000,
+      cause: "rate_limit_error",
+    } as const
+    expect(renderHumanProgressLine(wait)).toBe("· waiting for quota reset (rate_limit_error)")
+    expect(renderHumanProgressLine({ ...wait, heartbeat: true })).toBe("")
+  })
+
   test("tool_result shows ok/error status", () => {
     expect(
       renderHumanProgressLine({ type: "tool_result", id: "t1", name: "Read", isError: false }),

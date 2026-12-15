@@ -203,6 +203,9 @@ export function renderHumanProgressLine(event: AgentEvent): string {
 
 /** One `human` progress line for a `status` event (a wait inside the run). */
 function renderStatusLine(event: StatusEvent): string {
+  // A heartbeat repeats an open wait every 30 s (SPEC-FLEET-8). It keeps a
+  // stream-json watcher alive. A human line for each one only adds noise.
+  if (event.heartbeat === true) return ""
   const cause = event.cause ? ` (${event.cause})` : ""
   switch (event.phase) {
     case "sending":
