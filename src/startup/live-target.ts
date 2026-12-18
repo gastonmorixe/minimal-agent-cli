@@ -16,6 +16,8 @@
  * @module host/startup/live-target
  */
 
+import { findProviderPlugin } from "@minimal-agent/core/host/provider-plugin"
+import { primeProviderSessionInfo } from "@minimal-agent/core/host/provider-session"
 import type { TargetSnapshot } from "@minimal-agent/core/plugin-api/types/plugin"
 import type { AgentCore } from "@minimal-agent/core/sdk/agent-core"
 
@@ -36,7 +38,7 @@ export type LiveTargetCore = Pick<AgentCore, "getTarget" | "onTargetChange">
 /** The part of the plugin loader this module uses. `bus` is absent on a loader with no event bus. */
 export interface LiveTargetLoader {
   targetSource?: (() => TargetSnapshot | undefined) | undefined
-  bus?(): { emit(event: string, payload: TargetDidSwitchPayload): unknown }
+  bus?(): { emit(event: string, payload: unknown): unknown }
 }
 
 /** Options for {@link followLiveTarget}. */
@@ -88,5 +90,16 @@ export function followLiveTarget(core: LiveTargetCore, opts: FollowLiveTargetOpt
   return core.onTargetChange(({ from, to }) => {
     publishTargetEnv(env, to, opts.hidesReasoning)
     loader?.bus?.().emit(TARGET_DID_SWITCH, { from, to })
+    if (
+      to.providerId &&
+      to.providerId !== from.providerId &&
+      findProviderPlugin(to.providerId)?.primeSessionInfo
+    ) {
+      void primeProviderSessionInfo(to.model, { providerId: to.providerId })
+        .then(() => {
+          loader?.bus?.().emit("quota.headersReceived", { rateLimits: new Map() })
+        })
+        .catch(() => {})
+    }
   })
 }

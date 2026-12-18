@@ -12,7 +12,6 @@ import {
   type LiveTargetLoader,
   publishTargetEnv,
   TARGET_DID_SWITCH,
-  type TargetDidSwitchPayload,
 } from "./live-target.ts"
 
 const EFFORT = { levels: ["low", "high"], default: "low" }
@@ -39,8 +38,8 @@ function buildCore(): AgentCore {
   })
 }
 
-function fakeLoader(): LiveTargetLoader & { events: [string, TargetDidSwitchPayload][] } {
-  const events: [string, TargetDidSwitchPayload][] = []
+function fakeLoader(): LiveTargetLoader & { events: [string, unknown][] } {
+  const events: [string, unknown][] = []
   return { events, bus: () => ({ emit: (event, payload) => events.push([event, payload]) }) }
 }
 
@@ -113,6 +112,36 @@ describe("followLiveTarget", () => {
     followLiveTarget(core, { loader: null, env, hidesReasoning: () => false })
     core.setModel("model-b")
     expect(env.MINIMAL_AGENT_MODEL).toBe("model-b")
+  })
+
+  it("REGRESSION: primes the target provider on provider switch even when another provider shadows the model id", async () => {
+    const core = buildCore()
+    const primed: string[] = []
+    const gamma = registerTestProvider({
+      id: "gamma",
+      models: [{ id: "shared-model" }],
+    })
+    gamma.plugin.primeSessionInfo = async (ctx) => {
+      primed.push(`gamma:${ctx.modelId}`)
+    }
+    // Registered after gamma so it overwrites "shared-model" in the global map.
+    registerTestProvider({
+      id: "omega",
+      models: [{ id: "shared-model" }],
+    })
+
+    const loader = fakeLoader()
+    const env: NodeJS.ProcessEnv = {}
+    followLiveTarget(core, { loader, env, hidesReasoning: () => false })
+
+    core.switchTarget({ providerId: "gamma", model: "shared-model" })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    expect(primed).toEqual(["gamma:shared-model"])
+    expect(loader.events.map(([name]) => name)).toEqual([
+      TARGET_DID_SWITCH,
+      "quota.headersReceived",
+    ])
   })
 })
 

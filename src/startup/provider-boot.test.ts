@@ -21,7 +21,7 @@ import { clearModelRegistry, clearProviderRegistry } from "@minimal-agent/core/h
 import { clearProviderPlugins } from "@minimal-agent/core/host/provider-plugin"
 import { registerTestProvider } from "@minimal-agent/core/testing/provider-fixture"
 
-import { resolveStartupProviderState } from "./provider-boot.ts"
+import { resolveStartupProviderState, startProviderWarmups } from "./provider-boot.ts"
 
 describe("resolveStartupProviderState resume pin skip", () => {
   const prevTestAuth = process.env.MINIMAL_AGENT_TEST_AUTH
@@ -210,5 +210,48 @@ describe("resolveStartupProviderState resume pin skip", () => {
     expect(renamed).toHaveLength(1)
     expect(renamed[0]?.message).toBe('provider "beta-old" is now "beta"')
     expect(renamed[0]?.severity).toBe(Severity.Warning)
+  })
+})
+
+describe("startProviderWarmups", () => {
+  afterEach(() => {
+    clearModelRegistry()
+    clearProviderRegistry()
+    clearProviderPlugins()
+  })
+
+  it("REGRESSION: primes the selected provider when a later plugin shadows the same model id", async () => {
+    clearModelRegistry()
+    clearProviderRegistry()
+    clearProviderPlugins()
+
+    const primed: string[] = []
+    const alpha = registerTestProvider({
+      id: "alpha",
+      displayName: "Alpha",
+      models: [{ id: "shared-model", displayName: "Shared Model" }],
+    })
+    alpha.plugin.primeSessionInfo = async (ctx) => {
+      primed.push(`alpha:${ctx.modelId}`)
+    }
+    // Registered second so it overwrites "shared-model" in the global model map.
+    registerTestProvider({
+      id: "zeta",
+      displayName: "Zeta",
+      models: [{ id: "shared-model", displayName: "Shared Model" }],
+    })
+
+    await startProviderWarmups({
+      selectedModel: "shared-model",
+      selectedModelBase: "shared-model",
+      selectedProviderId: "alpha",
+      credentialName: undefined,
+      auth: { type: "api-key", token: "test-token" },
+    })
+    // Allow microtasks from fire-and-forget warm-ups to settle.
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(primed).toEqual(["alpha:shared-model"])
   })
 })

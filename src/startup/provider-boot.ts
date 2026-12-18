@@ -218,7 +218,7 @@ function publishGenericEndpointEnv(opts: ResolveStartupProviderStateInput["opts"
 }
 
 /** Start provider-specific best-effort warm-ups for the selected provider. */
-export function startProviderWarmups(state: StartupProviderState): void {
+export function startProviderWarmups(state: StartupProviderState): Promise<void> {
   void (async () => {
     const { authResultToProviderAuth } = await import("@minimal-agent/core/host/auth")
     const probeCtx = {
@@ -233,7 +233,9 @@ export function startProviderWarmups(state: StartupProviderState): void {
     // Tolerated: startup probes can only improve registry metadata.
   })
 
-  void primeProviderSessionInfo(state.selectedModelBase).catch(() => {
+  return primeProviderSessionInfo(state.selectedModelBase, {
+    providerId: state.selectedProviderId,
+  }).catch(() => {
     // Tolerated: quota/status slots populate from real chat traffic later.
   })
 }

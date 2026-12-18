@@ -506,7 +506,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   // prime) for the SELECTED provider only, so a gpt-5.5 session never contacts
   // api.anthropic.com just because the host holds an Anthropic OAuth session.
   // Both self-gate and swallow failures (local pricing stays authoritative).
-  startProviderWarmups(providerState)
+  void startProviderWarmups(providerState)
 
   // Resolve formatter: explicit --formatter, PATH, cached binary, or auto-download.
   // Protocol mode renders no markdown, so it skips the formatter and its
