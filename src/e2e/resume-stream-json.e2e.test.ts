@@ -34,6 +34,9 @@ afterAll(() => {
 })
 
 const SOURCE_SID = "6f1c2a4e-8b3d-4c5e-9a7f-1d2e3f4a5b6c"
+/** A second session that starts with the same 8 characters as the source. */
+const TWIN_SID = "6f1c2a4e-0000-4000-8000-000000000001"
+const SHARED_PREFIX = "6f1c2a4e"
 
 async function readStream(stream: ReadableStream<Uint8Array> | null): Promise<string> {
   if (!stream) return ""
@@ -109,5 +112,30 @@ describe.skipIf(!HAVE_PROVIDER)("resume + stream-json at CLI stdout", () => {
     const lines = raw.map((l) => JSON.parse(l) as Record<string, unknown>)
     expect(lines[0]?.type).toBe("session_started")
     expect(lines[0]?.resumedFrom).toBe(SOURCE_SID)
+  })
+
+  it("--resume <ambiguous prefix>: the error names the prefix and each sid, not `--resume last`", async () => {
+    // The source session comes from the first test (same isolated home). A
+    // second session with the same first 8 characters makes that prefix
+    // ambiguous, like a session and its `-backup-01` copy.
+    const second = await runCli(["--session-id", TWIN_SID, "--prompt", "hello"])
+    expect(second.exitCode).toBe(0)
+
+    const { exitCode, stderr } = await runCli(["--resume", SHARED_PREFIX, "-p", "go"])
+    expect(exitCode).not.toBe(0)
+    expect(stderr).toContain(`session id prefix "${SHARED_PREFIX}" is ambiguous`)
+    expect(stderr).toContain(SOURCE_SID)
+    expect(stderr).toContain(TWIN_SID)
+    expect(stderr).not.toContain("no saved sessions found")
+    expect(stderr).not.toContain("--resume last")
+  })
+
+  it("--resume-same-sid <ambiguous prefix>: the same error text", async () => {
+    const { exitCode, stderr } = await runCli(["--resume-same-sid", SHARED_PREFIX, "-p", "go"])
+    expect(exitCode).not.toBe(0)
+    expect(stderr).toContain(`session id prefix "${SHARED_PREFIX}" is ambiguous`)
+    expect(stderr).toContain(SOURCE_SID)
+    expect(stderr).toContain(TWIN_SID)
+    expect(stderr).not.toContain("no saved sessions found")
   })
 })

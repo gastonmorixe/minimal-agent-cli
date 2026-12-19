@@ -57,7 +57,7 @@ import {
   resolveProviderSessionInfo,
 } from "@minimal-agent/core/host/provider-session"
 import { getSessionId } from "@minimal-agent/core/host/session-id"
-import { resolveSessionTarget } from "@minimal-agent/core/host/session-index"
+import { matchSessionTarget, type SessionTargetMatch } from "@minimal-agent/core/host/session-index"
 import { BUILTIN_TOOL_NAMES } from "@minimal-agent/core/host/tool-catalog"
 import { combineTurnDrains } from "@minimal-agent/core/host/turn-attachments"
 import { bootstrapUserPlugins } from "@minimal-agent/core/host-kit/auto-plugins"
@@ -75,6 +75,7 @@ import { extractPromptFromArgs } from "./cli/extract-prompt.ts"
 import { resolveInitialModeId } from "./cli/non-interactive-defaults.ts"
 import { resolvePluginPromptsForBoot } from "./cli/plugin-prompts-resolution.ts"
 import { registerHostCommands } from "./commands/host-commands.ts"
+import { sessionTargetFailureText } from "./commands/session-prefix-text.ts"
 import { InteractiveSession } from "./interactive-session.ts"
 import { bareDisableIds } from "./oneshot/bare.ts"
 import { setupOneShot } from "./oneshot/oneshot-options.ts"
@@ -929,26 +930,25 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   let roundCheckpoint: ResumeState["roundCheckpoint"] = null
   const resumeSameSid = resumeSameArg !== undefined
   if (effectiveResumeArg) {
-    const failResume = (err: unknown): number => {
+    // `text`: the full line for the user. Absent: the text of `err`.
+    const failResume = (err: unknown, text?: string): number => {
       const wrote = writeStreamFailure(failure, err)
-      console.error(
-        `  ${c.boldRed("error")} ${failureText(`could not resume session ${effectiveResumeArg}`, err)}`,
-      )
+      const what = `could not resume session ${effectiveResumeArg}`
+      console.error(`  ${c.boldRed("error")} ${text ?? failureText(what, err)}`)
       return endFailedRun(wrote, exit)
     }
-    let target: string | null
+    let target: SessionTargetMatch
     try {
-      target = resolveSessionTarget(effectiveResumeArg, cwd)
+      target = matchSessionTarget(effectiveResumeArg, cwd)
     } catch (err) {
       return failResume(err)
     }
-    if (!target) {
-      const noSessions = "no saved sessions found to --resume last"
-      const wrote = writeStreamFailure(failure, new Error(noSessions))
-      console.error(`  ${c.boldRed("error")} ${noSessions}`)
-      return endFailedRun(wrote, exit)
+    if (target.kind !== "resolved") {
+      // An ambiguous prefix (the session is there), or no session for `last`.
+      const text = sessionTargetFailureText(target, "no saved sessions found to --resume last")
+      return failResume(new Error(text), text)
     }
-    resumeSid = target
+    resumeSid = target.sid
     // A forked resume streams under a new id, so name the source.
     // An in-place resume (also `--resume X --session-id X`) keeps it null.
     if (!resumeSameSid && resumeSid !== getSessionId()) {

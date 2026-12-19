@@ -12,9 +12,9 @@ import { existsSync } from "node:fs"
 
 import { inspectSessionArtifacts } from "@minimal-agent/core/host/session-artifacts"
 import {
+  matchSidPrefix,
   readParsedSessionIndex,
   resolveLastSessionSid,
-  resolveSidByPrefix,
 } from "@minimal-agent/core/host/session-index"
 import { createSessionsReadApi } from "@minimal-agent/core/host/sessions-read"
 import { loadSidebandOnly, type SidebandOnlyOptions } from "@minimal-agent/core/host/sideband"
@@ -22,6 +22,7 @@ import { defaultSessionsDir, sessionFilePath } from "@minimal-agent/core/host-ki
 import { writeStdoutSafely } from "../infra/safe-stdout.ts"
 import { formatSessionArtifacts } from "./session-artifacts-format.ts"
 import { formatSessionAsMarkdown, formatSessionAsXml } from "./session-dump.ts"
+import { ambiguousSessionPrefixText } from "./session-prefix-text.ts"
 
 export interface DumpCommandInput {
   target: string
@@ -46,11 +47,12 @@ export class DumpCommandError extends Error {}
 
 /**
  * The sid of `target` (an id prefix or `"last"`) in the index of `dir`.
- * The same policy as core `resolveSessionTarget`, which reads only the
+ * The same policy as core `matchSessionTarget`, which reads only the
  * default sessions dir. A row with no `<sid>.jsonl` in `dir`, or with an
- * unsafe sid, is skipped.
+ * unsafe sid, is skipped. Throws a {@link DumpCommandError} when there is
+ * no session for `last`, or when the prefix is ambiguous.
  */
-function resolveTarget(target: string, cwd: string, dir: string): string | null {
+function resolveTarget(target: string, cwd: string, dir: string): string {
   const records = readParsedSessionIndex(dir).sessions.filter((rec) => {
     try {
       return existsSync(sessionFilePath(rec.sid, dir))
@@ -58,9 +60,16 @@ function resolveTarget(target: string, cwd: string, dir: string): string | null 
       return false
     }
   })
-  return target === "last"
-    ? resolveLastSessionSid(records, cwd)
-    : resolveSidByPrefix(target, records)
+  if (target === "last") {
+    const sid = resolveLastSessionSid(records, cwd)
+    if (sid === null) throw new DumpCommandError("no saved sessions found to dump")
+    return sid
+  }
+  const match = matchSidPrefix(target, records)
+  if (match.kind === "ambiguous") {
+    throw new DumpCommandError(ambiguousSessionPrefixText(match.prefix, match.matches))
+  }
+  return match.sid
 }
 
 /**
@@ -71,9 +80,6 @@ function resolveTarget(target: string, cwd: string, dir: string): string | null 
 export async function runDumpCommand(input: DumpCommandInput): Promise<void> {
   const sessionsDir = input.sessionsDir ?? defaultSessionsDir()
   const sid = resolveTarget(input.target, input.cwd, sessionsDir)
-  if (!sid) {
-    throw new DumpCommandError("no saved sessions found to dump")
-  }
 
   const sessions = createSessionsReadApi({ dir: sessionsDir })
   const data = await sessions.records(sid)

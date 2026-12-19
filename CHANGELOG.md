@@ -6,7 +6,7 @@ status: living
 scope: cli
 working-dir: "."
 created-at: "2026-08-07T13:45:26-0400"
-updated-at: "2026-12-12T13:18:00-0500"
+updated-at: "2026-12-19T07:35:00-0500"
 format: "Keep a Changelog (pragmatic, date-stamped)"
 ---
 
@@ -103,6 +103,15 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Fixed
 
+- 2026-12-19: **An ambiguous session id prefix gets its own error**
+  (`src/commands/session-prefix-text.ts`, `src/main.ts`,
+  `src/startup/entry-args.ts`, `src/commands/dump.ts`). `--resume <prefix>`
+  printed `no saved sessions found to --resume last` when more than one
+  saved session started with the prefix, for example a session and its
+  `-backup-01` copy. `--resume-same-sid` and `--dump` printed the same kind
+  of wrong text. The three commands now print the prefix, the number of
+  sessions that match and their full ids, with `(backup)` after a backup.
+  The exit code does not change.
 - 2026-12-12: **Queue decoration block aligns at column 0**
   (`src/ui/chrome/queue-decoration.ts`,
   `src/ui/chrome/queue-decoration.test.ts`). Removed the 2-space left margin

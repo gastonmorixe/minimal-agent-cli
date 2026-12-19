@@ -295,7 +295,10 @@ describe("dump command architecture", () => {
       ])
 
       expect(code).toBe(1)
-      expect(stderr).toMatch(/no saved sessions found|ambiguous/i)
+      expect(stderr).toContain('session id prefix "ambig" is ambiguous: 2 sessions match')
+      expect(stderr).toContain("ambig-a-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+      expect(stderr).toContain("ambig-b-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+      expect(stderr).not.toContain("no saved sessions found")
     } finally {
       rmSync(home, { recursive: true, force: true })
     }

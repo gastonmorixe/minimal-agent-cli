@@ -17,7 +17,7 @@ import { loadPluginEnabledOverrides } from "@minimal-agent/core/host/config"
 import { collectFlagValues } from "@minimal-agent/core/host/plugin-enable-resolution"
 import { resolveEffectivePlatform } from "@minimal-agent/core/host/plugin-platform-resolution"
 import { setSessionId } from "@minimal-agent/core/host/session-id"
-import { resolveSessionTarget } from "@minimal-agent/core/host/session-index"
+import { matchSessionTarget } from "@minimal-agent/core/host/session-index"
 import { SystemPromptOverrideError } from "@minimal-agent/core/host/system-prompt-overrides"
 import type { CatalogCliEntry } from "@minimal-agent/core/plugin-api/types/cli-contract"
 import { resolveAgentHome } from "@minimal-agent/core/plugin-api/utils/agent-paths"
@@ -31,6 +31,7 @@ import { type HelpRequest, resolveHelpRequest } from "../cli/registry/resolve.ts
 import { suggest } from "../cli/registry/suggest.ts"
 import { resolveSystemPromptOverridesForStartup } from "../cli/system-prompt-override-resolution.ts"
 import { commandFlags, findUnknownFlag, formatUnknownFlag } from "../cli/unknown-flags.ts"
+import { sessionTargetFailureText } from "../commands/session-prefix-text.ts"
 import { isVersionRequest, renderVersion } from "../commands/version.ts"
 import { resolveCliMaxConcurrentToolCalls } from "../config/concurrency-cap.ts"
 import { type CliUserConfig, loadCliUserConfig } from "../config/terminal-config.ts"
@@ -285,12 +286,13 @@ export function prepareEntrypointArgs(input: PrepareEntrypointArgsInput): Entryp
 
   if (opts.resumeSameArg !== undefined) {
     try {
-      const resolved = resolveSessionTarget(opts.resumeSameArg, input.cwd)
-      if (!resolved) {
-        stderr.write(`error: no saved sessions found for --resume-same-sid ${opts.resumeSameArg}\n`)
-        exit(1)
+      const match = matchSessionTarget(opts.resumeSameArg, input.cwd)
+      if (match.kind === "resolved") {
+        setSessionId(match.sid)
       } else {
-        setSessionId(resolved)
+        const none = `no saved sessions found for --resume-same-sid ${opts.resumeSameArg}`
+        stderr.write(`error: ${sessionTargetFailureText(match, none)}\n`)
+        exit(1)
       }
     } catch (e) {
       stderr.write(`${e instanceof Error ? e.message : String(e)}\n`)
