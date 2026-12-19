@@ -55,6 +55,50 @@ function harness(cap?: number): Frame {
   }
 }
 
+describe("live tool retries", () => {
+  const retry = { phase: "retrying", reason: "rate_limit", retry: 2, retryAt: T0 + 2100 } as const
+
+  it("counts down a serial call on the frame clock and restores its elapsed time", () => {
+    const f = harness()
+    f.start("a", "WebSearch", { query: "a long query ".repeat(10) }, false)
+    const revision = f.tracker.revision
+    f.tracker.progress("a", retry)
+    expect(f.tracker.revision).toBeGreaterThan(revision)
+    const row = f.plain({ columns: 56 })[0] ?? ""
+    expect(row).toContain("WebSearch")
+    expect(row).toContain("rate limit · retry 2 in 3s")
+    expect(displayWidth(row)).toBeLessThan(56)
+    f.clock.now += 2000
+    expect(f.plain()[0]).toContain("retry 2 in 1s")
+    f.clock.now += 2000
+    expect(f.plain()[0]).toContain("retry 2 in 0s")
+    f.tracker.progress("a", { phase: "running" })
+    expect(f.plain()[0]).not.toContain("retry")
+    expect(f.plain()[0]).toEndWith(" · 4s")
+  })
+
+  it("keeps retries on their own calls, including in the short form", () => {
+    const f = harness()
+    f.start("a", "WebSearch", { query: "first" })
+    f.start("b", "WebSearch", { query: "second" })
+    f.tracker.progress("a", { ...retry, reason: "network" })
+    f.tracker.progress("b", { ...retry, reason: "outage", retry: 1, retryAt: T0 + 5000 })
+    expect(f.plain()[1]).toMatch(/first +network · retry 2 in 3s/)
+    expect(f.plain()[2]).toMatch(/second +outage · retry 1 in 5s/)
+    expect(f.plain({ rows: 4 }).join(" ")).toContain("second outage · retry 1 in 5s")
+    f.tracker.progress("a", { phase: "running" })
+    expect(f.plain()[1]).not.toContain("retry")
+    expect(f.plain()[2]).toContain("retry 1 in 5s")
+    f.tracker.end("b")
+    f.tracker.progress("b", retry)
+    expect(f.plain().join(" ")).not.toContain("retry")
+    f.tracker.progress("a", retry)
+    f.tracker.reset()
+    f.tracker.progress("a", retry)
+    expect(f.plain()).toEqual([])
+  })
+})
+
 describe("formatToolTime", () => {
   it("shows seconds, then minutes and seconds", () => {
     expect(formatToolTime(0)).toBe("0s")

@@ -14,6 +14,10 @@
  * @module ui/status/tool-calls
  */
 
+import type { AgentEvent } from "@minimal-agent/core/sdk/events"
+
+type ToolProgress = Extract<AgentEvent, { type: "tool_progress" }>["progress"]
+
 /** One open tool call. */
 export interface LiveToolCall {
   readonly id: string
@@ -23,6 +27,8 @@ export interface LiveToolCall {
   state: "queued" | "running"
   /** When the call started (epoch ms). `0` while it is queued. */
   startedAt: number
+  /** A retry waits in the same run slot. The elapsed clock does not reset. */
+  retry?: Extract<ToolProgress, { phase: "retrying" }>
   /** True when core marks the call as one that runs in a wave. */
   concurrent: boolean
   /**
@@ -118,6 +124,15 @@ export class ToolCallTracker {
     call.startedAt = this.now()
     call.concurrent = concurrent
     call.phase = (above ? 1 - above.phase : 1 - HEADER_PHASE) as 0 | 1
+    this.changed()
+  }
+
+  /** Update an active call only. Late progress cannot reopen a finished call. */
+  progress(id: string, progress: ToolProgress): void {
+    const call = this.calls.get(id)
+    if (call?.state !== "running") return
+    if (progress.phase === "retrying") call.retry = progress
+    else delete call.retry
     this.changed()
   }
 

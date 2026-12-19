@@ -273,6 +273,15 @@ function timeSuffix(ms: number): string {
   return ms < 1000 ? "" : ansiStyle.dim(` · ${formatToolTime(ms)}`)
 }
 
+/** Show the next retry in place of elapsed time until the call resumes. */
+function retryText(call: LiveToolCall, now: number): string {
+  const wait = call.retry
+  if (!wait) return ""
+  const reason = wait.reason === "rate_limit" ? "rate limit" : wait.reason
+  const seconds = Math.max(0, Math.ceil((wait.retryAt - now) / 1000))
+  return `${reason} · retry ${wait.retry} in ${seconds}s`
+}
+
 function toolsWord(count: number): string {
   return `${count} ${count === 1 ? "tool" : "tools"}`
 }
@@ -303,10 +312,11 @@ function singleRow(input: ToolTreeInput, item: Item, budget: number): string {
   const withLimit = limitMs === null ? "" : ` · ${limitTimeText(ms, limitMs, true)}`
   const time =
     withLimit && headW + withLimit.length <= budget ? ansiStyle.dim(withLimit) : timeSuffix(ms)
-  const used = headW + effectiveDisplayWidth(stripAnsi(time))
-  const room = budget - used - 2
+  const retry = retryText(item.call, input.now)
+  const suffix = retry ? ansiStyle.dim(` · ${retry}`) : time
+  const room = budget - headW - plainWidth(suffix) - 2
   const target = item.target && room >= 4 ? `  ${cutMiddle(item.target, room)}` : ""
-  return `${head}${target}${time}`
+  return `${head}${target}${suffix}`
 }
 
 /**
@@ -337,7 +347,9 @@ function callRows(
     const limitMs = limitMsOf(item.call)
     const withLimit = limitMs === null ? "" : limitTimeText(rowMs, limitMs, !input.paused)
     // The limit needs room next to a short target. If not, only the time.
-    const time = withLimit && budget - prefix - (withLimit.length + 2) >= 4 ? withLimit : plainTime
+    const elapsed =
+      withLimit && budget - prefix - (withLimit.length + 2) >= 4 ? withLimit : plainTime
+    const time = retryText(item.call, input.now) || elapsed
     const timeW = time ? time.length + 2 : 0
     const room = Math.max(0, budget - prefix - timeW)
     const target = cutMiddle(item.target, room)
@@ -352,8 +364,11 @@ function callRows(
 
 /** The short form of one call, for the side-by-side row. */
 function shortForm(item: Item, input: ToolTreeInput, targetBudget: number): string {
-  const target = item.target ? ` ${cutMiddle(item.target, targetBudget)}` : ""
-  return `${dotOf(item, input)} ${item.look.paint(item.look.icon)}${target}`
+  const retry = retryText(item.call, input.now)
+  const suffix = retry ? ansiStyle.dim(` ${retry}`) : ""
+  const room = targetBudget - plainWidth(suffix)
+  const target = item.target && room > 0 ? ` ${cutMiddle(item.target, room)}` : ""
+  return `${dotOf(item, input)} ${item.look.paint(item.look.icon)}${target}${suffix}`
 }
 
 function plainWidth(text: string): number {

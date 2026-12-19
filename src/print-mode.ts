@@ -187,8 +187,9 @@ export function renderHumanProgressLine(event: AgentEvent): string {
       return ""
     case "tool_call":
       return `· ${event.toolName} ${event.inputSummary}`
+    case "tool_progress":
     case "tool_output":
-      // Opt-in, high-volume (S19): not a human progress line.
+      // Live updates and model output do not belong in print mode.
       return ""
     case "quota":
       return ""

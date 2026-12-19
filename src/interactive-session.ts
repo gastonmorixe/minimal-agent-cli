@@ -546,6 +546,10 @@ export class InteractiveSession implements ReplAgentLike {
       },
       { channels: ["event"] },
     )
+    // Progress only updates the live tree. Never queue it in the transcript pump.
+    const stopProgress = this.session.subscribeToolProgress(({ callId, progress }) => {
+      this.runPorts.toolCalls.progress(callId, progress)
+    })
     this.runPorts.inputQueue = opts?.inputQueue ?? null
     let entries: ReturnType<Session["run"]> | undefined
     let finished: Promise<void> | undefined
@@ -591,6 +595,7 @@ export class InteractiveSession implements ReplAgentLike {
           // Already reported (or about to be, to nobody) via entries.result.
         })
       }
+      stopProgress()
       unsubscribe()
       // Safety net (D11): a wave call with no outcome (abort, view throw)
       // still shows its kept rows, before the run gives back the transcript.

@@ -79,7 +79,9 @@ function writeWavePlugin(name = TOOL): string {
     join(dir, "h.ts"),
     `export default async (ctx) => {
   const input = ctx.trigger.input
+  ctx.progress?.({ phase: "retrying", reason: "network", retry: 1, retryAt: Date.now() + input.ms })
   await new Promise((r) => setTimeout(r, input.ms))
+  ctx.progress?.({ phase: "running" })
   return { kind: "tool_result", content: "body of " + input.tag }
 }
 `,
@@ -116,14 +118,16 @@ function scriptedSend(name = TOOL): BuildAgentCoreDeps["sendFn"] {
 /** Record the most calls that were open, and the most that ran, at one time. */
 function trackRunning(session: InteractiveSession): {
   maxRunning: number
+  retrying: Set<string>
   maxOpen: number
   /** The most calls that were queued (not started) at one time. */
   maxQueued: number
 } {
-  const seen = { maxRunning: 0, maxOpen: 0, maxQueued: 0 }
+  const seen = { maxRunning: 0, maxOpen: 0, maxQueued: 0, retrying: new Set<string>() }
   const tracker = session.toolCallTracker()
   tracker.subscribe(() => {
     const open = tracker.openCalls()
+    for (const call of open) if (call.retry) seen.retrying.add(call.id)
     const running = open.filter((call) => call.state === "running").length
     seen.maxRunning = Math.max(seen.maxRunning, running)
     seen.maxOpen = Math.max(seen.maxOpen, open.length)
@@ -176,6 +180,7 @@ describe("InteractiveSession: concurrent tool calls with real core waves", () =>
     ])
 
     // The tool tree saw both calls run at the same time, and queued first.
+    expect(seen.retrying).toEqual(new Set(["call-1", "call-2"]))
     expect(seen.maxRunning).toBe(2)
     expect(seen.maxOpen).toBe(2)
     // `item_started` reached the REPL before any call ran: both were queued.
@@ -225,6 +230,7 @@ describe("InteractiveSession: concurrent tool calls with real core waves", () =>
       "  ╰ body of TWO",
     ])
     // Cap 1: the calls never overlap, and the tool row is the plain one.
+    expect(seen.retrying).toEqual(new Set(["call-1", "call-2"]))
     expect(seen.maxRunning).toBe(1)
     expect(labels).toContain(`Running ${TOOL}`)
   })
