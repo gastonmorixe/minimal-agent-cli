@@ -281,6 +281,26 @@ describe("InteractiveSession", () => {
     expect(JSON.stringify(sent.at(-1))).not.toContain("not taken")
   })
 
+  it("forwards the run option source to the core run, and no source for a typed run", async () => {
+    const sendFn = async function* (): AsyncGenerator<string, StreamedResponse, undefined> {
+      yield "ok"
+      return response("ok")
+    }
+    const session = await createSession(sendFn)
+    const core = session.agentCore()
+    const run = core.run.bind(core)
+    const seen: (string | undefined)[] = []
+    core.run = ((text, opts) => {
+      seen.push(opts?.source)
+      return run(text, opts)
+    }) as typeof core.run
+
+    await drain(session.run("summarize", { source: "memory-summary" }))
+    await drain(session.run("typed"))
+
+    expect(seen).toEqual(["memory-summary", undefined])
+  })
+
   it("writes a plain notice line to the transcript when the run has no onEvent", async () => {
     let round = 0
     const sendFn = async function* (): AsyncGenerator<string, StreamedResponse, undefined> {

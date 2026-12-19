@@ -69,11 +69,24 @@ describe("main.ts wiring (source check)", () => {
     expect(src).toMatch(/\} finally \{\s*shutdown\.end\(\)/)
   })
 
-  test("PluginLoader.load gets hostOptions.shutdownSignal", () => {
+  test("PluginLoader.load gets hostOptions.shutdownSignal and the lazy liveFork", () => {
     const start = src.indexOf("PluginLoader.load({")
     const end = src.indexOf("}).then(dryRun.checked)", start)
     expect(start).toBeGreaterThan(-1)
     expect(end).toBeGreaterThan(start)
-    expect(src.slice(start, end)).toContain("hostOptions: { shutdownSignal: io.shutdownSignal }")
+    expect(src.slice(start, end)).toContain(
+      "hostOptions: { shutdownSignal: io.shutdownSignal, liveFork: liveFork.get }",
+    )
+  })
+
+  test("the liveFork slot binds after the session exists and before session.willStart", () => {
+    const created = src.indexOf("await InteractiveSession.create(")
+    const bound = src.indexOf("liveFork.bind(agent.agentCore())")
+    const willStart = src.indexOf("await announceSessionWillStart(")
+    const hostCommands = src.indexOf("registerHostCommands(loader, agent)")
+    expect(created).toBeGreaterThan(-1)
+    expect(bound).toBeGreaterThan(created)
+    expect(willStart).toBeGreaterThan(bound)
+    expect(hostCommands).toBeGreaterThan(bound)
   })
 })

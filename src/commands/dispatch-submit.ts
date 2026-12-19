@@ -28,6 +28,14 @@ import {
   renderCompactNotice,
 } from "./compact-submit.ts"
 
+/** The plugin fields of a `prompt.inject` emit. */
+export interface InjectMeta {
+  /** The raw plugin `source` (for example `memory-summary` or `cron:<id>`). */
+  injectSource?: string
+  /** True when the inject must run in its own turn. Then it never drains into a running turn. */
+  ownTurn?: true
+}
+
 /**
  * Queues a prompt; `source` (default `user`) is the origin of the text: see
  * `PromptSource` in the `@minimal-agent/core` plugin-api types (spec: monorepo
@@ -38,6 +46,8 @@ export type EnqueuePrompt = (
   commitLines: string[],
   submittedAt?: Date,
   source?: PromptSource,
+  /** The plugin fields of a `prompt.inject` emit. */
+  inject?: InjectMeta,
 ) => void
 
 /** Origin of a submitted line: typed in the editor, or a `prompt.inject` emit. */
@@ -49,8 +59,8 @@ export type SubmitLine = (
   commitLines?: string[],
   submittedAt?: Date,
   source?: SubmitSource,
-  /** The plugin `source` of a `prompt.inject` emit (for example `cron:<id>`). */
-  pluginSource?: string,
+  /** The plugin fields of a `prompt.inject` emit (for example source `cron:<id>`). */
+  inject?: InjectMeta,
 ) => void
 
 /**
@@ -61,6 +71,8 @@ export type SubmitLine = (
  * @param sid - The session id, if the host has one.
  * @param queuePos - Position of the prompt in the host queue.
  * @param source - Origin of the text.
+ * @param injectSource - The raw plugin source of a `prompt.inject` emit. The
+ *   payload gets it only when it is a non-empty string.
  * @returns The payload for the plugin bus.
  */
 export function promptSubmittedPayload(
@@ -68,8 +80,17 @@ export function promptSubmittedPayload(
   sid: string | null | undefined,
   queuePos: number,
   source: PromptSource,
+  injectSource?: string,
 ): PromptSubmittedPayload {
-  return { text, cwd: process.cwd(), sid: sid ?? null, exit: "submitted", queuePos, source }
+  return {
+    text,
+    cwd: process.cwd(),
+    sid: sid ?? null,
+    exit: "submitted",
+    queuePos,
+    source,
+    ...(injectSource ? { injectSource } : {}),
+  }
 }
 
 /**

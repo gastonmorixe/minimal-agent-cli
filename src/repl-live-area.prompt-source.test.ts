@@ -9,18 +9,23 @@
  * line typed in the editor, with the raw text, before command dispatch; it
  * never fires for `prompt.inject`, recovery or `/continue`.
  *
+ * The raw plugin source of a `prompt.inject` emit (memory summary phase 6c)
+ * goes to `prompt.submitted.injectSource`, to the `turn.willStart` payload
+ * `source`, and to the agent run option `source`. Typed text has none.
+ *
  * @module repl-live-area.prompt-source.test
  */
 
-import { afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { EventEmitter } from "node:events"
-import { rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { EventBus } from "@minimal-agent/core/host/event-bus"
 import { queueFilePath } from "@minimal-agent/core/host/queue-store"
 import { StatusBus } from "@minimal-agent/core/host/status-bus"
 import { PluginLoader } from "@minimal-agent/core/host-kit/plugin-loader"
+import type { ResolvedCommand } from "@minimal-agent/core/plugin-api/types/plugin"
 import { EditorController } from "./editor-controller.ts"
 import { type ReplAgentLike, runRepl } from "./repl.ts"
 import { Compositor } from "./ui/compositor.ts"
@@ -53,19 +58,50 @@ class FakeOutput {
   }
 }
 
+// The queue store writes `<sid>.queue` here, not in the real sessions dir.
+mkdirSync(join(process.cwd(), "tmp"), { recursive: true })
+const sessionsDir = mkdtempSync(join(process.cwd(), "tmp", "psrc-sessions-"))
 const sids: string[] = []
 afterEach(() => {
-  for (const sid of sids) rmSync(queueFilePath(sid), { force: true })
+  for (const sid of sids) rmSync(queueFilePath(sid, sessionsDir), { force: true })
   sids.length = 0
 })
+afterAll(() => {
+  rmSync(sessionsDir, { recursive: true, force: true })
+})
+
+/** Wait until `done()` is true, or until `ms` milliseconds go by. */
+async function poll(done: () => boolean, ms = 2000): Promise<void> {
+  const end = Date.now() + ms
+  while (!done() && Date.now() < end) await new Promise((r) => setTimeout(r, 10))
+}
+
+/** A host command `/expandme` that expands to `EXPANDED`. */
+function expandCommand(): ResolvedCommand {
+  return {
+    pluginId: "host",
+    packageDir: "",
+    entryAbsolute: "",
+    spec: {
+      name: "expandme",
+      summary: "test expand",
+      handler: { type: "module", path: "", export: "default" },
+    },
+    invoke: async () => ({ kind: "expand", prompt: "EXPANDED" }),
+  }
+}
 
 type Submitted = Record<string, unknown>
 
-/** A plugin-less loader whose bus records `prompt.submitted` and `editor.submitted`. */
+/**
+ * A plugin-less loader whose bus records `prompt.submitted` and
+ * `editor.submitted`, and whose hooks record each `turn.willStart` payload.
+ */
 async function spyLoader(
   sid: string,
   seen: Submitted[],
   typed: Submitted[],
+  wills: Submitted[],
 ): Promise<PluginLoader> {
   const missing = join(process.cwd(), "tmp", `no-plugins-${randomUUID()}`)
   const bus = new EventBus()
@@ -75,31 +111,48 @@ async function spyLoader(
     if (event === "editor.submitted") typed.push(payload as Submitted)
     return emit(event as never, payload as never)
   }) as typeof bus.emit
-  return PluginLoader.load({
+  const loader = await PluginLoader.load({
     bus,
     sessionId: sid,
     embeddedDir: missing,
     roots: { project: [join(missing, "plugins")] },
     logger: () => {},
   })
+  const hooks = loader.hooks()
+  const chain = hooks.emitChain.bind(hooks)
+  hooks.emitChain = ((channel: string, payload: unknown, opts?: never) => {
+    if (channel === "turn.willStart") wills.push({ ...(payload as Submitted) })
+    return chain(channel, payload, opts)
+  }) as typeof hooks.emitChain
+  return loader
+}
+
+/** The I/O that a custom `how` drives. */
+interface Drive {
+  stdin: FakeTTYInput
+  loader: PluginLoader
 }
 
 /** Run the REPL, type (or inject) `line`, wait for the turn(s), then quit. */
 async function submitOne(
   line: string,
   agentExtra: Partial<ReplAgentLike> = {},
-  how: "type" | "inject" = "type",
+  how: "type" | "inject" | ((io: Drive) => Promise<void>) = "type",
+  done?: () => boolean,
 ) {
   const sid = `ma-psrc-${randomUUID()}`
   sids.push(sid)
   const seen: Submitted[] = []
   const typed: Submitted[] = []
+  const wills: Submitted[] = []
   const runs: string[] = []
-  const loader = await spyLoader(sid, seen, typed)
+  const runSources: (string | undefined)[] = []
+  const loader = await spyLoader(sid, seen, typed, wills)
   const agent: ReplAgentLike = {
     pluginLoader: () => loader,
-    async *run(text: string) {
+    async *run(text: string, opts) {
       runs.push(text)
+      runSources.push(opts?.source)
       yield "ok\n"
       return { blocks: [], text: "ok\n", stopReason: "end_turn" } as never
     },
@@ -124,19 +177,23 @@ async function submitOne(
     compositor,
     editor,
     sessionId: sid,
+    sessionsDir,
   })
   await new Promise((r) => setTimeout(r, 20))
-  if (how === "inject") {
+  if (typeof how === "function") {
+    await how({ stdin, loader })
+  } else if (how === "inject") {
     loader.bus().emit("prompt.inject", { text: line, source: "cron:abc" })
   } else {
     stdin.send(line)
     stdin.send("\r")
   }
-  await new Promise((r) => setTimeout(r, 200))
+  if (done) await poll(done)
+  else await new Promise((r) => setTimeout(r, 200))
   stdin.send("\x03")
   stdin.send("\x03")
   await repl
-  return { seen, typed, runs, sid }
+  return { seen, typed, wills, runs, runSources, sid }
 }
 
 describe("runReplLiveArea prompt.submitted source", () => {
@@ -147,7 +204,7 @@ describe("runReplLiveArea prompt.submitted source", () => {
     ])
   })
 
-  it("prompt.inject emit: source 'inject', not the plugin source", async () => {
+  it("prompt.inject emit: source 'inject', the plugin source in injectSource", async () => {
     const { seen, runs, sid } = await submitOne("scheduled ping", {}, "inject")
     expect(runs).toEqual(["scheduled ping"])
     expect(seen).toEqual([
@@ -158,8 +215,149 @@ describe("runReplLiveArea prompt.submitted source", () => {
         exit: "submitted",
         queuePos: 0,
         source: "inject",
+        injectSource: "cron:abc",
       },
     ])
+  })
+
+  it("prompt.inject emit: the turn.willStart payload and the run get the raw source", async () => {
+    const { wills, runSources } = await submitOne("scheduled ping", {}, "inject")
+    expect(wills).toHaveLength(1)
+    expect(wills[0]).toMatchObject({ text: "scheduled ping", source: "cron:abc" })
+    expect(runSources).toEqual(["cron:abc"])
+  })
+
+  it("prompt.inject with no source: no injectSource and no turn source", async () => {
+    const { seen, wills, runSources } = await submitOne("ping", {}, async ({ loader }) => {
+      loader.bus().emit("prompt.inject", { text: "ping" })
+    })
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({ source: "inject" })
+    expect("injectSource" in (seen[0] as object)).toBe(false)
+    expect(wills).toHaveLength(1)
+    expect("source" in (wills[0] as object)).toBe(false)
+    expect(runSources).toEqual([undefined])
+  })
+
+  it("typed text: no turn source", async () => {
+    const { wills, runSources } = await submitOne("hello")
+    expect(wills).toHaveLength(1)
+    expect("source" in (wills[0] as object)).toBe(false)
+    expect(runSources).toEqual([undefined])
+  })
+
+  it("an inject and a typed line in the queue: only the first turn has a source", async () => {
+    let calls = 0
+    const runs: string[] = []
+    const runSources: (string | undefined)[] = []
+    const { wills } = await submitOne(
+      "",
+      {
+        async *run(text: string, opts) {
+          calls++
+          runs.push(text)
+          runSources.push(opts?.source)
+          // Hold the first turn, so the typed line waits in the queue.
+          if (calls === 1) await new Promise((r) => setTimeout(r, 60))
+          yield "ok\n"
+          return { blocks: [], text: "ok\n", stopReason: "end_turn" } as never
+        },
+      },
+      async ({ stdin, loader }) => {
+        loader.bus().emit("prompt.inject", { text: "summarize", source: "memory-summary" })
+        await new Promise((r) => setTimeout(r, 15))
+        stdin.send("typed next")
+        stdin.send("\r")
+      },
+      () => runs.length === 2,
+    )
+    expect(runs).toEqual(["summarize", "typed next"])
+    expect(runSources).toEqual(["memory-summary", undefined])
+    expect(wills.map((w) => [w.text, w.source])).toEqual([
+      ["summarize", "memory-summary"],
+      ["typed next", undefined],
+    ])
+    expect("source" in (wills[1] as object)).toBe(false)
+  })
+
+  /**
+   * Type "first", hold its turn open, emit `payload` as a `prompt.inject`,
+   * then take the input queue of the held turn once.
+   */
+  async function injectMidTurn(payload: Record<string, unknown>, turns: number) {
+    const runs: string[] = []
+    const runSources: (string | undefined)[] = []
+    const takes: (string | null)[] = []
+    let release = (): void => {}
+    const held = new Promise<void>((r) => {
+      release = r
+    })
+    await submitOne(
+      "",
+      {
+        async *run(text: string, opts) {
+          runs.push(text)
+          runSources.push(opts?.source)
+          if (runs.length === 1) {
+            await held
+            takes.push(opts?.inputQueue?.take() ?? null)
+          }
+          yield "ok\n"
+          return { blocks: [], text: "ok\n", stopReason: "end_turn" } as never
+        },
+      },
+      async ({ stdin, loader }) => {
+        stdin.send("first")
+        stdin.send("\r")
+        await poll(() => runs.length === 1)
+        loader.bus().emit("prompt.inject", payload)
+        await new Promise((r) => setTimeout(r, 15))
+        release()
+      },
+      () => runs.length === turns && takes.length === 1,
+    )
+    return { runs, runSources, takes }
+  }
+
+  it("an ownTurn inject does not drain mid-turn: it gets its own turn and source", async () => {
+    const { runs, runSources, takes } = await injectMidTurn(
+      { text: "summarize", source: "memory-summary", ownTurn: true },
+      2,
+    )
+    expect(takes).toEqual([null])
+    expect(runs).toEqual(["first", "summarize"])
+    expect(runSources).toEqual([undefined, "memory-summary"])
+  })
+
+  it("an inject with a source and no ownTurn still drains into the running turn", async () => {
+    const { runs, takes } = await injectMidTurn({ text: "peer ping", source: "intercom" }, 1)
+    expect(takes).toEqual(["peer ping"])
+    expect(runs).toEqual(["first"])
+  })
+
+  it("an inject of a slash command that expands: the turn has no source", async () => {
+    const runs: string[] = []
+    const runSources: (string | undefined)[] = []
+    const { wills } = await submitOne(
+      "",
+      {
+        async *run(text: string, opts) {
+          runs.push(text)
+          runSources.push(opts?.source)
+          yield "ok\n"
+          return { blocks: [], text: "ok\n", stopReason: "end_turn" } as never
+        },
+      },
+      async ({ loader }) => {
+        loader.registerHostCommand(expandCommand())
+        loader.bus().emit("prompt.inject", { text: "/expandme", source: "cron:abc" })
+      },
+      () => runs.length === 1,
+    )
+    expect(runs).toEqual(["EXPANDED"])
+    expect(runSources).toEqual([undefined])
+    expect(wills).toHaveLength(1)
+    expect("source" in (wills[0] as object)).toBe(false)
   })
 
   it("prompt.inject of a blank text: no prompt.submitted", async () => {

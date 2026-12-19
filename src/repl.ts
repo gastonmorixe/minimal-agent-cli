@@ -125,6 +125,11 @@ export interface ReplAgentLike {
        * rest after it, in the first user message.
        */
       additionalContext?: HookContextEntry[]
+      /**
+       * Optional. The raw plugin source of a `prompt.inject` turn (for
+       * example `memory-summary`). The core puts it on the turn facts.
+       */
+      source?: string
     },
   ): AsyncGenerator<string, TurnResult, undefined>
   /** Optional: current model id (for diagnostics/recovery prompts). */

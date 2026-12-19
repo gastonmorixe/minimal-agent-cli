@@ -518,6 +518,8 @@ export class InteractiveSession implements ReplAgentLike {
       resume?: boolean
       /** Hook context entries (`turn.willStart`) for this turn, passed unchanged to the core. */
       additionalContext?: HookContextEntry[]
+      /** The raw plugin source of a `prompt.inject` turn, passed unchanged to the core. */
+      source?: string
     },
   ): AsyncGenerator<string, TurnResult, undefined> {
     const pump = new TurnRenderPump(opts?.signal)
@@ -562,6 +564,7 @@ export class InteractiveSession implements ReplAgentLike {
         ...(opts?.additionalContext && opts.additionalContext.length > 0
           ? { additionalContext: opts.additionalContext }
           : {}),
+        ...(opts?.source ? { source: opts.source } : {}),
       })
       // The entry stream ends when the turn ends, and throws on a run
       // failure. The pump gets the same entries through the subscription.

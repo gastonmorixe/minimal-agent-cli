@@ -291,6 +291,12 @@ export interface TurnWillStartFacts {
   readonly sid?: string
   /** Active agent mode id. Absent or null: no `agentMode` on the payload. */
   readonly agentMode?: string | null
+  /**
+   * The raw plugin source of a `prompt.inject` turn (for example
+   * `memory-summary`), with no prefix. The cli is the only emitter that fills
+   * `TurnWillStartPayload.source`. Absent or empty: no `source` on the payload.
+   */
+  readonly source?: string | undefined
 }
 
 /** What {@link applyTurnWillStart} returns. */
@@ -331,6 +337,7 @@ export async function applyTurnWillStart(
       text,
       sid: facts.sid ?? getSessionId(),
       ...(facts.agentMode ? { agentMode: facts.agentMode } : {}),
+      ...(facts.source ? { source: facts.source } : {}),
     }
     const result = await loader.hooks().emitChain<TurnWillStartPayload>("turn.willStart", payload)
     let next = text

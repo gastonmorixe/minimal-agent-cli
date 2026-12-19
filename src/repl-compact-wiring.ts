@@ -19,7 +19,7 @@ import type { StatusBus } from "@minimal-agent/core/host/status-bus"
 import { parseCommandLine } from "@minimal-agent/core/host-kit/command-registry"
 import type { AbortBus } from "./bus/abort-bus.ts"
 import { type CompactStreamDeps, startCompactFallback } from "./commands/compact-submit.ts"
-import type { EnqueuePrompt } from "./commands/dispatch-submit.ts"
+import type { EnqueuePrompt, InjectMeta } from "./commands/dispatch-submit.ts"
 import type { ReplAgentLike } from "./repl.ts"
 import { CompactGate } from "./repl-compact-gate.ts"
 
@@ -29,6 +29,36 @@ export interface ReplQueueItem {
   commitLines: string[]
   submittedAt?: string
   kind?: "command"
+  /** The raw plugin source of a `prompt.inject` emit. The turn of this item carries it. */
+  injectSource?: string
+  /** True when the inject must run in its own turn. Then a mid-turn drain stops before it. */
+  ownTurn?: true
+}
+
+/**
+ * Build one prompt item for the live queue. Kept here so the live area stays
+ * under its `max-lines` gate.
+ *
+ * @param text - The prompt text.
+ * @param commitLines - The scrollback lines of the submit.
+ * @param submittedAt - The submit time. The default is now.
+ * @param inject - The plugin fields of a `prompt.inject` emit, if any.
+ * @returns The queue item. It has `injectSource` only for a non-empty source,
+ *   and `ownTurn` only when it is `true`.
+ */
+export function promptQueueItem(
+  text: string,
+  commitLines: string[],
+  submittedAt?: Date,
+  inject?: InjectMeta,
+): ReplQueueItem {
+  return {
+    text,
+    commitLines,
+    submittedAt: (submittedAt ?? new Date()).toISOString(),
+    ...(inject?.injectSource ? { injectSource: inject.injectSource } : {}),
+    ...(inject?.ownTurn === true ? { ownTurn: true as const } : {}),
+  }
 }
 
 /** Collaborators from the live-area closure. */
@@ -68,7 +98,10 @@ export interface CompactWiring {
   runQueued(item: ReplQueueItem): Promise<void>
   /** The loop-head wait: the waiter, or the end of the compact job. */
   idle(waiter: Promise<void>): Promise<void>
-  /** The number of leading queue items that a mid-turn drain may take. */
+  /**
+   * The number of leading queue items that a mid-turn drain may take. A slash
+   * line or an inject with `ownTurn` stops the count.
+   */
   takeable(): number
   /** Mark restored queue lines that are slash commands as `command` items. */
   markRestored(): void
@@ -203,7 +236,8 @@ export function createCompactWiring(deps: CompactWiringDeps): CompactWiring {
       return gate.active() ? Promise.race([waiter, gate.whenIdle()]) : waiter
     },
     takeable() {
-      const i = queue.findIndex((q) => q.kind === "command")
+      // A slash line or an `ownTurn` inject is a barrier: it gets its own turn.
+      const i = queue.findIndex((q) => q.kind === "command" || q.ownTurn === true)
       return i === -1 ? queue.length : i
     },
     markRestored() {

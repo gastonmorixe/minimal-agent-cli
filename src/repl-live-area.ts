@@ -46,7 +46,7 @@ import type {
   ReplOutput,
   StatusController,
 } from "./repl.ts"
-import { createCompactWiring, type ReplQueueItem } from "./repl-compact-wiring.ts"
+import { createCompactWiring, promptQueueItem, type ReplQueueItem } from "./repl-compact-wiring.ts"
 import { applyTurnWillStart, registerEditorPluginHooks } from "./repl-editor-hooks.ts"
 import { installPromptInject } from "./repl-prompt-inject.ts"
 import { contextNoticeText, errorText } from "./startup/core-text.ts"
@@ -697,8 +697,8 @@ export async function runReplLiveArea(
   })
 
   /** The normal "queue this text as a user prompt" path. */
-  const enqueuePrompt: EnqueuePrompt = (text, commitLines, submittedAt, source = "user") => {
-    queue.push({ text, commitLines, submittedAt: (submittedAt ?? new Date()).toISOString() })
+  const enqueuePrompt: EnqueuePrompt = (text, commitLines, submittedAt, source = "user", inj) => {
+    queue.push(promptQueueItem(text, commitLines, submittedAt, inj))
     // Persist BEFORE any other side effect so a crash between push and
     // the next instruction still recovers the submit on next resume.
     persistQueue()
@@ -710,7 +710,8 @@ export async function runReplLiveArea(
     // queue push so subscribers observe the same queue ordering the
     // agent will process.
     // `source` (core `PromptSource`; title-plugin SPEC §6.1) tells typed from synthetic text.
-    const payload = promptSubmittedPayload(text, opts.sessionId, queue.length - 1, source)
+    const from = inj?.injectSource
+    const payload = promptSubmittedPayload(text, opts.sessionId, queue.length - 1, source, from)
     loader?.bus().emit("prompt.submitted", payload)
   }
 
@@ -748,7 +749,7 @@ export async function runReplLiveArea(
 
   // `source` is "user" for the editor (via `editorSubmitListener`) and "inject"
   // for a `prompt.inject` emit. It goes only to the plain prompt path.
-  const onSubmit: SubmitLine = (text, commitLines = [], submittedAt, source = "user", from) => {
+  const onSubmit: SubmitLine = (text, commitLines = [], submittedAt, source = "user", inj) => {
     if (!text.trim()) return
     // Slash-command interception (REPL-scoped): the host `/compact` and
     // `/continue` fallbacks (no registry command), then a registered
@@ -756,9 +757,9 @@ export async function runReplLiveArea(
     // goes to the prompt queue. The dispatch is async so the editor's sync
     // submit event never blocks. While a compact runs, the slash line
     // queues FIFO with the prompts (`repl-compact-wiring.ts`).
-    if (compact.submitSlash(text, commitLines, submittedAt, source === "inject" ? from : source))
-      return
-    enqueuePrompt(text, commitLines, submittedAt, source)
+    const from = source === "inject" ? (inj?.injectSource ?? "") : source
+    if (compact.submitSlash(text, commitLines, submittedAt, from)) return
+    enqueuePrompt(text, commitLines, submittedAt, source, source === "inject" ? inj : undefined)
   }
   const onCancel = (reason?: string): void => {
     cancelled = true
@@ -942,6 +943,7 @@ export async function runReplLiveArea(
       // Scrollback still uses item.commitLines (human form).
       const will = await applyTurnWillStart(loader ?? null, item.text, {
         agentMode: modeManager?.activeId() ?? null,
+        source: item.injectSource,
       })
       const text = will.text
       if (will.halted) {
@@ -1209,7 +1211,8 @@ export async function runReplLiveArea(
       // ever fired) fall through to next-turn processing via the
       // existing FIFO queue.shift() loop.
       const takeQueuedText = (): string | null => {
-        // A queued slash line (and what follows it) waits for the turn end.
+        // A queued slash line or an `ownTurn` inject (and what follows it)
+        // waits for the turn end, so it gets its own turn.
         const n = compact.takeable()
         if (n === 0) return null
         const drained = queue.splice(0, n)
@@ -1305,6 +1308,7 @@ export async function runReplLiveArea(
           inputQueue: { take: takeQueuedText },
           ...(askUser ? { askUser } : {}),
           additionalContext: will.additionalContext,
+          ...(item.injectSource ? { source: item.injectSource } : {}),
         })
         while (true) {
           const { done, value } = await gen.next()

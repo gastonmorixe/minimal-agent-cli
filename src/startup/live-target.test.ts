@@ -10,6 +10,7 @@ import { registerTestProvider } from "@minimal-agent/core/testing/provider-fixtu
 import {
   followLiveTarget,
   type LiveTargetLoader,
+  liveForkSlot,
   publishTargetEnv,
   TARGET_DID_SWITCH,
 } from "./live-target.ts"
@@ -160,5 +161,17 @@ describe("publishTargetEnv", () => {
     const env: NodeJS.ProcessEnv = {}
     publishTargetEnv(env, { model: "unknown-model", providerId: "nobody" }, () => false)
     expect(env.MINIMAL_AGENT_EFFORT).toBe("medium")
+  })
+})
+
+describe("liveForkSlot", () => {
+  it("gives undefined before bind, and the port of the live core after it", () => {
+    const slot = liveForkSlot()
+    expect(slot.get()).toBeUndefined()
+    const core = buildCore()
+    slot.bind(core)
+    const port = slot.get()
+    expect(port).toBe(core.liveForkPort())
+    expect(typeof port?.forkLive).toBe("function")
   })
 })

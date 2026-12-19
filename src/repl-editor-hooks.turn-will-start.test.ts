@@ -36,6 +36,20 @@ describe("applyTurnWillStart", () => {
     expect(out.additionalContext).toEqual([])
   })
 
+  it("fills the raw plugin source, and drops an empty source", async () => {
+    const seen: unknown[] = []
+    const loader = loaderWith(async (_c, payload) => {
+      seen.push(payload)
+      return { payload }
+    })
+    await applyTurnWillStart(loader, "a", { sid: "s1", source: "memory-summary" })
+    await applyTurnWillStart(loader, "b", { sid: "s1", source: "" })
+    expect(seen).toEqual([
+      { text: "a", sid: "s1", source: "memory-summary" },
+      { text: "b", sid: "s1" },
+    ])
+  })
+
   it("keeps the old two-argument call and shape", async () => {
     expect(await applyTurnWillStart(null, "x")).toEqual({
       text: "x",

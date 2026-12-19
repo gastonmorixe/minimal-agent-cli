@@ -18,6 +18,7 @@
 
 import { findProviderPlugin } from "@minimal-agent/core/host/provider-plugin"
 import { primeProviderSessionInfo } from "@minimal-agent/core/host/provider-session"
+import type { LlmForkApi } from "@minimal-agent/core/plugin-api/types/host-capabilities"
 import type { TargetSnapshot } from "@minimal-agent/core/plugin-api/types/plugin"
 import type { AgentCore } from "@minimal-agent/core/sdk/agent-core"
 
@@ -102,4 +103,29 @@ export function followLiveTarget(core: LiveTargetCore, opts: FollowLiveTargetOpt
         .catch(() => {})
     }
   })
+}
+
+/** A getter for the host option `liveFork` (`llm:fork`), and the call that binds it. */
+export interface LiveForkSlot {
+  /** The value for `hostOptions.liveFork`. Gives `undefined` until `bind`. */
+  readonly get: () => LlmForkApi | undefined
+  /** Bind the getter to the fork port of the live core. */
+  bind(core: Pick<AgentCore, "liveForkPort">): void
+}
+
+/**
+ * Make an unbound fork slot. The plugin loader loads before the CLI builds
+ * its session, so the host option `liveFork` must be a lazy getter. Before
+ * `bind`, a plugin fork gets kind `unavailable`.
+ *
+ * @returns The slot.
+ */
+export function liveForkSlot(): LiveForkSlot {
+  let core: Pick<AgentCore, "liveForkPort"> | undefined
+  return {
+    get: () => core?.liveForkPort(),
+    bind(next) {
+      core = next
+    },
+  }
 }

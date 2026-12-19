@@ -100,7 +100,7 @@ import {
 } from "./startup/entry-exit.ts"
 import { readEmbeddedPackageVersion } from "./startup/help.ts"
 import { withHostPorts } from "./startup/host-ports.ts"
-import { followLiveTarget } from "./startup/live-target.ts"
+import { followLiveTarget, liveForkSlot } from "./startup/live-target.ts"
 import * as roots from "./startup/plugin-roots.ts"
 import { printProviderBanner } from "./startup/provider-banner.ts"
 import { resolveStartupProviderState, startProviderWarmups } from "./startup/provider-boot.ts"
@@ -675,6 +675,8 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   // current value, never the boot value. Rebound to `agent.getModel()` below.
   let getLiveModelId: () => string = () => selectedModel
   let getLiveProviderId: () => string | undefined = () => selectedProviderId
+  // `llm:fork`: the loader loads before the session exists. Bound below.
+  const liveFork = liveForkSlot()
   // Only the REPL loads plugin `ui` modules and the terminal env (S35).
   const replRoute = isReplRun(extractPromptFromArgs(args), commandPlan.command)
   // `dryRun.checked` fails closed: with `--dry-run` and no loaded dry-run
@@ -711,7 +713,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
     // `ctx.run` for event handlers (SPEC §3e), with the live provider.
     runMode: cliRunMode({ args, commandPlan, opts, env, dryRun }, () => getLiveProviderId()).get,
     // Plugin side calls (title calls) abort when the CLI ends.
-    hostOptions: { shutdownSignal: io.shutdownSignal },
+    hostOptions: { shutdownSignal: io.shutdownSignal, liveFork: liveFork.get },
   }).then(dryRun.checked)
   // Expose the loader's event bus to deep emit-points (notably
   // `client.ts`, which broadcasts `quota.headersReceived` after every
@@ -1137,6 +1139,8 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
     codeHighlighter,
     systemPromptOverrides: opts.systemPromptOverrides,
   })
+  // Bind the fork slot before session.willStart, so its plugins can fork.
+  liveFork.bind(agent.agentCore())
   void hostLifecycle.sessionStart?.({ sid: getSessionId(), cwd, model: selectedModel })
   // session.willStart: awaited, so its context is queued before the first turn.
   const sessionContext = await announceSessionWillStart(hostLifecycle, agent.agentCore(), {
