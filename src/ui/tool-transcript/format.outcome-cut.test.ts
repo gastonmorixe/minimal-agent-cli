@@ -192,3 +192,39 @@ describeCodec("REPL tool view: Read highlight with `outcome.bodyEnd`", () => {
     expect(text).not.toContain("[truncated:")
   })
 })
+
+describeCodec("formatToolPreview: stored content with a tool-result envelope (replay)", () => {
+  const PAGE = "# Example Domain\n\nThis domain is for use in examples.\n"
+  const footer = () => testSideband.render("raw-output", { attrs: { path: "/s/c.raw" } })
+  const wrapped = () =>
+    testSideband.render("tool-result", {
+      attrs: { tool: "Fetch", source: "https://example.com" },
+      body: PAGE,
+    })
+  const fetchOpts = { tool: "Fetch", cols: 100, sideband: testSideband }
+  const rows = (content: string) => formatToolPreview(content, false, undefined, fetchOpts)
+
+  it("a wrapped body with a raw-output footer gives the rows of the plain body", () => {
+    const plain = rows(`${PAGE}\n\n${footer()}`)
+    expect(rows(`${wrapped()}\n\n${footer()}`)).toEqual(plain)
+    expect(plain.join("\n")).toContain("This domain is for use in examples.")
+  })
+
+  /** The rows with no unwrap step: a given `bodyEnd` skips it, and the codec cut is the cut. */
+  const codecCutRows = (content: string) =>
+    formatToolPreview(content, false, undefined, {
+      ...fetchOpts,
+      bodyEnd: testSideband.trailing(content).bodyEnd,
+    })
+
+  it("plain content gives the rows of the codec cut (no unwrap)", () => {
+    const content = `${PAGE}\n\n${footer()}`
+    expect(rows(content)).toEqual(codecCutRows(content))
+  })
+
+  it("an envelope that is not at the start is not unwrapped", () => {
+    const content = `intro text\n${wrapped()}`
+    expect(rows(content)).toEqual(codecCutRows(content))
+    expect(rows(content).join("\n")).not.toContain("This domain is for use in examples.")
+  })
+})

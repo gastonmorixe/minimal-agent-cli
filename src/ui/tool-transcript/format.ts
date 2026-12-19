@@ -10,7 +10,11 @@
  */
 
 import { homedir } from "node:os"
-import { NO_SIDEBAND, type SidebandReader } from "@minimal-agent/core/host/sideband"
+import {
+  NO_SIDEBAND,
+  type SidebandReader,
+  unwrapToolResultEnvelope,
+} from "@minimal-agent/core/host/sideband"
 import {
   globPathFromInput,
   globPatternFromInput,
@@ -1379,10 +1383,14 @@ export function formatToolPreview(
   //    render those as the bare-facts footer instead.
   //    A valid `opts.bodyEnd` (from the core outcome) is the cut; the
   //    sideband codec stays as the fallback.
-  const noticeIdx =
-    validBodyEnd(content, opts?.bodyEnd) ??
-    findAnnotationStart(content, opts?.sideband ?? NO_SIDEBAND)
-  let body = noticeIdx >= 0 ? content.slice(0, noticeIdx) : content
+  //    With no `bodyEnd` (stored content, replay), a leading `tool-result`
+  //    envelope (Fetch, WebSearch) is unwrapped first: else the trailing scan
+  //    reads the envelope as annotation and the body is empty. A live
+  //    `bodyEnd` points into the original content, which has no envelope.
+  const sideband = opts?.sideband ?? NO_SIDEBAND
+  const text = opts?.bodyEnd === undefined ? unwrapToolResultEnvelope(content, sideband) : content
+  const noticeIdx = validBodyEnd(text, opts?.bodyEnd) ?? findAnnotationStart(text, sideband)
+  let body = noticeIdx >= 0 ? text.slice(0, noticeIdx) : text
 
   // 2. Per-line width clamp (display-width-aware so wide chars / emoji /
   //    CJK don't blow past the budget). The clamp is the effective body
