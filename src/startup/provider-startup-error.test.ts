@@ -59,3 +59,20 @@ test("shows a close model match for the selected provider", () => {
   const err = unknownTargetError("model-smal", ["model-small", "model-large"], "first", "[1m]")
   expect(formatProviderStartupError(err)).toContain('Did you mean "model-small[1m]"?')
 })
+
+test("missing-model hint for generic-endpoint suggests --model <upstream-model-id> without empty list command (M3)", () => {
+  const err = selectionError({
+    kind: "invalid",
+    issue: "missing-model",
+    id: "generic-endpoint",
+    reason: 'provider "generic-endpoint" requires an explicit model',
+  })
+  const formatted = formatProviderStartupError(err)
+  expect(formatted).toBe(
+    [
+      'fatal: provider "generic-endpoint" requires an explicit model',
+      "  Add --model <upstream-model-id> to your command.",
+    ].join("\n"),
+  )
+  expect(formatted).not.toContain("providers models generic-endpoint")
+})

@@ -121,7 +121,9 @@ export async function resolveStartupProviderState(
   // Former ids (`ProviderPlugin.formerIds`) normalize here, so every later
   // phase (auth, session meta, usage) sees the canonical provider id.
   const selectedProviderId = canonicalProviderId(selected.provider)
-  publishGenericEndpointEnv(input.opts)
+  if (selectedProviderId === "generic-endpoint") {
+    publishGenericEndpointEnv(input.opts)
+  }
   const plugin = findProviderPlugin(selectedProviderId)
   if (!plugin) {
     throw unknownTargetError(
@@ -142,36 +144,41 @@ export async function resolveStartupProviderState(
     )
   }
 
-  const cred = resolveCredentialName({
-    cliCredentialName: input.opts.cliCredentialName,
-    configCredentialName: input.userConfig.credentialName,
-    resumeCredentialName: input.resumeCredentialName,
-    resumeProviderId: input.resumeProviderId,
-    selectedProviderId,
-  })
-  // Do NOT write to stderr here — that tears the startup tree mid-paint.
-  // Emit on the diagnostic bus; ScrollbackDiagnosticSink buffers during
-  // the banner and flushes a proper ⚠ warn block after closeStartupTree().
-  if (cred.resumePinSkipped) {
-    const skip = cred.resumePinSkipped
-    // `diag` (the terse `diag.warn(...)` sugar) is deliberately not part of
-    // the `./host/diagnostics` public surface (see that barrel's own doc
-    // comment) — boot-time emitters like this one go straight through
-    // `getDiagnosticBus().emit(...)` instead.
-    getDiagnosticBus().emit({
-      ts: Date.now(),
-      severity: Severity.Warning,
-      facility: Facility.User,
-      source: "auth.resume-pin",
-      message: `pin "${skip.pin}" skipped (session was ${skip.sessionProvider}; using ${skip.selectedProvider} default)`,
-      structuredData: {
-        pin: skip.pin,
-        "session-provider": skip.sessionProvider,
-        "selected-provider": skip.selectedProvider,
-      },
+  let credentialName: string | undefined
+  let requestedCredentialName: string | undefined
+  if (selectedProviderId !== "generic-endpoint") {
+    const cred = resolveCredentialName({
+      cliCredentialName: input.opts.cliCredentialName,
+      configCredentialName: input.userConfig.credentialName,
+      resumeCredentialName: input.resumeCredentialName,
+      resumeProviderId: input.resumeProviderId,
+      selectedProviderId,
     })
+    // Do NOT write to stderr here — that tears the startup tree mid-paint.
+    // Emit on the diagnostic bus; ScrollbackDiagnosticSink buffers during
+    // the banner and flushes a proper ⚠ warn block after closeStartupTree().
+    if (cred.resumePinSkipped) {
+      const skip = cred.resumePinSkipped
+      // `diag` (the terse `diag.warn(...)` sugar) is deliberately not part of
+      // the `./host/diagnostics` public surface (see that barrel's own doc
+      // comment) — boot-time emitters like this one go straight through
+      // `getDiagnosticBus().emit(...)` instead.
+      getDiagnosticBus().emit({
+        ts: Date.now(),
+        severity: Severity.Warning,
+        facility: Facility.User,
+        source: "auth.resume-pin",
+        message: `pin "${skip.pin}" skipped (session was ${skip.sessionProvider}; using ${skip.selectedProvider} default)`,
+        structuredData: {
+          pin: skip.pin,
+          "session-provider": skip.sessionProvider,
+          "selected-provider": skip.selectedProvider,
+        },
+      })
+    }
+    requestedCredentialName = cred.credentialName
+    credentialName = resolveTypedCredential(selectedProviderId, cred.credentialName)
   }
-  const credentialName = resolveTypedCredential(selectedProviderId, cred.credentialName)
   let auth: AuthResult
   try {
     auth = await resolveStartupAuth(selectedProviderId, selectedModelBase, credentialName, {
@@ -188,7 +195,7 @@ export async function resolveStartupProviderState(
         errorText(err),
         selectedProviderId,
         selectedModelBase,
-        cred.credentialName,
+        requestedCredentialName,
         err.credentialedProviders.some((p) => p.providerId === selectedProviderId),
       )
     }
@@ -209,8 +216,16 @@ function publishGenericEndpointEnv(opts: ResolveStartupProviderStateInput["opts"
   if (opts.endpoint) process.env.MINIMAL_AGENT_ENDPOINT = opts.endpoint
   if (opts.format) process.env.MINIMAL_AGENT_FORMAT = opts.format
   if (opts.authType) process.env.MINIMAL_AGENT_AUTH_TYPE = opts.authType
-  if (opts.apiKey) process.env.MINIMAL_AGENT_API_KEY = opts.apiKey
-  if (opts.authHeader) process.env.MINIMAL_AGENT_AUTH_HEADER = opts.authHeader
+  if (opts.apiKey) {
+    process.env.MINIMAL_AGENT_API_KEY = opts.apiKey
+  } else {
+    delete process.env.MINIMAL_AGENT_API_KEY
+  }
+  if (opts.authHeader) {
+    process.env.MINIMAL_AGENT_AUTH_HEADER = opts.authHeader
+  } else {
+    delete process.env.MINIMAL_AGENT_AUTH_HEADER
+  }
   if (opts.providerModel) process.env.MINIMAL_AGENT_PROVIDER_MODEL = opts.providerModel
   if (opts.effortLevels && opts.effortLevels.length > 0) {
     process.env.MINIMAL_AGENT_EFFORT_LEVELS = opts.effortLevels.join(",")

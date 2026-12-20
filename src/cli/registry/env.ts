@@ -130,6 +130,21 @@ const VISIBLE_ENV: readonly BuiltinEnvSpec[] = [
     summary: "Generic endpoint effort ladder, comma-separated",
   },
   {
+    name: "MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT",
+    flag: "proxy-speedup-endpoint",
+    summary: "Delta proxy endpoint URL",
+  },
+  {
+    name: "MINIMAL_AGENT_PROXY_SPEEDUP_KEY",
+    flag: "proxy-speedup-key",
+    summary: "Delta proxy API key or bearer token",
+  },
+  {
+    name: "MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE",
+    flag: "proxy-speedup-surface",
+    summary: "Delta proxy wire surface override",
+  },
+  {
     name: "MINIMAL_AGENT_MEMORY_NAMESPACE",
     summary: "Namespace memory paths under namespaces/<ns>/",
     description: ["Read by the memory plugin."],

@@ -78,7 +78,9 @@ export function selectionError(
         issue === "missing-model"
           ? `provider ${quotedId(selection.id)} requires an explicit model`
           : `no default model found for provider ${quotedId(selection.id)}`,
-        ["Add --model <id> to your command.", listModelsHint(selection.id)],
+        issue === "missing-model" && selection.id === "generic-endpoint"
+          ? ["Add --model <upstream-model-id> to your command."]
+          : ["Add --model <id> to your command.", listModelsHint(selection.id)],
       )
     default: {
       const saved = providers ?? []

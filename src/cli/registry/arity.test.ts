@@ -255,6 +255,13 @@ const LINEAGE_NO_VALUE: Readonly<Record<string, string>> = {
   "--backfill-lineage": "sessions: none",
 }
 
+/** Intended addition: the delta proxy speedup flags. */
+const PROXY_SPEEDUP_WITH_VALUES: Readonly<Record<string, string>> = {
+  "--proxy-speedup-endpoint": "endpoint: required <url>",
+  "--proxy-speedup-key": "endpoint: required <key>",
+  "--proxy-speedup-surface": "endpoint: required <id>",
+}
+
 /** Intended addition: the `-V` short form of `--version` (plan 2.1). */
 const VERSION_SHORT_TO_LONG: Readonly<Record<string, string>> = { "-V": "--version" }
 
@@ -282,6 +289,7 @@ describe("V-18: derived arity tables equal the old hand tables plus the pinned g
           ...Object.keys(UPDATE_WITH_VALUES),
           ...Object.keys(SUBAGENT_INHERIT_WITH_VALUES),
           ...Object.keys(CACHE_FLAGS_WITH_VALUES),
+          ...Object.keys(PROXY_SPEEDUP_WITH_VALUES),
         ]),
       ),
     )

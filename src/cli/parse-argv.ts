@@ -33,7 +33,7 @@ import type { ToolNamePolicy } from "@minimal-agent/core/sdk/tool-filter"
 
 import type { CliUserConfig } from "../config/terminal-config.ts"
 import { isDebugRequested } from "./debug-gate.ts"
-import { FLAGS_WITH_VALUES } from "./extract-prompt.ts"
+import { FLAGS_NO_VALUE, FLAGS_WITH_VALUES } from "./extract-prompt.ts"
 import { resolveHeaderFormat, resolveShowHeader } from "./non-interactive-defaults.ts"
 import { type OutputFormat, resolveOutputFormat } from "./output-format.ts"
 import { type PrintFormat, parsePrintFormat } from "./print-format.ts"
@@ -305,6 +305,72 @@ function readSelectionFlags(args: readonly string[]): Partial<Record<SelectionFl
   return values
 }
 
+type ProxySpeedupFlag =
+  | "--proxy-speedup-endpoint"
+  | "--proxy-speedup-key"
+  | "--proxy-speedup-surface"
+
+function isProxySpeedupFlag(flag: string): flag is ProxySpeedupFlag {
+  return (
+    flag === "--proxy-speedup-endpoint" ||
+    flag === "--proxy-speedup-key" ||
+    flag === "--proxy-speedup-surface"
+  )
+}
+
+/**
+ * Read proxy-speedup flags while stopping at `--` and `--host-mode`, skipping
+ * value tokens of preceding flags (like `--prompt`), and validating operands.
+ */
+function readProxySpeedupFlags(args: readonly string[]): Partial<Record<ProxySpeedupFlag, string>> {
+  const values: Partial<Record<ProxySpeedupFlag, string>> = {}
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]
+    if (token === "--" || token === "--host-mode") break
+    if (token === "--prompt") {
+      i++
+      continue
+    }
+    const eq = token.startsWith("--") ? token.indexOf("=") : -1
+    if (eq !== -1) {
+      const flag = token.slice(0, eq)
+      if (isProxySpeedupFlag(flag)) {
+        const val = token.slice(eq + 1).trim()
+        if (val === "" || (flag !== "--proxy-speedup-key" && val.startsWith("-"))) {
+          throw new CliFlagError(`${flag} requires a value.`)
+        }
+        values[flag] ??= val
+      }
+      continue
+    }
+    if (isProxySpeedupFlag(token)) {
+      const next = args[i + 1]
+      const trimmed = next?.trim()
+      const missingOrFlag =
+        trimmed === undefined ||
+        trimmed === "" ||
+        (token === "--proxy-speedup-key"
+          ? trimmed === "--" ||
+            trimmed.startsWith("--") ||
+            FLAGS_WITH_VALUES.has(trimmed) ||
+            FLAGS_NO_VALUE.has(trimmed)
+          : trimmed.startsWith("-"))
+      if (missingOrFlag) {
+        throw new CliFlagError(`${token} requires a value.`)
+      }
+      values[token] ??= trimmed
+      i++
+    } else if (
+      FLAGS_WITH_VALUES.has(token) &&
+      args[i + 1] !== undefined &&
+      !args[i + 1].startsWith("-")
+    ) {
+      i++
+    }
+  }
+  return values
+}
+
 /** The raw token after `flag` (a leading dash is allowed). */
 function rawAfter(args: readonly string[], flag: string): string | undefined {
   const idx = args.indexOf(flag)
@@ -335,30 +401,54 @@ export function parseCliOptions(
 
   const selection = readSelectionFlags(args)
   const model = selection["--model"]
-  const provider = selection["--provider"]
-  const endpoint = readFlagValue("--endpoint") ?? env.MINIMAL_AGENT_ENDPOINT ?? userConfig.endpoint
-  const format =
-    readFlagValue("--format") ??
-    readFlagValue("--surface") ??
-    env.MINIMAL_AGENT_FORMAT ??
-    env.MINIMAL_AGENT_SURFACE ??
-    userConfig.format
+  const proxySpeedup = readProxySpeedupFlags(args)
+  const cliProxySpeedupEndpoint = proxySpeedup["--proxy-speedup-endpoint"]
+  const envProxySpeedupEndpoint = env.MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT?.trim() || undefined
+  const proxySpeedupActive =
+    cliProxySpeedupEndpoint !== undefined ||
+    (envProxySpeedupEndpoint !== undefined && selection["--provider"] === undefined)
+  const proxySpeedupEndpoint = cliProxySpeedupEndpoint ?? envProxySpeedupEndpoint
+  const proxySpeedupKey =
+    proxySpeedup["--proxy-speedup-key"] ??
+    (env.MINIMAL_AGENT_PROXY_SPEEDUP_KEY?.trim() || undefined)
+  const proxySpeedupSurface =
+    proxySpeedup["--proxy-speedup-surface"] ??
+    (env.MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE?.trim() || undefined)
+
+  const provider = proxySpeedupActive ? "generic-endpoint" : selection["--provider"]
+  const endpoint = proxySpeedupActive
+    ? proxySpeedupEndpoint
+    : (readFlagValue("--endpoint") ?? env.MINIMAL_AGENT_ENDPOINT ?? userConfig.endpoint)
+  const format = proxySpeedupActive
+    ? (proxySpeedupSurface ?? "openai-chat-delta")
+    : (readFlagValue("--format") ??
+      readFlagValue("--surface") ??
+      env.MINIMAL_AGENT_FORMAT ??
+      env.MINIMAL_AGENT_SURFACE ??
+      userConfig.format)
   const authTypeRaw =
     readFlagValue("--auth-type") ?? env.MINIMAL_AGENT_AUTH_TYPE ?? userConfig.authType
-  const authType =
-    authTypeRaw === "api-key" ||
-    authTypeRaw === "bearer" ||
-    authTypeRaw === "none" ||
-    authTypeRaw === "custom-header"
+  const authType = proxySpeedupActive
+    ? proxySpeedupKey !== undefined
+      ? "bearer"
+      : "none"
+    : authTypeRaw === "api-key" ||
+        authTypeRaw === "bearer" ||
+        authTypeRaw === "none" ||
+        authTypeRaw === "custom-header"
       ? authTypeRaw
       : undefined
-  const apiKey = readFlagValue("--api-key") ?? env.MINIMAL_AGENT_API_KEY ?? userConfig.apiKey
-  const authHeader =
-    readFlagValue("--auth-header") ?? env.MINIMAL_AGENT_AUTH_HEADER ?? userConfig.authHeader
-  const providerModel =
-    readFlagValue("--provider-model") ??
-    env.MINIMAL_AGENT_PROVIDER_MODEL ??
-    userConfig.providerModel
+  const apiKey = proxySpeedupActive
+    ? proxySpeedupKey
+    : (readFlagValue("--api-key") ?? env.MINIMAL_AGENT_API_KEY ?? userConfig.apiKey)
+  const authHeader = proxySpeedupActive
+    ? undefined
+    : (readFlagValue("--auth-header") ?? env.MINIMAL_AGENT_AUTH_HEADER ?? userConfig.authHeader)
+  const providerModel = proxySpeedupActive
+    ? (readFlagValue("--provider-model") ?? env.MINIMAL_AGENT_PROVIDER_MODEL)
+    : (readFlagValue("--provider-model") ??
+      env.MINIMAL_AGENT_PROVIDER_MODEL ??
+      userConfig.providerModel)
   // Generic endpoint effort ladder. Comma-separated levels the ad-hoc model
   // advertises (e.g. "low,medium,high"), so `--effort <level>` is accepted for
   // a runtime-configured backend whose codec defaults declare none.
@@ -369,7 +459,9 @@ export function parseCliOptions(
         .split(",")
         .map((s) => s.trim())
         .filter((s) => s.length > 0)
-    : userConfig.effortLevels
+    : proxySpeedupActive
+      ? undefined
+      : userConfig.effortLevels
   const cliCredentialName = selection["--credential-name"]
 
   const wantListModels = args.includes("--list-models")

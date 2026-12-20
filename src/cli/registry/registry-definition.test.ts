@@ -249,11 +249,11 @@ describe("global flags", () => {
     expect(blocks).toEqual(order)
   })
 
-  test("visible global flags match the root help rows (44 Options, 6 System prompt, help, version)", () => {
+  test("visible global flags match the root help rows (47 Options, 6 System prompt, help, version)", () => {
     const visible = reg.globalFlags.filter((f) => f.hidden !== true)
     const sp = visible.filter((f) => f.group === "system-prompt")
     const help = visible.filter((f) => f.group === "help")
-    expect(visible.length - sp.length - help.length).toBe(44)
+    expect(visible.length - sp.length - help.length).toBe(47)
     expect(sp.length).toBe(6)
     expect(help.map((f) => f.name)).toEqual(["help", "version"])
   })
@@ -286,8 +286,8 @@ describe("global flags", () => {
 })
 
 describe("env", () => {
-  test("47 visible rows, as in root help", () => {
-    expect(reg.env.filter((e) => e.hidden !== true).length).toBe(47)
+  test("50 visible rows, as in root help", () => {
+    expect(reg.env.filter((e) => e.hidden !== true).length).toBe(50)
   })
 
   test("18 visible rows carry a value hint (NAME=1 or NAME=0)", () => {

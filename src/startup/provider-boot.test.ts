@@ -211,6 +211,91 @@ describe("resolveStartupProviderState resume pin skip", () => {
     expect(renamed[0]?.message).toBe('provider "beta-old" is now "beta"')
     expect(renamed[0]?.severity).toBe(Severity.Warning)
   })
+
+  it("skips stored credential resolution and resume-pin warnings for generic-endpoint (M2)", async () => {
+    const prevEndpoint = process.env.MINIMAL_AGENT_ENDPOINT
+    const prevFormat = process.env.MINIMAL_AGENT_FORMAT
+    const prevAuthType = process.env.MINIMAL_AGENT_AUTH_TYPE
+    const prevApiKey = process.env.MINIMAL_AGENT_API_KEY
+    try {
+      delete process.env.MINIMAL_AGENT_ENDPOINT
+      delete process.env.MINIMAL_AGENT_FORMAT
+      delete process.env.MINIMAL_AGENT_AUTH_TYPE
+      delete process.env.MINIMAL_AGENT_API_KEY
+      registerTestProvider({
+        id: "generic-endpoint",
+        displayName: "Generic Endpoint",
+        models: [{ id: "upstream-m1", displayName: "Upstream M1" }],
+      })
+
+      const state = await resolveStartupProviderState({
+        opts: {
+          model: "upstream-m1",
+          provider: "generic-endpoint",
+          cliCredentialName: "should-be-ignored",
+          endpoint: "https://delta.example.com/v1",
+          format: "openai-chat-delta",
+          authType: "bearer",
+          apiKey: "sk-delta",
+        },
+        userConfig: { credentialName: "cfg-cred" },
+        env: {},
+        resumeCredentialName: "alpha-oauth-1",
+        resumeProviderId: "alpha",
+      })
+
+      const envValue = (key: string): string | undefined => process.env[key]
+      expect(state.selectedProviderId).toBe("generic-endpoint")
+      expect(state.credentialName).toBeUndefined()
+      expect(events.filter((e) => e.source === "auth.resume-pin")).toEqual([])
+      expect(envValue("MINIMAL_AGENT_ENDPOINT")).toBe("https://delta.example.com/v1")
+      expect(envValue("MINIMAL_AGENT_FORMAT")).toBe("openai-chat-delta")
+    } finally {
+      if (prevEndpoint === undefined) delete process.env.MINIMAL_AGENT_ENDPOINT
+      else process.env.MINIMAL_AGENT_ENDPOINT = prevEndpoint
+      if (prevFormat === undefined) delete process.env.MINIMAL_AGENT_FORMAT
+      else process.env.MINIMAL_AGENT_FORMAT = prevFormat
+      if (prevAuthType === undefined) delete process.env.MINIMAL_AGENT_AUTH_TYPE
+      else process.env.MINIMAL_AGENT_AUTH_TYPE = prevAuthType
+      if (prevApiKey === undefined) delete process.env.MINIMAL_AGENT_API_KEY
+      else process.env.MINIMAL_AGENT_API_KEY = prevApiKey
+    }
+  })
+
+  it("does not publish generic endpoint env vars for non-generic providers (H2)", async () => {
+    const prevEndpoint = process.env.MINIMAL_AGENT_ENDPOINT
+    const prevFormat = process.env.MINIMAL_AGENT_FORMAT
+    const prevApiKey = process.env.MINIMAL_AGENT_API_KEY
+    try {
+      delete process.env.MINIMAL_AGENT_ENDPOINT
+      delete process.env.MINIMAL_AGENT_FORMAT
+      delete process.env.MINIMAL_AGENT_API_KEY
+
+      const state = await resolveStartupProviderState({
+        opts: {
+          model: "beta-fast",
+          provider: "beta",
+          endpoint: "http://unrelated-endpoint/v1",
+          format: "openai-chat",
+          apiKey: "sk-unrelated",
+        },
+        userConfig: {},
+        env: {},
+      })
+
+      expect(state.selectedProviderId).toBe("beta")
+      expect(process.env.MINIMAL_AGENT_ENDPOINT).toBeUndefined()
+      expect(process.env.MINIMAL_AGENT_FORMAT).toBeUndefined()
+      expect(process.env.MINIMAL_AGENT_API_KEY).toBeUndefined()
+    } finally {
+      if (prevEndpoint === undefined) delete process.env.MINIMAL_AGENT_ENDPOINT
+      else process.env.MINIMAL_AGENT_ENDPOINT = prevEndpoint
+      if (prevFormat === undefined) delete process.env.MINIMAL_AGENT_FORMAT
+      else process.env.MINIMAL_AGENT_FORMAT = prevFormat
+      if (prevApiKey === undefined) delete process.env.MINIMAL_AGENT_API_KEY
+      else process.env.MINIMAL_AGENT_API_KEY = prevApiKey
+    }
+  })
 })
 
 describe("startProviderWarmups", () => {

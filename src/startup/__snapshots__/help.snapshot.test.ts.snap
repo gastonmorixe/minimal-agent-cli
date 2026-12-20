@@ -59,21 +59,29 @@ exports[`root help snapshot COLUMNS=80, NO_COLOR=1: wrapped to 80, no color 1`] 
       --credential-name <name>   Select a stored credential by name (env:
                                  MINIMAL_AGENT_CREDENTIAL_NAME)
     Generic endpoint
-      --endpoint <url>          Generic endpoint URL (env:
-                                MINIMAL_AGENT_ENDPOINT)
-      --format, --surface <id>  Generic endpoint wire surface (env:
-                                MINIMAL_AGENT_FORMAT)
-      --auth-type <type>        Generic endpoint auth type (one of: api-key,
-                                bearer, none, custom-header; env:
-                                MINIMAL_AGENT_AUTH_TYPE)
-      --api-key <key>           Generic endpoint key or token (env:
-                                MINIMAL_AGENT_API_KEY)
-      --auth-header <name>      Auth header name for --auth-type custom-header
-                                (env: MINIMAL_AGENT_AUTH_HEADER)
-      --provider-model <id>     Wire model id override (env:
-                                MINIMAL_AGENT_PROVIDER_MODEL)
-      --effort-levels <levels>  Generic endpoint effort ladder, comma-separated
-                                (env: MINIMAL_AGENT_EFFORT_LEVELS)
+      --endpoint <url>                Generic endpoint URL (env:
+                                      MINIMAL_AGENT_ENDPOINT)
+      --format, --surface <id>        Generic endpoint wire surface (env:
+                                      MINIMAL_AGENT_FORMAT)
+      --auth-type <type>              Generic endpoint auth type (one of:
+                                      api-key, bearer, none, custom-header; env:
+                                      MINIMAL_AGENT_AUTH_TYPE)
+      --api-key <key>                 Generic endpoint key or token (env:
+                                      MINIMAL_AGENT_API_KEY)
+      --auth-header <name>            Auth header name for --auth-type
+                                      custom-header (env:
+                                      MINIMAL_AGENT_AUTH_HEADER)
+      --provider-model <id>           Wire model id override (env:
+                                      MINIMAL_AGENT_PROVIDER_MODEL)
+      --effort-levels <levels>        Generic endpoint effort ladder,
+                                      comma-separated (env:
+                                      MINIMAL_AGENT_EFFORT_LEVELS)
+      --proxy-speedup-endpoint <url>  Delta proxy endpoint URL (env:
+                                      MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT)
+      --proxy-speedup-key <key>       Delta proxy API key or bearer token (env:
+                                      MINIMAL_AGENT_PROXY_SPEEDUP_KEY)
+      --proxy-speedup-surface <id>    Delta proxy wire surface override (env:
+                                      MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE)
     Output
       -p, --prompt <text>         Non-interactive: send the prompt, print, exit
       --output-format <text|json|stream-json>
@@ -204,6 +212,14 @@ exports[`root help snapshot COLUMNS=80, NO_COLOR=1: wrapped to 80, no color 1`] 
                                         --provider-model)
     MINIMAL_AGENT_EFFORT_LEVELS         Generic endpoint effort ladder,
                                         comma-separated (flag: --effort-levels)
+    MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT
+                                        Delta proxy endpoint URL (flag:
+                                        --proxy-speedup-endpoint)
+    MINIMAL_AGENT_PROXY_SPEEDUP_KEY     Delta proxy API key or bearer token
+                                        (flag: --proxy-speedup-key)
+    MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE
+                                        Delta proxy wire surface override (flag:
+                                        --proxy-speedup-surface)
     MINIMAL_AGENT_MEMORY_NAMESPACE      Namespace memory paths under
                                         namespaces/<ns>/
     MINIMAL_AGENT_THEME                 UI theme: dark, light, or high-contrast
@@ -338,14 +354,17 @@ exports[`root help snapshot COLUMNS=120, NO_COLOR=1: wrapped to 120, no color 1`
                                  MINIMAL_AGENT_SERVICE_TIER)
       --credential-name <name>   Select a stored credential by name (env: MINIMAL_AGENT_CREDENTIAL_NAME)
     Generic endpoint
-      --endpoint <url>          Generic endpoint URL (env: MINIMAL_AGENT_ENDPOINT)
-      --format, --surface <id>  Generic endpoint wire surface (env: MINIMAL_AGENT_FORMAT)
-      --auth-type <type>        Generic endpoint auth type (one of: api-key, bearer, none, custom-header; env:
-                                MINIMAL_AGENT_AUTH_TYPE)
-      --api-key <key>           Generic endpoint key or token (env: MINIMAL_AGENT_API_KEY)
-      --auth-header <name>      Auth header name for --auth-type custom-header (env: MINIMAL_AGENT_AUTH_HEADER)
-      --provider-model <id>     Wire model id override (env: MINIMAL_AGENT_PROVIDER_MODEL)
-      --effort-levels <levels>  Generic endpoint effort ladder, comma-separated (env: MINIMAL_AGENT_EFFORT_LEVELS)
+      --endpoint <url>                Generic endpoint URL (env: MINIMAL_AGENT_ENDPOINT)
+      --format, --surface <id>        Generic endpoint wire surface (env: MINIMAL_AGENT_FORMAT)
+      --auth-type <type>              Generic endpoint auth type (one of: api-key, bearer, none, custom-header; env:
+                                      MINIMAL_AGENT_AUTH_TYPE)
+      --api-key <key>                 Generic endpoint key or token (env: MINIMAL_AGENT_API_KEY)
+      --auth-header <name>            Auth header name for --auth-type custom-header (env: MINIMAL_AGENT_AUTH_HEADER)
+      --provider-model <id>           Wire model id override (env: MINIMAL_AGENT_PROVIDER_MODEL)
+      --effort-levels <levels>        Generic endpoint effort ladder, comma-separated (env: MINIMAL_AGENT_EFFORT_LEVELS)
+      --proxy-speedup-endpoint <url>  Delta proxy endpoint URL (env: MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT)
+      --proxy-speedup-key <key>       Delta proxy API key or bearer token (env: MINIMAL_AGENT_PROXY_SPEEDUP_KEY)
+      --proxy-speedup-surface <id>    Delta proxy wire surface override (env: MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE)
     Output
       -p, --prompt <text>                      Non-interactive: send the prompt, print, exit
       --output-format <text|json|stream-json>  Non-interactive output format, --json is short for json (default: text)
@@ -405,54 +424,57 @@ exports[`root help snapshot COLUMNS=120, NO_COLOR=1: wrapped to 120, no color 1`
       -V, --version  Show the version and build info
 
   ENVIRONMENT
-    DEBUG                               Verbose request and response debug diagnostics (set to 1; flag: --debug)
-    MINIMAL_AGENT_LOG_STDERR            Mirror every diagnostic to stderr (set to 1)
-    MINIMAL_AGENT_TRANSPORT             Transport: http2 or fetch (default: http2)
-    MINIMAL_AGENT_NO_PLAINTEXT_HTTP1    Keep http:// on HTTP/2, no plaintext auto-route (set to 1)
-    MINIMAL_AGENT_ALLOW_FETCH_FALLBACK  Allow fetch fallback after HTTP/2 failure (set to 1)
-    MINIMAL_AGENT_NET_DBG               Mirror raw HTTP traffic to ~/.minimal-agent/net-dbg/ (set to 1)
-    CLAUDE_CODE_EXTRA_METADATA          JSON object merged into metadata.user_id
-    MINIMAL_AGENT_SPINNER               Spinner preset id (flag: --spinner)
-    MINIMAL_AGENT_EFFORT                Reasoning effort (flag: --effort)
-    MINIMAL_AGENT_FAST                  Opt into fast-mode dispatch (set to 1; flag: --fast)
-    MINIMAL_AGENT_THINKING_DISPLAY      Force the thinking display mode (flag: --thinking-display)
-    MINIMAL_AGENT_FORMATTER_ARGS        Extra formatter args, shell-style (flag: --formatter-args)
-    MINIMAL_AGENT_CONFIG                Override the config path (default: ~/.minimal-agent/config.jsonc)
-    MINIMAL_AGENT_MODEL                 Default model id (flag: --model)
-    MINIMAL_AGENT_PROVIDER              Default provider id (flag: --provider)
-    MINIMAL_AGENT_ENDPOINT              Generic endpoint URL (flag: --endpoint)
-    MINIMAL_AGENT_FORMAT                Generic endpoint surface id (flag: --format)
-    MINIMAL_AGENT_AUTH_TYPE             Generic endpoint auth type (flag: --auth-type)
-    MINIMAL_AGENT_API_KEY               Generic endpoint key or token (flag: --api-key)
-    MINIMAL_AGENT_AUTH_HEADER           Custom auth header name (flag: --auth-header)
-    MINIMAL_AGENT_PROVIDER_MODEL        Wire model id override (flag: --provider-model)
-    MINIMAL_AGENT_EFFORT_LEVELS         Generic endpoint effort ladder, comma-separated (flag: --effort-levels)
-    MINIMAL_AGENT_MEMORY_NAMESPACE      Namespace memory paths under namespaces/<ns>/
-    MINIMAL_AGENT_THEME                 UI theme: dark, light, or high-contrast
-    MINIMAL_AGENT_NO_LIVE_AREA          Disable the live-area REPL (set to 1)
-    MINIMAL_AGENT_HEADER                Force the startup tree: 0 or 1 (flag: --header)
-    MINIMAL_AGENT_HEADER_FORMAT         Header template that replaces the startup tree (flag: --header-format)
-    MINIMAL_AGENT_MODE                  Initial mode id, or none (flag: --mode)
-    MINIMAL_AGENT_CONTINUATION_PROMPT   Override the continuation-prompt prefix (default: "  ")
-    MINIMAL_AGENT_SHOW_HIDDEN_CHARS     Show spaces, tabs, and newlines as faint glyphs (set to 1; flag:
-                                        --show-hidden-chars)
-    MINIMAL_AGENT_SKIP_QUOTA            Skip the startup quota check (set to 1; flag: --skip-quota)
-    MINIMAL_AGENT_NO_PLUGIN_SYNC        Skip the first-run extended-plugins clone (set to 1)
-    MINIMAL_AGENT_PLUGIN_SIBLINGS       Dev plugin checkout dirs, colon-separated
-    MINIMAL_AGENT_AUTO_ASK              Turn off automatic ASK mode in the REPL (set to 0)
-    MINIMAL_AGENT_AUTO_COMPACT          Turn off auto compact on a context overflow (set to 0)
-    MINIMAL_AGENT_DISABLE_PLUGINS       Comma-separated plugin ids to skip this run (flag: --disable-plugin)
-    MINIMAL_AGENT_ENABLE_PLUGINS        Comma-separated plugin ids to force on this run (flag: --enable-plugin)
-    MINIMAL_AGENT_NO_AGENTS_MD          Skip AGENTS.md system-prompt injection (set to 1; flag: --no-agents-md)
-    MINIMAL_AGENT_PLUGIN_PROMPTS        Suppress all plugin prompt text (set to 1; flag: --no-plugin-prompts)
-    MINIMAL_AGENT_DRY_RUN               Build the request, print it as JSON, do not send it (set to 1)
-    MINIMAL_AGENT_PLUGINS_REPO          Git URL of the extended plugins repo, for a fork or mirror
-    MINIMAL_AGENT_GITHUB_TOKEN          Token to clone a private plugins repo, else GITHUB_TOKEN, GH_TOKEN, gh
-    MINIMAL_AGENT_NO_HISTORY            Disable prompt history (set to 1)
-    MINIMAL_AGENT_FILE_LOCK_DISABLED    Disable cooperative file locking (set to 1)
-    MINIMAL_AGENT_SUBAGENT_MODEL        Force a model for spawned workers
-    MINIMAL_AGENT_SUBAGENT_AUTO_TIER    Let specialists pick a per-role model (set to 1)
-    MINIMAL_AGENT_SYSTEM_*              Override system-prompt parts, see the System prompt flags
+    DEBUG                                 Verbose request and response debug diagnostics (set to 1; flag: --debug)
+    MINIMAL_AGENT_LOG_STDERR              Mirror every diagnostic to stderr (set to 1)
+    MINIMAL_AGENT_TRANSPORT               Transport: http2 or fetch (default: http2)
+    MINIMAL_AGENT_NO_PLAINTEXT_HTTP1      Keep http:// on HTTP/2, no plaintext auto-route (set to 1)
+    MINIMAL_AGENT_ALLOW_FETCH_FALLBACK    Allow fetch fallback after HTTP/2 failure (set to 1)
+    MINIMAL_AGENT_NET_DBG                 Mirror raw HTTP traffic to ~/.minimal-agent/net-dbg/ (set to 1)
+    CLAUDE_CODE_EXTRA_METADATA            JSON object merged into metadata.user_id
+    MINIMAL_AGENT_SPINNER                 Spinner preset id (flag: --spinner)
+    MINIMAL_AGENT_EFFORT                  Reasoning effort (flag: --effort)
+    MINIMAL_AGENT_FAST                    Opt into fast-mode dispatch (set to 1; flag: --fast)
+    MINIMAL_AGENT_THINKING_DISPLAY        Force the thinking display mode (flag: --thinking-display)
+    MINIMAL_AGENT_FORMATTER_ARGS          Extra formatter args, shell-style (flag: --formatter-args)
+    MINIMAL_AGENT_CONFIG                  Override the config path (default: ~/.minimal-agent/config.jsonc)
+    MINIMAL_AGENT_MODEL                   Default model id (flag: --model)
+    MINIMAL_AGENT_PROVIDER                Default provider id (flag: --provider)
+    MINIMAL_AGENT_ENDPOINT                Generic endpoint URL (flag: --endpoint)
+    MINIMAL_AGENT_FORMAT                  Generic endpoint surface id (flag: --format)
+    MINIMAL_AGENT_AUTH_TYPE               Generic endpoint auth type (flag: --auth-type)
+    MINIMAL_AGENT_API_KEY                 Generic endpoint key or token (flag: --api-key)
+    MINIMAL_AGENT_AUTH_HEADER             Custom auth header name (flag: --auth-header)
+    MINIMAL_AGENT_PROVIDER_MODEL          Wire model id override (flag: --provider-model)
+    MINIMAL_AGENT_EFFORT_LEVELS           Generic endpoint effort ladder, comma-separated (flag: --effort-levels)
+    MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT  Delta proxy endpoint URL (flag: --proxy-speedup-endpoint)
+    MINIMAL_AGENT_PROXY_SPEEDUP_KEY       Delta proxy API key or bearer token (flag: --proxy-speedup-key)
+    MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE   Delta proxy wire surface override (flag: --proxy-speedup-surface)
+    MINIMAL_AGENT_MEMORY_NAMESPACE        Namespace memory paths under namespaces/<ns>/
+    MINIMAL_AGENT_THEME                   UI theme: dark, light, or high-contrast
+    MINIMAL_AGENT_NO_LIVE_AREA            Disable the live-area REPL (set to 1)
+    MINIMAL_AGENT_HEADER                  Force the startup tree: 0 or 1 (flag: --header)
+    MINIMAL_AGENT_HEADER_FORMAT           Header template that replaces the startup tree (flag: --header-format)
+    MINIMAL_AGENT_MODE                    Initial mode id, or none (flag: --mode)
+    MINIMAL_AGENT_CONTINUATION_PROMPT     Override the continuation-prompt prefix (default: "  ")
+    MINIMAL_AGENT_SHOW_HIDDEN_CHARS       Show spaces, tabs, and newlines as faint glyphs (set to 1; flag:
+                                          --show-hidden-chars)
+    MINIMAL_AGENT_SKIP_QUOTA              Skip the startup quota check (set to 1; flag: --skip-quota)
+    MINIMAL_AGENT_NO_PLUGIN_SYNC          Skip the first-run extended-plugins clone (set to 1)
+    MINIMAL_AGENT_PLUGIN_SIBLINGS         Dev plugin checkout dirs, colon-separated
+    MINIMAL_AGENT_AUTO_ASK                Turn off automatic ASK mode in the REPL (set to 0)
+    MINIMAL_AGENT_AUTO_COMPACT            Turn off auto compact on a context overflow (set to 0)
+    MINIMAL_AGENT_DISABLE_PLUGINS         Comma-separated plugin ids to skip this run (flag: --disable-plugin)
+    MINIMAL_AGENT_ENABLE_PLUGINS          Comma-separated plugin ids to force on this run (flag: --enable-plugin)
+    MINIMAL_AGENT_NO_AGENTS_MD            Skip AGENTS.md system-prompt injection (set to 1; flag: --no-agents-md)
+    MINIMAL_AGENT_PLUGIN_PROMPTS          Suppress all plugin prompt text (set to 1; flag: --no-plugin-prompts)
+    MINIMAL_AGENT_DRY_RUN                 Build the request, print it as JSON, do not send it (set to 1)
+    MINIMAL_AGENT_PLUGINS_REPO            Git URL of the extended plugins repo, for a fork or mirror
+    MINIMAL_AGENT_GITHUB_TOKEN            Token to clone a private plugins repo, else GITHUB_TOKEN, GH_TOKEN, gh
+    MINIMAL_AGENT_NO_HISTORY              Disable prompt history (set to 1)
+    MINIMAL_AGENT_FILE_LOCK_DISABLED      Disable cooperative file locking (set to 1)
+    MINIMAL_AGENT_SUBAGENT_MODEL          Force a model for spawned workers
+    MINIMAL_AGENT_SUBAGENT_AUTO_TIER      Let specialists pick a per-role model (set to 1)
+    MINIMAL_AGENT_SYSTEM_*                Override system-prompt parts, see the System prompt flags
 
   PLUGIN NOTES
     Enable and disable precedence: CLI → env → config → manifest.

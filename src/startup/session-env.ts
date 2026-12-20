@@ -34,14 +34,24 @@ export interface SessionEnvValues {
 export function publishSessionEnv(env: NodeJS.ProcessEnv, v: SessionEnvValues): void {
   env.MINIMAL_AGENT_MODEL = v.model
   env.MINIMAL_AGENT_PROVIDER = v.providerId
-  if (v.endpoint) env.MINIMAL_AGENT_ENDPOINT = v.endpoint
-  if (v.format) env.MINIMAL_AGENT_FORMAT = v.format
-  if (v.authType) env.MINIMAL_AGENT_AUTH_TYPE = v.authType
-  if (v.apiKey) env.MINIMAL_AGENT_API_KEY = v.apiKey
-  if (v.authHeader) env.MINIMAL_AGENT_AUTH_HEADER = v.authHeader
-  if (v.providerModel) env.MINIMAL_AGENT_PROVIDER_MODEL = v.providerModel
-  if (v.effortLevels && v.effortLevels.length > 0) {
-    env.MINIMAL_AGENT_EFFORT_LEVELS = v.effortLevels.join(",")
+  if (v.providerId === "generic-endpoint") {
+    if (v.endpoint) env.MINIMAL_AGENT_ENDPOINT = v.endpoint
+    if (v.format) env.MINIMAL_AGENT_FORMAT = v.format
+    if (v.authType) env.MINIMAL_AGENT_AUTH_TYPE = v.authType
+    if (v.apiKey) {
+      env.MINIMAL_AGENT_API_KEY = v.apiKey
+    } else {
+      delete env.MINIMAL_AGENT_API_KEY
+    }
+    if (v.authHeader) {
+      env.MINIMAL_AGENT_AUTH_HEADER = v.authHeader
+    } else {
+      delete env.MINIMAL_AGENT_AUTH_HEADER
+    }
+    if (v.providerModel) env.MINIMAL_AGENT_PROVIDER_MODEL = v.providerModel
+    if (v.effortLevels && v.effortLevels.length > 0) {
+      env.MINIMAL_AGENT_EFFORT_LEVELS = v.effortLevels.join(",")
+    }
   }
   env.MINIMAL_AGENT_SESSION_ID = v.sessionId
   env.MINIMAL_AGENT_PID = String(v.pid)

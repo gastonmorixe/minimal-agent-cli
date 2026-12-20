@@ -270,6 +270,38 @@ const ENDPOINT_FLAGS: readonly FlagSpec[] = [
     group: "endpoint",
     global: true,
   },
+  {
+    name: "proxy-speedup-endpoint",
+    type: "string",
+    value: "required",
+    valueName: "url",
+    env: "MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT",
+    summary: "Delta proxy endpoint URL",
+    description: ['Routes through generic-endpoint with surface "openai-chat-delta" by default.'],
+    group: "endpoint",
+    global: true,
+  },
+  {
+    name: "proxy-speedup-key",
+    type: "string",
+    value: "required",
+    valueName: "key",
+    env: "MINIMAL_AGENT_PROXY_SPEEDUP_KEY",
+    summary: "Delta proxy API key or bearer token",
+    group: "endpoint",
+    global: true,
+  },
+  {
+    name: "proxy-speedup-surface",
+    type: "string",
+    value: "required",
+    valueName: "id",
+    env: "MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE",
+    summary: "Delta proxy wire surface override",
+    description: ['Defaults to "openai-chat-delta" when --proxy-speedup-endpoint is set.'],
+    group: "endpoint",
+    global: true,
+  },
 ]
 
 // ---------------------------------------------------------------------------
