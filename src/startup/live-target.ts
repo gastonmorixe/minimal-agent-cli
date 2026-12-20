@@ -90,18 +90,22 @@ export function followLiveTarget(core: LiveTargetCore, opts: FollowLiveTargetOpt
   if (loader) loader.targetSource = () => core.getTarget()
   return core.onTargetChange(({ from, to }) => {
     publishTargetEnv(env, to, opts.hidesReasoning)
-    loader?.bus?.().emit(TARGET_DID_SWITCH, { from, to })
+    // Select the quota cache before synchronous listeners read the new target.
     if (
       to.providerId &&
-      to.providerId !== from.providerId &&
+      (to.providerId !== from.providerId || to.credentialName !== from.credentialName) &&
       findProviderPlugin(to.providerId)?.primeSessionInfo
     ) {
-      void primeProviderSessionInfo(to.model, { providerId: to.providerId })
+      void primeProviderSessionInfo(to.model, {
+        providerId: to.providerId,
+        ...(to.credentialName !== undefined ? { credentialName: to.credentialName } : {}),
+      })
         .then(() => {
           loader?.bus?.().emit("quota.headersReceived", { rateLimits: new Map() })
         })
         .catch(() => {})
     }
+    loader?.bus?.().emit(TARGET_DID_SWITCH, { from, to })
   })
 }
 

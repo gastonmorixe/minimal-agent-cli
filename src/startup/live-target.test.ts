@@ -144,6 +144,50 @@ describe("followLiveTarget", () => {
       "quota.headersReceived",
     ])
   })
+
+  it("re-primes with the new credentialName when only the credential changes on the same provider", async () => {
+    const seen: Array<{ modelId: string; credentialName?: string }> = []
+    const alpha = registerTestProvider({
+      id: "alpha-cred",
+      models: [{ id: "model-a" }],
+    })
+    alpha.plugin.primeSessionInfo = async (ctx) => {
+      seen.push({ modelId: ctx.modelId, credentialName: ctx.credentialName })
+    }
+    const core = new AgentCore({
+      auth: { type: "oauth", token: "t" },
+      model: "model-a",
+      providerId: "alpha-cred",
+      credentialName: "acct-1",
+      systemPrompt: "",
+      maxTokens: 4096,
+      toolRegistry: { list: () => [] },
+      toolExecutor: { execute: async () => ({ content: "", isError: false }) },
+    })
+    const loader = fakeLoader()
+    const env: NodeJS.ProcessEnv = {}
+    followLiveTarget(core, { loader, env, hidesReasoning: () => false })
+
+    core.switchTarget({ providerId: "alpha-cred", model: "model-a", credentialName: "acct-2" })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    expect(seen).toEqual([{ modelId: "model-a", credentialName: "acct-2" }])
+    registerTestProvider({ id: "other", models: [{ id: "other-model" }] })
+    core.switchTarget({ providerId: "other", model: "other-model" })
+    let atSwitch: string | undefined = "acct-2"
+    loader.bus = () => ({
+      emit(event) {
+        if (event === TARGET_DID_SWITCH) atSwitch = seen.at(-1)?.credentialName
+      },
+    })
+    core.switchTarget({ providerId: "alpha-cred", model: "model-a", credentialName: undefined })
+    expect(atSwitch).toBeUndefined()
+    expect(loader.events.map(([name]) => name)).toEqual([
+      TARGET_DID_SWITCH,
+      "quota.headersReceived",
+      TARGET_DID_SWITCH,
+    ])
+  })
 })
 
 describe("publishTargetEnv", () => {

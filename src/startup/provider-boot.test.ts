@@ -339,4 +339,40 @@ describe("startProviderWarmups", () => {
 
     expect(primed).toEqual(["alpha:shared-model"])
   })
+
+  it("forwards credentialName and authKind to primeSessionInfo", async () => {
+    clearModelRegistry()
+    clearProviderRegistry()
+    clearProviderPlugins()
+
+    const seen: Array<{ modelId: string; credentialName?: string; authKind?: string }> = []
+    const agy = registerTestProvider({
+      id: "agy-test",
+      displayName: "Agy Test",
+      models: [{ id: "gemini-4-neon", displayName: "Gemini 4 Neon" }],
+    })
+    agy.plugin.primeSessionInfo = async (ctx) => {
+      seen.push({
+        modelId: ctx.modelId,
+        credentialName: ctx.credentialName,
+        authKind: ctx.authKind,
+      })
+    }
+
+    await startProviderWarmups({
+      selectedModel: "gemini-4-neon",
+      selectedModelBase: "gemini-4-neon",
+      selectedProviderId: "agy-test",
+      credentialName: "antigravity-oauth-3",
+      auth: { type: "oauth", token: "tok-3" },
+    })
+
+    expect(seen).toEqual([
+      {
+        modelId: "gemini-4-neon",
+        credentialName: "antigravity-oauth-3",
+        authKind: "oauth",
+      },
+    ])
+  })
 })

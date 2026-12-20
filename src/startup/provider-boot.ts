@@ -232,6 +232,16 @@ function publishGenericEndpointEnv(opts: ResolveStartupProviderStateInput["opts"
   }
 }
 
+/** Extract `"oauth"` or `"api-key"` from a resolved {@link AuthResult}. */
+export function authKindOfAuthResult(auth: AuthResult): "api-key" | "oauth" | undefined {
+  if (auth.type === "oauth") return "oauth"
+  if (auth.type === "api-key") return "api-key"
+  if (auth.type === "provider") {
+    if (auth.auth.kind === "oauth" || auth.auth.kind === "api-key") return auth.auth.kind
+  }
+  return undefined
+}
+
 /** Start provider-specific best-effort warm-ups for the selected provider. */
 export function startProviderWarmups(state: StartupProviderState): Promise<void> {
   void (async () => {
@@ -248,8 +258,11 @@ export function startProviderWarmups(state: StartupProviderState): Promise<void>
     // Tolerated: startup probes can only improve registry metadata.
   })
 
+  const authKind = authKindOfAuthResult(state.auth)
   return primeProviderSessionInfo(state.selectedModelBase, {
     providerId: state.selectedProviderId,
+    ...(state.credentialName !== undefined ? { credentialName: state.credentialName } : {}),
+    ...(authKind !== undefined ? { authKind } : {}),
   }).catch(() => {
     // Tolerated: quota/status slots populate from real chat traffic later.
   })

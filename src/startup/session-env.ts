@@ -10,6 +10,7 @@ import { defaultBinDir } from "@minimal-agent/core/host/binaries"
 export interface SessionEnvValues {
   readonly model: string
   readonly providerId: string
+  readonly credentialName?: string | undefined
   readonly endpoint?: string | undefined
   readonly format?: string | undefined
   readonly authType?: string | undefined
@@ -35,6 +36,11 @@ export interface SessionEnvValues {
 export function publishSessionEnv(env: NodeJS.ProcessEnv, v: SessionEnvValues): void {
   env.MINIMAL_AGENT_MODEL = v.model
   env.MINIMAL_AGENT_PROVIDER = v.providerId
+  if (v.credentialName) {
+    env.MINIMAL_AGENT_CREDENTIAL_NAME = v.credentialName
+  } else {
+    delete env.MINIMAL_AGENT_CREDENTIAL_NAME
+  }
   if (v.providerId === "generic-endpoint") {
     if (v.endpoint) env.MINIMAL_AGENT_ENDPOINT = v.endpoint
     if (v.format) env.MINIMAL_AGENT_FORMAT = v.format

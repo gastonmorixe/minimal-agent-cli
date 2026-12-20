@@ -52,10 +52,6 @@ import {
 import { collectFlagValues } from "@minimal-agent/core/host/plugin-enable-resolution"
 import { resolveEffectivePlatform } from "@minimal-agent/core/host/plugin-platform-resolution"
 import { bootProviderDiscovery } from "@minimal-agent/core/host/provider-discovery-boot"
-import {
-  primeProviderSessionInfo,
-  resolveProviderSessionInfo,
-} from "@minimal-agent/core/host/provider-session"
 import { getSessionId } from "@minimal-agent/core/host/session-id"
 import { matchSessionTarget, type SessionTargetMatch } from "@minimal-agent/core/host/session-index"
 import { BUILTIN_TOOL_NAMES } from "@minimal-agent/core/host/tool-catalog"
@@ -113,6 +109,7 @@ import {
   formatProviderStartupError,
   ProviderStartupError,
 } from "./startup/provider-startup-error.ts"
+import { printQuotaBanner } from "./startup/quota-banner.ts"
 import { peekResumeCredentialPin } from "./startup/resolve-credential-name.ts"
 import {
   loadResumeState,
@@ -148,12 +145,11 @@ import { takeControlEnv, workerSessionWrapper } from "./startup/target-control-w
 import { cliHasPlugins, cliLoaderBase } from "./startup/text-contracts.ts"
 import { instantiateSessionTurnAttachments, sidebandOf } from "./startup/turn-attachment-context.ts"
 import { isColdStart, maybeShowFirstRunWelcome } from "./ui/chrome/first-run.ts"
-import { formatQuotaWindows } from "./ui/chrome/quota-summary.ts"
 import { buildReadyBanner } from "./ui/chrome/ready-banner.ts"
 import { resolveFormatter } from "./ui/formatter/auto.ts"
 import { applyFormatterDefaults } from "./ui/formatter/defaults.ts"
 import { resolveSpinnerPreset } from "./ui/spinner/named-presets.ts"
-import { printStartupRow, startStartupRowSpinner } from "./ui/startup/tree.ts"
+import { printStartupRow } from "./ui/startup/tree.ts"
 import { c } from "./ui/style/ansi.ts"
 import { parseDiffWrapLines, setDiffWrapLines } from "./ui/tool-transcript/diff-rows.ts"
 import { ToolTimeTracker } from "./ui/tool-transcript/tool-time.ts"
@@ -507,7 +503,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   // prime) for the SELECTED provider only, so a gpt-5.5 session never contacts
   // api.anthropic.com just because the host holds an Anthropic OAuth session.
   // Both self-gate and swallow failures (local pricing stays authoritative).
-  void startProviderWarmups(providerState)
+  const warmupDone = startProviderWarmups(providerState)
 
   // Resolve formatter: explicit --formatter, PATH, cached binary, or auto-download.
   // Protocol mode renders no markdown, so it skips the formatter and its
@@ -609,6 +605,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   publishSessionEnv(env, {
     model: selectedModel,
     providerId: selectedProviderId,
+    credentialName,
     endpoint,
     format,
     authType,
@@ -720,6 +717,9 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   // `client.ts`, which broadcasts `quota.headersReceived` after every
   // successful API response — see src/global-bus.ts for the rationale).
   setGlobalEventBus(loader.bus())
+  void warmupDone.then(() => {
+    loader.bus().emit("quota.headersReceived", { rateLimits: new Map() })
+  })
   // The UI part of each accepted plugin (S35): live-area slots from the
   // `ui` block, granted `ctx.tui`. Core loads only the headless part.
   const pluginUi = await loadPluginUi({
@@ -886,35 +886,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
     hasQuotaSlot
 
   if (!shouldSkipQuota) {
-    const quotaSpinner = startStartupRowSpinner("quota", c.dim("checking..."))
-    // Warm the selected provider's quota cache via its own session-prime seam
-    // (the canonical, provider-neutral probe). Blocking-but-bounded: the prime
-    // never throws and self-bounds its deadline, so a slow/unreachable provider
-    // degrades to an empty banner segment rather than stalling boot. The old
-    // path issued a provider-specific quota POST here and hard-exited on a bad
-    // token; that boot-time, single-provider gate is intentionally gone — auth
-    // failures now surface on the first real turn with a proper error.
-    await primeProviderSessionInfo(selectedModel, { providerId: selectedProviderId })
-    // Banner quota summary: provider-NEUTRAL path. The prime above populated the
-    // quota cache; the provider plugin's session-info seam parses its own header
-    // shapes into neutral QuotaWindows, and core renders those (header-name
-    // knowledge stays out of core).
-    let quotaSegment = ""
-    try {
-      const info = await resolveProviderSessionInfo(selectedModel, {
-        providerId: selectedProviderId,
-      })
-      quotaSegment = formatQuotaWindows(info.quota?.windows ?? [], {
-        leadSpaces: 2,
-        showOverage: env.MINIMAL_AGENT_QUOTA_OVERAGE === "1",
-        overage: info.quota?.overage,
-        // Core emits plain text (S41). The CLI terminal-kit styles it.
-        styles: c,
-      })
-    } catch {
-      // No provider session seam (or cold cache): skip the segment.
-    }
-    quotaSpinner.ok(`${c.boldGreen("ok")} ${c.boldGreen("✔")}${quotaSegment}`)
+    await printQuotaBanner(providerState, env.MINIMAL_AGENT_QUOTA_OVERAGE === "1")
   }
   // Resolve --resume: load prior conversation if asked. Resolve the sid,
   // load the session (see `startup/resume-load.ts`), and prepare
