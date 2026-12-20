@@ -51,6 +51,25 @@ describe("renderTurnNotice (TUI treatment per kind)", () => {
     expect(line).toMatch(/\x1b\[/)
   })
 
+  it("shows both output limits for a shared context", () => {
+    const line = renderTurnNotice({
+      kind: "output_budget_reduced",
+      severity: "warn",
+      modelMax: 8192,
+      maxTokens: 2048,
+    })
+    expect(line).toContain("8192 to 2048")
+  })
+
+  it("explains rejected tool input with or without a known limit", () => {
+    const notice = { kind: "max_tokens_tool_rejected", severity: "warn" } as const
+    const line = renderTurnNotice({ ...notice, maxTokens: 2048 })
+    expect(line).toContain("2048")
+    expect(line).toContain("Tool input may be truncated")
+    expect(line).toContain("No tools ran")
+    expect(renderTurnNotice(notice)).not.toContain("undefined")
+  })
+
   it("renders the salvaged and capped max_tokens variants", () => {
     expect(renderTurnNotice({ kind: "max_tokens_salvaged", severity: "warn" })).toContain(
       "salvaged",
