@@ -620,6 +620,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
     pid: agentContext.pid,
     version: agentContext.version,
     agentName: resolvedAgentName,
+    subagentUnclampedTools: opts.subagentUnclampedTools,
   })
   // Publish the RESOLVED effort + fast-mode state into process.env as the
   // authoritative output the quota-status footer / session-info read.
@@ -1093,8 +1094,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   // to core only when the core in use has the feature (risk K1, pinned
   // core): else one stderr warn line, and the run goes on without it.
   const oneShot = setupOneShot(orInput.withAppend(opts), (p) => readFileSync(p, "utf8"), exit)
-  const outputSchema = oneShot.outputSchema
-  const appendDeps = oneShot.appendDeps
+  const { outputSchema, appendDeps } = oneShot
 
   // mdstream's syntax/theme dump costs ~20ms cold. Spawn its persistent raw-
   // code server during startup and overlap warmup with session construction so

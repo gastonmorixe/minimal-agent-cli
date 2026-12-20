@@ -25,6 +25,7 @@ import {
   type CacheTtlSource,
   resolveCacheTtl,
 } from "@minimal-agent/core/host/cache-ttl"
+import { resolveSubagentUnclampedTools } from "@minimal-agent/core/host/config"
 import { type EffortSource, resolveEffort } from "@minimal-agent/core/host/effort-resolution"
 import { namePolicyFromTools } from "@minimal-agent/core/host/startup-profile"
 import type { SystemPromptOverrides } from "@minimal-agent/core/host/system-prompt-overrides"
@@ -67,6 +68,11 @@ export type CliToolFilter = ToolNamePolicy
 export interface CliOptions {
   readonly model: string | undefined
   readonly cliToolFilter: CliToolFilter
+  /**
+   * `--subagent-unclamped-tools` / `--no-subagent-unclamped-tools`: opt out of
+   * clamping spawned sub-agent tools to the lead tool set.
+   */
+  readonly subagentUnclampedTools: boolean
   readonly provider: string | undefined
   readonly endpoint: string | undefined
   readonly format: string | undefined
@@ -273,6 +279,18 @@ export function parseInputFormat(args: readonly string[]): InputFormat {
 function cacheAnchorCli(args: readonly string[]): { cli?: boolean } {
   const on = args.lastIndexOf("--cache-anchor")
   const off = args.lastIndexOf("--no-cache-anchor")
+  if (on === -1 && off === -1) return {}
+  return { cli: on > off }
+}
+
+/**
+ * The CLI tier of the unclamped-tools flag: `--subagent-unclamped-tools` gives
+ * `true`, `--no-subagent-unclamped-tools` gives `false`. With both, the last
+ * one wins. Neither gives `{}` (the profile, env, and config tiers decide).
+ */
+function subagentUnclampedToolsCli(args: readonly string[]): { cli?: boolean } {
+  const on = args.lastIndexOf("--subagent-unclamped-tools")
+  const off = args.lastIndexOf("--no-subagent-unclamped-tools")
   if (on === -1 && off === -1) return {}
   return { cli: on > off }
 }
@@ -562,6 +580,17 @@ export function parseCliOptions(
       ? { config: profile.thinkingHistory }
       : { env: env.MINIMAL_AGENT_THINKING_HISTORY, config: userConfig.thinkingHistory }),
   })
+  const { enabled: subagentUnclampedTools } = resolveSubagentUnclampedTools({
+    ...subagentUnclampedToolsCli(args),
+    ...(profile?.subagentUnclampedTools !== undefined
+      ? { config: profile.subagentUnclampedTools }
+      : {
+          env: env.MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS,
+          ...(userConfig.subagentUnclampedTools !== undefined
+            ? { config: userConfig.subagentUnclampedTools }
+            : {}),
+        }),
+  })
 
   const formatterExplicitArg: string[] | undefined = (() => {
     const raw = rawAfter(args, "--formatter")
@@ -675,6 +704,7 @@ export function parseCliOptions(
     wantLogout,
     wantAuthStatus,
     cliToolFilter,
+    subagentUnclampedTools,
     hostModeId,
     startupProfile,
   }

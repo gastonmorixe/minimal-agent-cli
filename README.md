@@ -143,6 +143,26 @@ The two steps are best-effort: with no network or no `git`, the CLI does not
 crash. But the providers are in the plugins repo, so a run from source with
 no clone and no checkout has no provider.
 
+### Sub-agent tools
+
+By default, the lead's `--tools` list limits each specialist's role tools.
+To remove this limit for specialists, start the lead with:
+
+```bash
+minimal-agent --tools Read,SubAgentsSpawnAgent,SubAgentsAgentResult --subagent-unclamped-tools
+```
+
+The lead can start an `explorer` that uses `Grep` but cannot call `Grep`
+directly. The role, mode and enabled plugins still limit tool access.
+Workers without a role tool list still inherit the lead's selection.
+
+> **Warning:** Use this option only for trusted tasks. The lead can ask a
+> `worker` to edit files even if the lead has no `Edit` tool.
+
+Set `MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS=1` or set `subagentUnclampedTools`
+to `true` in config for the same effect. Use `--no-subagent-unclamped-tools`
+to restore the default for a run.
+
 ## Host mode (`--host-mode`)
 
 `--host-mode <id>` gives the whole process to a plugin host mode after full

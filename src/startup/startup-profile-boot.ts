@@ -60,6 +60,8 @@ export interface StartupProfileInput {
   /** Resolved prompt-cache flags (M3: workers inherit them). Absent: not written. */
   readonly cacheAnchor?: boolean
   readonly thinkingHistory?: "strip" | "keep"
+  /** Resolved `--subagent-unclamped-tools` opt-out. Absent: not written. */
+  readonly subagentUnclampedTools?: boolean
 }
 
 /**
@@ -89,6 +91,9 @@ export function buildStartupProfile(input: StartupProfileInput): StartupProfile 
     tools: toolsFromNamePolicy(input.tools),
     ...(input.cacheAnchor !== undefined ? { cacheAnchor: input.cacheAnchor } : {}),
     ...(input.thinkingHistory !== undefined ? { thinkingHistory: input.thinkingHistory } : {}),
+    ...(input.subagentUnclampedTools !== undefined
+      ? { subagentUnclampedTools: input.subagentUnclampedTools }
+      : {}),
   }
 }
 
@@ -222,7 +227,12 @@ export interface StartupProfileBootValues {
   readonly env: Readonly<Record<string, string | undefined>>
   readonly opts: Pick<
     CliOptions,
-    "systemPromptOverrides" | "bare" | "cliToolFilter" | "cacheAnchor" | "thinkingHistory"
+    | "systemPromptOverrides"
+    | "bare"
+    | "cliToolFilter"
+    | "cacheAnchor"
+    | "thinkingHistory"
+    | "subagentUnclampedTools"
   >
   readonly noAgentsMd: boolean
   readonly pluginOverrides: StartupProfileInput["plugins"]
@@ -253,6 +263,7 @@ export function wireStartupProfile(
       tools: v.opts.cliToolFilter,
       cacheAnchor: v.opts.cacheAnchor,
       thinkingHistory: v.opts.thinkingHistory,
+      subagentUnclampedTools: v.opts.subagentUnclampedTools,
     },
     warn,
   )

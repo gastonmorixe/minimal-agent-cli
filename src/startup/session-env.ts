@@ -21,6 +21,7 @@ export interface SessionEnvValues {
   readonly pid: number
   readonly version: string
   readonly agentName?: string | undefined
+  readonly subagentUnclampedTools?: boolean | undefined
 }
 
 /**
@@ -60,6 +61,9 @@ export function publishSessionEnv(env: NodeJS.ProcessEnv, v: SessionEnvValues): 
     env.MINIMAL_AGENT_AGENT_NAME = v.agentName
   } else {
     delete env.MINIMAL_AGENT_AGENT_NAME
+  }
+  if (v.subagentUnclampedTools !== undefined) {
+    env.MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS = v.subagentUnclampedTools ? "1" : "0"
   }
   env.MINIMAL_AGENT_BIN_DIR = defaultBinDir()
 }

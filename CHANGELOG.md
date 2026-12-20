@@ -38,6 +38,11 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Added
 
+`--subagent-unclamped-tools` lets specialists use role tools outside the
+lead's `--tools` list. The default is off. `--no-subagent-unclamped-tools`
+overrides `MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS` or `subagentUnclampedTools`
+in config.
+
 - A compiled darwin binary embeds the computer-use helper of
   `ma-computer-use-plugin` (`scripts/computer-use-helper.ts`). `compile.ts`
   builds it with `xcrun swiftc` from `native/Sources` into

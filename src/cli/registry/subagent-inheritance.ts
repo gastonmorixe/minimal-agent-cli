@@ -91,6 +91,8 @@ export const SUBAGENT_INHERITANCE: Readonly<Record<string, SubagentInheritEntry>
   mode: CLAMP,
   tools: CLAMP,
   "no-tools": CLAMP,
+  // Opt-out of tool clamping: the worker gets the lead value through the profile.
+  "subagent-unclamped-tools": INHERIT,
   // Plugins (R2, R3, R4).
   "disable-plugin": INHERIT,
   "enable-plugin": INHERIT,

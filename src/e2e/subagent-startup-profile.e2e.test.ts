@@ -58,6 +58,8 @@ const PLUGIN_PROMPT_PROBE = "<ma::sys::"
 
 const LEAD_SID = "a1a1a1a1-0000-4000-8000-000000000001"
 const LEAD_DISABLE_SID = "a1a1a1a1-0000-4000-8000-000000000002"
+const LEAD_UNCLAMPED_ON_SID = "a1a1a1a1-0000-4000-8000-000000000003"
+const LEAD_UNCLAMPED_OFF_SID = "a1a1a1a1-0000-4000-8000-000000000004"
 const DISABLED_PLUGIN = "ma-speak"
 
 afterAll(() => {
@@ -256,4 +258,49 @@ describe.skipIf(!HAVE_PLUGINS)("subagent child boots with the lead startup profi
     expect(run.stderr).toContain("fatal: startup profile")
     expect(run.stderr).toContain(missing)
   }, 60000)
+
+  it("unclamped tools: lead writes true, child inherits true and explicit --tools widens past lead --tools", async () => {
+    const leadProfile = await bootLead(LEAD_UNCLAMPED_ON_SID, [
+      "--tools",
+      "Read",
+      "--subagent-unclamped-tools",
+    ])
+    const leadJson = JSON.parse(readFileSync(leadProfile, "utf8")) as {
+      tools: { kind: string; names?: string[] }
+      subagentUnclampedTools?: boolean
+    }
+    expect(leadJson.tools).toEqual({ kind: "list", names: ["Read"] })
+    expect(leadJson.subagentUnclampedTools).toBe(true)
+
+    const sid = childSid()
+    const child = await captureChild(["--tools", "Read,Grep,Glob", ...workerArgv(sid, leadProfile)])
+    expect(child.tools.sort()).toEqual(["Glob", "Grep", "Read"])
+    const childProfilePath = join(SESSIONS, `${sid}.profile.json`)
+    expect(existsSync(childProfilePath)).toBe(true)
+    const childJson = JSON.parse(readFileSync(childProfilePath, "utf8")) as {
+      tools: { kind: string; names?: string[] }
+      subagentUnclampedTools?: boolean
+    }
+    expect(childJson.subagentUnclampedTools).toBe(true)
+    expect(childJson.tools).toEqual({ kind: "list", names: ["Glob", "Grep", "Read"] })
+  }, 90000)
+
+  it("unclamped tools: lead --no-subagent-unclamped-tools writes false and child profile beats child env=1", async () => {
+    const leadProfile = await bootLead(LEAD_UNCLAMPED_OFF_SID, ["--no-subagent-unclamped-tools"])
+    const leadJson = JSON.parse(readFileSync(leadProfile, "utf8")) as {
+      subagentUnclampedTools?: boolean
+    }
+    expect(leadJson.subagentUnclampedTools).toBe(false)
+
+    const sid = childSid()
+    await captureChild(workerArgv(sid, leadProfile), {
+      MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS: "1",
+    })
+    const childProfilePath = join(SESSIONS, `${sid}.profile.json`)
+    expect(existsSync(childProfilePath)).toBe(true)
+    const childJson = JSON.parse(readFileSync(childProfilePath, "utf8")) as {
+      subagentUnclampedTools?: boolean
+    }
+    expect(childJson.subagentUnclampedTools).toBe(false)
+  }, 90000)
 })

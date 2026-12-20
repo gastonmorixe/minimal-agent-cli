@@ -178,6 +178,7 @@ describe("wireStartupProfile", () => {
       cliToolFilter: { kind: "deny-all" } as const,
       cacheAnchor: true,
       thinkingHistory: "keep" as const,
+      subagentUnclampedTools: false,
     },
   }
 
@@ -201,7 +202,29 @@ describe("wireStartupProfile", () => {
     const back = readStartupProfileFile(out!.path)
     expect(back.ok && back.value.cacheAnchor).toBe(true)
     expect(back.ok && back.value.thinkingHistory).toBe("keep")
+    expect(written.subagentUnclampedTools).toBe(false)
+    expect(back.ok && back.value.subagentUnclampedTools).toBe(false)
     expect(f.calls.policy?.()).toEqual({ activeModeId: null, modes: [], tools: { kind: "none" } })
+  })
+
+  it("writes and reads subagentUnclampedTools=true", () => {
+    const home = tempDir()
+    const f = fakeLoader()
+    const out = wireStartupProfile(
+      f.loader as never,
+      null,
+      () => {},
+      {
+        ...values,
+        opts: { ...values.opts, subagentUnclampedTools: true },
+        env: { MINIMAL_AGENT_HOME: home },
+      },
+      "sid-unclamped",
+    )
+    const written = JSON.parse(readFileSync(out!.path, "utf8"))
+    expect(written.subagentUnclampedTools).toBe(true)
+    const back = readStartupProfileFile(out!.path)
+    expect(back.ok && back.value.subagentUnclampedTools).toBe(true)
   })
 
   it("warns and clears ctx.startupProfile when the write fails", () => {
@@ -444,6 +467,7 @@ describe("child tier precedence", () => {
             cliToolFilter: null,
             cacheAnchor: lead.cacheAnchor,
             thinkingHistory: lead.thinkingHistory,
+            subagentUnclampedTools: lead.subagentUnclampedTools,
           },
           noAgentsMd: false,
           pluginOverrides: { forceDisabled: new Set<string>(), forceEnabled: new Set<string>() },
@@ -463,6 +487,113 @@ describe("child tier precedence", () => {
       expect(child.cacheAnchor).toBe(false)
       expect(child.thinkingHistory).toBe("strip")
     })
+  })
+
+  it("subagentUnclampedTools round-trips through wireStartupProfile from CLI, env, and config", () => {
+    const home = tempDir()
+    const env = { MINIMAL_AGENT_HOME: home }
+    const cases: Array<{ label: string; lead: ReturnType<typeof parseCliOptions>; want: boolean }> =
+      [
+        {
+          label: "cli-on",
+          lead: parseCliOptions(["--subagent-unclamped-tools"], {}, {}, noFormatter),
+          want: true,
+        },
+        {
+          label: "cli-off",
+          lead: parseCliOptions(
+            ["--no-subagent-unclamped-tools"],
+            { subagentUnclampedTools: true },
+            { MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS: "1" },
+            noFormatter,
+          ),
+          want: false,
+        },
+        {
+          label: "env-on",
+          lead: parseCliOptions(
+            [],
+            {},
+            { MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS: "1" },
+            noFormatter,
+          ),
+          want: true,
+        },
+        {
+          label: "env-off",
+          lead: parseCliOptions(
+            [],
+            { subagentUnclampedTools: true },
+            { MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS: "0" },
+            noFormatter,
+          ),
+          want: false,
+        },
+        {
+          label: "cfg-on",
+          lead: parseCliOptions([], { subagentUnclampedTools: true }, {}, noFormatter),
+          want: true,
+        },
+        {
+          label: "cfg-off",
+          lead: parseCliOptions([], { subagentUnclampedTools: false }, {}, noFormatter),
+          want: false,
+        },
+      ]
+    for (const c of cases) {
+      expect(c.lead.subagentUnclampedTools).toBe(c.want)
+      const out = wireStartupProfile(
+        { setHostPolicySource: () => {}, setStartupProfile: () => {} } as never,
+        null,
+        () => {},
+        {
+          env,
+          opts: {
+            systemPromptOverrides: {},
+            bare: false,
+            cliToolFilter: null,
+            cacheAnchor: c.lead.cacheAnchor,
+            thinkingHistory: c.lead.thinkingHistory,
+            subagentUnclampedTools: c.lead.subagentUnclampedTools,
+          },
+          noAgentsMd: false,
+          pluginOverrides: { forceDisabled: new Set<string>(), forceEnabled: new Set<string>() },
+          pluginPromptSuppression: {
+            all: false,
+            suppress: new Set<string>(),
+            keep: new Set<string>(),
+          },
+        },
+        `sid-unclamped-${c.label}`,
+      )
+      const back = readStartupProfileFile(out!.path)
+      expect(back.ok && back.value.subagentUnclampedTools).toBe(c.want)
+      if (!back.ok) continue
+      const oppositeEnv = { MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS: c.want ? "0" : "1" }
+      const child = parseCliOptions(
+        [],
+        { subagentUnclampedTools: !c.want },
+        oppositeEnv,
+        noFormatter,
+        {},
+        loaded(back.value),
+      )
+      expect(child.subagentUnclampedTools).toBe(c.want)
+    }
+    // Backward compat: an older profile lacking subagentUnclampedTools falls back to env/config.
+    expect(
+      parseCliOptions(
+        [],
+        {},
+        { MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS: "1" },
+        noFormatter,
+        {},
+        loaded(),
+      ).subagentUnclampedTools,
+    ).toBe(true)
+    expect(parseCliOptions([], {}, {}, noFormatter, {}, loaded()).subagentUnclampedTools).toBe(
+      false,
+    )
   })
 
   it("the entry point threads a valid profile into opts", () => {

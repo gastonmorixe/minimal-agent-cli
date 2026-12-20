@@ -524,6 +524,22 @@ const TOOLS_FLAGS: readonly FlagSpec[] = [
     group: "tools",
     global: true,
   },
+  {
+    name: "subagent-unclamped-tools",
+    type: "boolean",
+    value: "none",
+    negatable: true,
+    env: "MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS",
+    summary:
+      "Let fresh roles use their own tool list beyond lead --tools. Mode restrictions and plugin settings still apply",
+    description: [
+      "Mode restrictions and plugin settings still apply.",
+      "Else the env value (1|0), then the config key subagentUnclampedTools. Default off.",
+      "Use --no-subagent-unclamped-tools or subagentUnclampedTools: false to clamp.",
+    ],
+    group: "tools",
+    global: true,
+  },
 ]
 
 // ---------------------------------------------------------------------------

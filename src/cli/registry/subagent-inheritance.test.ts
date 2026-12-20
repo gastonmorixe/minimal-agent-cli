@@ -39,6 +39,8 @@ const STARTUP_PROFILE_FLAGS = [
   // cacheAnchor, thinkingHistory
   "cache-anchor",
   "thinking-history",
+  // subagentUnclampedTools
+  "subagent-unclamped-tools",
 ].sort()
 
 /** Flags the spawn plan clamps for the worker (SPEC R6, R7). */

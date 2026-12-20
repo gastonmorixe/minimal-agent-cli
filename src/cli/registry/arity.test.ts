@@ -255,6 +255,12 @@ const LINEAGE_NO_VALUE: Readonly<Record<string, string>> = {
   "--backfill-lineage": "sessions: none",
 }
 
+/** Intended addition: the sub-agent tool-clamping opt-out flag. */
+const SUBAGENT_UNCLAMPED_TOOLS_NO_VALUE: Readonly<Record<string, string>> = {
+  "--subagent-unclamped-tools": "tools: none",
+  "--no-subagent-unclamped-tools": "tools: none",
+}
+
 /** Intended addition: the delta proxy speedup flags. */
 const PROXY_SPEEDUP_WITH_VALUES: Readonly<Record<string, string>> = {
   "--proxy-speedup-endpoint": "endpoint: required <url>",
@@ -308,6 +314,7 @@ describe("V-18: derived arity tables equal the old hand tables plus the pinned g
           ...Object.keys(UPDATE_NO_VALUE),
           ...Object.keys(CACHE_FLAGS_NO_VALUE),
           ...Object.keys(LINEAGE_NO_VALUE),
+          ...Object.keys(SUBAGENT_UNCLAMPED_TOOLS_NO_VALUE),
         ]),
       ),
     )

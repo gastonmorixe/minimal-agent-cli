@@ -410,3 +410,157 @@ describe("parseCliOptions — prompt-cache flags (F1/F2)", () => {
     expect(opts.thinkingHistory).toBe("keep")
   })
 })
+
+describe("parseCliOptions — --subagent-unclamped-tools", () => {
+  const baseProfile = {
+    version: 1 as const,
+    systemPrompt: {},
+    noAgentsMd: false,
+    pluginPrompts: { all: false, suppress: [], keep: [] },
+    plugins: { disable: [], enable: [] },
+    bare: false,
+    tools: { kind: "all" as const },
+  }
+  const withProfile = (subagentUnclampedTools?: boolean) => ({
+    path: "/x/lead.profile.json",
+    profile:
+      subagentUnclampedTools === undefined
+        ? baseProfile
+        : { ...baseProfile, subagentUnclampedTools },
+  })
+
+  test("default is false (clamped)", () => {
+    expect(parseCliOptions([], NO_CFG, NO_ENV, NOOP_FORMATTER).subagentUnclampedTools).toBe(false)
+  })
+
+  test("--subagent-unclamped-tools and --no-subagent-unclamped-tools with last-flag-wins", () => {
+    const parse = (args: string[]) =>
+      parseCliOptions(args, NO_CFG, NO_ENV, NOOP_FORMATTER).subagentUnclampedTools
+    expect(parse(["--subagent-unclamped-tools"])).toBe(true)
+    expect(parse(["--no-subagent-unclamped-tools"])).toBe(false)
+    expect(parse(["--no-subagent-unclamped-tools", "--subagent-unclamped-tools"])).toBe(true)
+    expect(parse(["--subagent-unclamped-tools", "--no-subagent-unclamped-tools"])).toBe(false)
+  })
+
+  test("flag wins over env and config", () => {
+    expect(
+      parseCliOptions(
+        ["--subagent-unclamped-tools"],
+        { subagentUnclampedTools: false },
+        { MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS: "0" },
+        NOOP_FORMATTER,
+      ).subagentUnclampedTools,
+    ).toBe(true)
+    expect(
+      parseCliOptions(
+        ["--no-subagent-unclamped-tools"],
+        { subagentUnclampedTools: true },
+        { MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS: "1" },
+        NOOP_FORMATTER,
+      ).subagentUnclampedTools,
+    ).toBe(false)
+  })
+
+  test("env wins over config", () => {
+    expect(
+      parseCliOptions(
+        [],
+        { subagentUnclampedTools: false },
+        { MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS: "1" },
+        NOOP_FORMATTER,
+      ).subagentUnclampedTools,
+    ).toBe(true)
+    expect(
+      parseCliOptions(
+        [],
+        { subagentUnclampedTools: true },
+        { MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS: "0" },
+        NOOP_FORMATTER,
+      ).subagentUnclampedTools,
+    ).toBe(false)
+  })
+
+  test("config applies when no flag and no env", () => {
+    expect(
+      parseCliOptions([], { subagentUnclampedTools: true }, NO_ENV, NOOP_FORMATTER)
+        .subagentUnclampedTools,
+    ).toBe(true)
+    expect(
+      parseCliOptions([], { subagentUnclampedTools: false }, NO_ENV, NOOP_FORMATTER)
+        .subagentUnclampedTools,
+    ).toBe(false)
+  })
+
+  test("profile wins over env and config, including profile false beating env 1", () => {
+    expect(
+      parseCliOptions(
+        [],
+        { subagentUnclampedTools: false },
+        { MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS: "0" },
+        NOOP_FORMATTER,
+        {},
+        withProfile(true),
+      ).subagentUnclampedTools,
+    ).toBe(true)
+    expect(
+      parseCliOptions(
+        [],
+        { subagentUnclampedTools: true },
+        { MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS: "1" },
+        NOOP_FORMATTER,
+        {},
+        withProfile(false),
+      ).subagentUnclampedTools,
+    ).toBe(false)
+  })
+
+  test("CLI flag beats profile", () => {
+    expect(
+      parseCliOptions(
+        ["--no-subagent-unclamped-tools"],
+        { subagentUnclampedTools: true },
+        { MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS: "1" },
+        NOOP_FORMATTER,
+        {},
+        withProfile(true),
+      ).subagentUnclampedTools,
+    ).toBe(false)
+    expect(
+      parseCliOptions(
+        ["--subagent-unclamped-tools"],
+        { subagentUnclampedTools: false },
+        { MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS: "0" },
+        NOOP_FORMATTER,
+        {},
+        withProfile(false),
+      ).subagentUnclampedTools,
+    ).toBe(true)
+  })
+
+  test("older profile lacking subagentUnclampedTools falls back to env and config", () => {
+    expect(
+      parseCliOptions(
+        [],
+        { subagentUnclampedTools: false },
+        { MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS: "1" },
+        NOOP_FORMATTER,
+        {},
+        withProfile(undefined),
+      ).subagentUnclampedTools,
+    ).toBe(true)
+    expect(
+      parseCliOptions(
+        [],
+        { subagentUnclampedTools: true },
+        NO_ENV,
+        NOOP_FORMATTER,
+        {},
+        withProfile(undefined),
+      ).subagentUnclampedTools,
+    ).toBe(true)
+    expect(
+      parseCliOptions([], NO_CFG, NO_ENV, NOOP_FORMATTER, {}, withProfile(undefined))
+        .subagentUnclampedTools,
+    ).toBe(false)
+  })
+})

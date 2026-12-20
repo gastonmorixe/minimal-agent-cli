@@ -284,6 +284,13 @@ const VISIBLE_ENV: readonly BuiltinEnvSpec[] = [
     description: ["Default: off."],
   },
   {
+    name: "MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS",
+    set: "1",
+    flag: "subagent-unclamped-tools",
+    summary: "Let fresh roles use their own tool list beyond lead --tools",
+    description: ["Default: off. Set to 0 to clamp."],
+  },
+  {
     // Wildcard row. Not a real variable: it stands for the hidden
     // system-prompt entries below.
     name: "MINIMAL_AGENT_SYSTEM_*",
