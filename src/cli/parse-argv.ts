@@ -79,6 +79,18 @@ export interface CliOptions {
   readonly authType: "api-key" | "bearer" | "none" | "custom-header" | undefined
   readonly apiKey: string | undefined
   readonly authHeader: string | undefined
+  /**
+   * The delta proxy key (`--proxy-speedup-key`), sent as `X-Delta-Proxy-Key`.
+   * Set in proxy-speedup mode, or on a `generic-endpoint` run from the
+   * inherited `MINIMAL_AGENT_PROXY_KEY`. Never the provider credential.
+   */
+  readonly proxyKey: string | undefined
+  /**
+   * The upstream URL for the delta proxy (`--proxy-speedup-upstream`), sent
+   * as `X-Delta-Upstream`. Set in proxy-speedup mode, or on a
+   * `generic-endpoint` run from the inherited `MINIMAL_AGENT_PROXY_UPSTREAM`.
+   */
+  readonly proxyUpstream: string | undefined
   readonly providerModel: string | undefined
   readonly effortLevels: string[] | undefined
   readonly cliCredentialName: string | undefined
@@ -327,12 +339,14 @@ type ProxySpeedupFlag =
   | "--proxy-speedup-endpoint"
   | "--proxy-speedup-key"
   | "--proxy-speedup-surface"
+  | "--proxy-speedup-upstream"
 
 function isProxySpeedupFlag(flag: string): flag is ProxySpeedupFlag {
   return (
     flag === "--proxy-speedup-endpoint" ||
     flag === "--proxy-speedup-key" ||
-    flag === "--proxy-speedup-surface"
+    flag === "--proxy-speedup-surface" ||
+    flag === "--proxy-speedup-upstream"
   )
 }
 
@@ -432,6 +446,27 @@ export function parseCliOptions(
   const proxySpeedupSurface =
     proxySpeedup["--proxy-speedup-surface"] ??
     (env.MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE?.trim() || undefined)
+  const proxySpeedupUpstream =
+    proxySpeedup["--proxy-speedup-upstream"] ??
+    (env.MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM?.trim() || undefined)
+  // The proxy key and upstream go out as `X-Delta-Proxy-Key` and
+  // `X-Delta-Upstream`, never as provider auth. In proxy-speedup mode they come
+  // from the speedup flags. A sub-agent on `generic-endpoint` has no speedup
+  // flag, so it reads the internal env that the lead published (the same way
+  // as `MINIMAL_AGENT_API_KEY`). Any other provider does not get them.
+  const genericEndpointRun =
+    (selection["--provider"] ?? (env.MINIMAL_AGENT_PROVIDER?.trim() || undefined)) ===
+    "generic-endpoint"
+  const proxyKey = proxySpeedupActive
+    ? proxySpeedupKey
+    : genericEndpointRun
+      ? env.MINIMAL_AGENT_PROXY_KEY?.trim() || undefined
+      : undefined
+  const proxyUpstream = proxySpeedupActive
+    ? proxySpeedupUpstream
+    : genericEndpointRun
+      ? env.MINIMAL_AGENT_PROXY_UPSTREAM?.trim() || undefined
+      : undefined
 
   const provider = proxySpeedupActive ? "generic-endpoint" : selection["--provider"]
   const endpoint = proxySpeedupActive
@@ -444,24 +479,20 @@ export function parseCliOptions(
       env.MINIMAL_AGENT_FORMAT ??
       env.MINIMAL_AGENT_SURFACE ??
       userConfig.format)
+  // The provider credential uses the same sources in proxy-speedup mode. The
+  // proxy forwards the provider auth header to the upstream unchanged.
   const authTypeRaw =
     readFlagValue("--auth-type") ?? env.MINIMAL_AGENT_AUTH_TYPE ?? userConfig.authType
-  const authType = proxySpeedupActive
-    ? proxySpeedupKey !== undefined
-      ? "bearer"
-      : "none"
-    : authTypeRaw === "api-key" ||
-        authTypeRaw === "bearer" ||
-        authTypeRaw === "none" ||
-        authTypeRaw === "custom-header"
+  const authType =
+    authTypeRaw === "api-key" ||
+    authTypeRaw === "bearer" ||
+    authTypeRaw === "none" ||
+    authTypeRaw === "custom-header"
       ? authTypeRaw
       : undefined
-  const apiKey = proxySpeedupActive
-    ? proxySpeedupKey
-    : (readFlagValue("--api-key") ?? env.MINIMAL_AGENT_API_KEY ?? userConfig.apiKey)
-  const authHeader = proxySpeedupActive
-    ? undefined
-    : (readFlagValue("--auth-header") ?? env.MINIMAL_AGENT_AUTH_HEADER ?? userConfig.authHeader)
+  const apiKey = readFlagValue("--api-key") ?? env.MINIMAL_AGENT_API_KEY ?? userConfig.apiKey
+  const authHeader =
+    readFlagValue("--auth-header") ?? env.MINIMAL_AGENT_AUTH_HEADER ?? userConfig.authHeader
   const providerModel = proxySpeedupActive
     ? (readFlagValue("--provider-model") ?? env.MINIMAL_AGENT_PROVIDER_MODEL)
     : (readFlagValue("--provider-model") ??
@@ -649,6 +680,8 @@ export function parseCliOptions(
     authType,
     apiKey,
     authHeader,
+    proxyKey,
+    proxyUpstream,
     providerModel,
     effortLevels,
     cliCredentialName,

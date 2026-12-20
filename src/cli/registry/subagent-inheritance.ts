@@ -68,9 +68,12 @@ export const SUBAGENT_INHERITANCE: Readonly<Record<string, SubagentInheritEntry>
   "effort-levels": UNREVIEWED,
   "proxy-speedup-endpoint": no("sets MINIMAL_AGENT_ENDPOINT, inherited through process.env"),
   "proxy-speedup-key": no(
-    "secret, never written to the startup profile. Sets MINIMAL_AGENT_API_KEY in process.env when active",
+    "secret, never written to the startup profile. Sets MINIMAL_AGENT_PROXY_KEY in process.env when active. A generic-endpoint worker reads it from process.env",
   ),
   "proxy-speedup-surface": no("sets MINIMAL_AGENT_FORMAT, inherited through process.env"),
+  "proxy-speedup-upstream": no(
+    "sets MINIMAL_AGENT_PROXY_UPSTREAM. A generic-endpoint worker reads it from process.env",
+  ),
   // Output and I/O.
   prompt: ONE_SHOT,
   "output-format": ONE_SHOT,

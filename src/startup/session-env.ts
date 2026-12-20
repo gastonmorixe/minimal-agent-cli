@@ -16,6 +16,8 @@ export interface SessionEnvValues {
   readonly authType?: string | undefined
   readonly apiKey?: string | undefined
   readonly authHeader?: string | undefined
+  readonly proxyKey?: string | undefined
+  readonly proxyUpstream?: string | undefined
   readonly providerModel?: string | undefined
   readonly effortLevels?: readonly string[] | undefined
   readonly sessionId: string
@@ -23,6 +25,18 @@ export interface SessionEnvValues {
   readonly version: string
   readonly agentName?: string | undefined
   readonly subagentUnclampedTools?: boolean | undefined
+}
+
+/**
+ * Set `env[name]` to a non-empty value, else delete it. A stale value from an
+ * earlier run must not reach the plugin.
+ */
+export function setOrDelete(env: NodeJS.ProcessEnv, name: string, value: string | undefined): void {
+  if (value) {
+    env[name] = value
+  } else {
+    delete env[name]
+  }
 }
 
 /**
@@ -55,6 +69,8 @@ export function publishSessionEnv(env: NodeJS.ProcessEnv, v: SessionEnvValues): 
     } else {
       delete env.MINIMAL_AGENT_AUTH_HEADER
     }
+    setOrDelete(env, "MINIMAL_AGENT_PROXY_KEY", v.proxyKey)
+    setOrDelete(env, "MINIMAL_AGENT_PROXY_UPSTREAM", v.proxyUpstream)
     if (v.providerModel) env.MINIMAL_AGENT_PROVIDER_MODEL = v.providerModel
     if (v.effortLevels && v.effortLevels.length > 0) {
       env.MINIMAL_AGENT_EFFORT_LEVELS = v.effortLevels.join(",")

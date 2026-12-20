@@ -112,7 +112,7 @@ Useful flags:
 - **Dry run:** `--dry-run` prints the model request as JSON and does not send it
 - **Debug logging:** `--debug`
 - **Skip quota check:** `--skip-quota`
-- **Delta proxy:** `--proxy-speedup-endpoint <url>`, `--proxy-speedup-key <key>`, `--proxy-speedup-surface <id>` (see "Delta proxy")
+- **Delta proxy:** `--proxy-speedup-endpoint <url>`, `--proxy-speedup-key <key>`, `--proxy-speedup-upstream <url>`, `--proxy-speedup-surface <id>` (see "Delta proxy")
 
 ### First run
 
@@ -243,22 +243,30 @@ talk to a plain HTTP/1.1 server). See
 
 ## Delta proxy
 
-To route chat traffic through a [delta proxy](https://github.com/gastonmorixe/minimal-agent-delta-proxy), pass `--proxy-speedup-endpoint`. The CLI then uses the `generic-endpoint` provider with the `openai-chat-delta` surface. The key is isolated from `--api-key` and the other generic-endpoint settings.
+To route chat traffic through a [delta proxy](https://github.com/gastonmorixe/minimal-agent-delta-proxy), pass `--proxy-speedup-endpoint`. The CLI then uses the `generic-endpoint` provider with the `openai-chat-delta` surface.
 
 ```sh
 minimal-agent \
-  --proxy-speedup-endpoint https://delta-proxy.example.com \
+  --proxy-speedup-endpoint https://delta-proxy.example.com/v1 \
   --proxy-speedup-key "$DELTA_PROXY_KEY" \
+  --proxy-speedup-upstream https://api.openai.com/v1 \
+  --api-key "$OPENAI_API_KEY" \
   --model gpt-4o
 ```
 
 | Flag | Env var | Default | Meaning |
 | --- | --- | --- | --- |
 | `--proxy-speedup-endpoint <url>` | `MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT` | none (necessary to activate) | Delta proxy endpoint URL. |
-| `--proxy-speedup-key <key>` | `MINIMAL_AGENT_PROXY_SPEEDUP_KEY` | unset (`authType: "none"`) | Delta proxy API key or bearer token. |
+| `--proxy-speedup-key <key>` | `MINIMAL_AGENT_PROXY_SPEEDUP_KEY` | unset (no header) | Delta proxy key, sent as `X-Delta-Proxy-Key`. |
+| `--proxy-speedup-upstream <url>` | `MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM` | unset (the proxy default) | Provider endpoint, sent as `X-Delta-Upstream`. A base URL or a full `.../chat/completions` URL. |
 | `--proxy-speedup-surface <id>` | `MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE` | `openai-chat-delta` | Wire surface id override. |
 
-An explicit `--provider` turns off the env-only form. See [`docs/proxy-speedup.md`](docs/proxy-speedup.md) for the full resolution rules.
+The request has two separate credentials:
+
+1. The proxy key goes only in `X-Delta-Proxy-Key`. It never goes in `Authorization`.
+2. The provider key comes from the normal sources (`--api-key`, `MINIMAL_AGENT_API_KEY`, `apiKey` in the config file) with the normal `--auth-type` and `--auth-header` settings. It goes in the provider header (`Authorization: Bearer <key>` by default). The proxy forwards it to the upstream unchanged.
+
+The proxy never forwards an `x-delta-*` header. An explicit `--provider` turns off the env-only form. See [`docs/proxy-speedup.md`](docs/proxy-speedup.md) for the full resolution rules.
 
 ## Config
 
@@ -396,7 +404,8 @@ Common environment variables:
 - **`MINIMAL_AGENT_DISABLE_CRON=1`:** Disable the schedule plugin (heartbeat inert, cron tools refuse).
 - **`MINIMAL_AGENT_CRON_DIR`:** Relocate the schedule store (default `~/.minimal-agent/sessions`).
 - **`MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT`:** Delta proxy endpoint URL (same as `--proxy-speedup-endpoint`).
-- **`MINIMAL_AGENT_PROXY_SPEEDUP_KEY`:** Delta proxy API key or bearer token (same as `--proxy-speedup-key`).
+- **`MINIMAL_AGENT_PROXY_SPEEDUP_KEY`:** Delta proxy key, sent as `X-Delta-Proxy-Key` (same as `--proxy-speedup-key`).
+- **`MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM`:** Delta proxy upstream URL, sent as `X-Delta-Upstream` (same as `--proxy-speedup-upstream`).
 - **`MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE`:** Delta proxy wire surface id (same as `--proxy-speedup-surface`).
 
 `minimal-agent --help` prints more. A plugin can read variables that are not

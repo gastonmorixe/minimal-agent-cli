@@ -31,6 +31,7 @@ import { errorText } from "./core-text.ts"
 import { credentialError, selectionError, unknownTargetError } from "./provider-startup-error.ts"
 import { resolveBootModel, resolveSingleStoredProviderBootModel } from "./resolve-boot-model.ts"
 import { resolveCredentialName } from "./resolve-credential-name.ts"
+import { setOrDelete } from "./session-env.ts"
 
 /**
  * Map a typed credential ref (stored name, email, account id) to the stored
@@ -70,6 +71,8 @@ export interface ResolveStartupProviderStateInput {
       | "authType"
       | "apiKey"
       | "authHeader"
+      | "proxyKey"
+      | "proxyUpstream"
       | "providerModel"
       | "effortLevels"
       | "cliCredentialName"
@@ -226,6 +229,9 @@ function publishGenericEndpointEnv(opts: ResolveStartupProviderStateInput["opts"
   } else {
     delete process.env.MINIMAL_AGENT_AUTH_HEADER
   }
+  // The plugin sends these as `X-Delta-Proxy-Key` and `X-Delta-Upstream`.
+  setOrDelete(process.env, "MINIMAL_AGENT_PROXY_KEY", opts.proxyKey)
+  setOrDelete(process.env, "MINIMAL_AGENT_PROXY_UPSTREAM", opts.proxyUpstream)
   if (opts.providerModel) process.env.MINIMAL_AGENT_PROVIDER_MODEL = opts.providerModel
   if (opts.effortLevels && opts.effortLevels.length > 0) {
     process.env.MINIMAL_AGENT_EFFORT_LEVELS = opts.effortLevels.join(",")

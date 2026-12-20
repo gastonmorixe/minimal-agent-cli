@@ -137,7 +137,12 @@ const VISIBLE_ENV: readonly BuiltinEnvSpec[] = [
   {
     name: "MINIMAL_AGENT_PROXY_SPEEDUP_KEY",
     flag: "proxy-speedup-key",
-    summary: "Delta proxy API key or bearer token",
+    summary: "Delta proxy key, sent as X-Delta-Proxy-Key",
+  },
+  {
+    name: "MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM",
+    flag: "proxy-speedup-upstream",
+    summary: "Delta proxy upstream URL, sent as X-Delta-Upstream",
   },
   {
     name: "MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE",

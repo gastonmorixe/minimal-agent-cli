@@ -91,7 +91,7 @@ describe("proxy speedup flags", () => {
     expect(opts.format).toBe("custom-delta-surface")
   })
 
-  test("--proxy-speedup-key isolates auth from --api-key, env, and userConfig (H1)", () => {
+  test("the proxy key and the provider key stay apart (H1)", () => {
     const env = {
       MINIMAL_AGENT_API_KEY: "sk-env-generic",
       MINIMAL_AGENT_AUTH_TYPE: "custom-header",
@@ -103,7 +103,9 @@ describe("proxy speedup flags", () => {
       authHeader: "X-Cfg-Key",
     } as const
 
-    const withSpeedupKey = parseCliOptions(
+    // The CLI flags win for the provider credential. The proxy key goes only
+    // to `proxyKey` (the `X-Delta-Proxy-Key` header).
+    const withBoth = parseCliOptions(
       normalizeArgs([
         "--proxy-speedup-endpoint",
         "https://delta.example.com/v1",
@@ -120,34 +122,172 @@ describe("proxy speedup flags", () => {
       env,
       NOOP_FORMATTER,
     )
-    expect(withSpeedupKey.apiKey).toBe("sk-delta-secret")
-    expect(withSpeedupKey.authType).toBe("bearer")
-    expect(withSpeedupKey.authHeader).toBeUndefined()
+    expect(withBoth.proxyKey).toBe("sk-delta-secret")
+    expect(withBoth.apiKey).toBe("sk-cli-generic")
+    expect(withBoth.authType).toBe("custom-header")
+    expect(withBoth.authHeader).toBe("X-Cli-Key")
 
+    // No proxy key: the provider credential still comes from the normal sources.
     const withoutSpeedupKey = parseCliOptions(
       normalizeArgs(["--proxy-speedup-endpoint", "https://delta.example.com/v1"]),
       { apiKey: "sk-cfg-generic", authType: "api-key", authHeader: "X-Cfg-Key" },
-      env,
+      NO_ENV,
       NOOP_FORMATTER,
     )
-    expect(withoutSpeedupKey.apiKey).toBeUndefined()
-    expect(withoutSpeedupKey.authType).toBe("none")
-    expect(withoutSpeedupKey.authHeader).toBeUndefined()
+    expect(withoutSpeedupKey.proxyKey).toBeUndefined()
+    expect(withoutSpeedupKey.apiKey).toBe("sk-cfg-generic")
+    expect(withoutSpeedupKey.authType).toBe("api-key")
+    expect(withoutSpeedupKey.authHeader).toBe("X-Cfg-Key")
 
-    const cfgCustomHeader = parseCliOptions(
+    // Only a proxy key: no provider credential, and the proxy key never
+    // becomes the provider key.
+    const onlyProxyKey = parseCliOptions(
       normalizeArgs([
         "--proxy-speedup-endpoint",
         "https://delta.example.com/v1",
         "--proxy-speedup-key",
         "sk-delta-secret",
       ]),
-      { authType: "custom-header", authHeader: "X-Other" },
+      NO_CFG,
       NO_ENV,
       NOOP_FORMATTER,
     )
-    expect(cfgCustomHeader.apiKey).toBe("sk-delta-secret")
-    expect(cfgCustomHeader.authType).toBe("bearer")
-    expect(cfgCustomHeader.authHeader).toBeUndefined()
+    expect(onlyProxyKey.proxyKey).toBe("sk-delta-secret")
+    expect(onlyProxyKey.apiKey).toBeUndefined()
+    expect(onlyProxyKey.authType).toBeUndefined()
+    expect(onlyProxyKey.authHeader).toBeUndefined()
+
+    // The provider key never becomes the proxy key.
+    const onlyProviderKey = parseCliOptions(
+      normalizeArgs([
+        "--proxy-speedup-endpoint",
+        "https://delta.example.com/v1",
+        "--api-key",
+        "sk-provider",
+      ]),
+      NO_CFG,
+      NO_ENV,
+      NOOP_FORMATTER,
+    )
+    expect(onlyProviderKey.apiKey).toBe("sk-provider")
+    expect(onlyProviderKey.proxyKey).toBeUndefined()
+  })
+
+  test("--proxy-speedup-upstream and its env var set the upstream URL", () => {
+    const fromFlag = parseCliOptions(
+      normalizeArgs([
+        "--proxy-speedup-endpoint",
+        "https://delta.example.com/v1",
+        "--proxy-speedup-upstream",
+        "https://api.example.com/v1",
+      ]),
+      NO_CFG,
+      { MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM: "https://env-up.example.com/v1" },
+      NOOP_FORMATTER,
+    )
+    expect(fromFlag.proxyUpstream).toBe("https://api.example.com/v1")
+
+    const fromEnv = parseCliOptions(
+      normalizeArgs(["--proxy-speedup-endpoint", "https://delta.example.com/v1"]),
+      NO_CFG,
+      { MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM: " https://env-up.example.com/v1 " },
+      NOOP_FORMATTER,
+    )
+    expect(fromEnv.proxyUpstream).toBe("https://env-up.example.com/v1")
+
+    const absent = parseCliOptions(
+      normalizeArgs(["--proxy-speedup-endpoint", "https://delta.example.com/v1"]),
+      NO_CFG,
+      NO_ENV,
+      NOOP_FORMATTER,
+    )
+    expect(absent.proxyUpstream).toBeUndefined()
+
+    // Not in proxy-speedup mode: the proxy values are not set.
+    const inactive = parseCliOptions(
+      normalizeArgs(["--provider", "anthropic", "--model", "claude-opus-4-6"]),
+      NO_CFG,
+      {
+        MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT: "https://env-delta.example.com/v1",
+        MINIMAL_AGENT_PROXY_SPEEDUP_KEY: "sk-env-delta",
+        MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM: "https://env-up.example.com/v1",
+      },
+      NOOP_FORMATTER,
+    )
+    expect(inactive.proxyKey).toBeUndefined()
+    expect(inactive.proxyUpstream).toBeUndefined()
+  })
+
+  test("a generic-endpoint sub-agent keeps the inherited proxy key and upstream", () => {
+    // A worker gets `--provider generic-endpoint` and the internal env that
+    // the lead published. It has no proxy-speedup flag.
+    const inheritedEnv = {
+      MINIMAL_AGENT_PROXY_KEY: "delta-secret",
+      MINIMAL_AGENT_PROXY_UPSTREAM: "https://up.example.com/v1",
+      MINIMAL_AGENT_API_KEY: "sk-provider",
+      MINIMAL_AGENT_ENDPOINT: "https://delta.example.com/v1",
+      MINIMAL_AGENT_FORMAT: "openai-chat-delta",
+    }
+    const child = parseCliOptions(
+      normalizeArgs(["--provider", "generic-endpoint", "--model", "m1"]),
+      NO_CFG,
+      inheritedEnv,
+      NOOP_FORMATTER,
+    )
+    expect(child.proxyKey).toBe("delta-secret")
+    expect(child.proxyUpstream).toBe("https://up.example.com/v1")
+    expect(child.apiKey).toBe("sk-provider")
+
+    const childEnv: NodeJS.ProcessEnv = { ...inheritedEnv }
+    publishSessionEnv(childEnv, {
+      model: "m1",
+      providerId: "generic-endpoint",
+      endpoint: child.endpoint,
+      format: child.format,
+      authType: child.authType,
+      apiKey: child.apiKey,
+      authHeader: child.authHeader,
+      proxyKey: child.proxyKey,
+      proxyUpstream: child.proxyUpstream,
+      sessionId: "sid-child",
+      pid: 123,
+      version: "0.1.0",
+    })
+    expect(childEnv.MINIMAL_AGENT_PROXY_KEY).toBe("delta-secret")
+    expect(childEnv.MINIMAL_AGENT_PROXY_UPSTREAM).toBe("https://up.example.com/v1")
+
+    // A worker with no --model gets no --provider flag, only the provider env.
+    const envOnly = parseCliOptions(
+      normalizeArgs([]),
+      NO_CFG,
+      { ...inheritedEnv, MINIMAL_AGENT_PROVIDER: "generic-endpoint" },
+      NOOP_FORMATTER,
+    )
+    expect(envOnly.proxyKey).toBe("delta-secret")
+    expect(envOnly.proxyUpstream).toBe("https://up.example.com/v1")
+  })
+
+  test("a sub-agent on another provider does not read the inherited proxy key", () => {
+    const other = parseCliOptions(
+      normalizeArgs(["--provider", "anthropic", "--model", "claude-opus-4-6"]),
+      NO_CFG,
+      {
+        MINIMAL_AGENT_PROXY_KEY: "delta-secret",
+        MINIMAL_AGENT_PROXY_UPSTREAM: "https://up.example.com/v1",
+      },
+      NOOP_FORMATTER,
+    )
+    expect(other.proxyKey).toBeUndefined()
+    expect(other.proxyUpstream).toBeUndefined()
+
+    // The scrub list blanks the provider env to "": no generic-endpoint run.
+    const blanked = parseCliOptions(
+      normalizeArgs([]),
+      NO_CFG,
+      { MINIMAL_AGENT_PROVIDER: "", MINIMAL_AGENT_PROXY_KEY: "delta-secret" },
+      NOOP_FORMATTER,
+    )
+    expect(blanked.proxyKey).toBeUndefined()
   })
 
   test("MINIMAL_AGENT_PROXY_SPEEDUP_* env vars resolve endpoint, key, surface, and provider (H2)", () => {
@@ -173,9 +313,11 @@ describe("proxy speedup flags", () => {
     expect(fromEnv.provider).toBe("generic-endpoint")
     expect(fromEnv.endpoint).toBe("https://env-delta.example.com/v1")
     expect(fromEnv.format).toBe("env-delta-surface")
-    expect(fromEnv.authType).toBe("bearer")
-    expect(fromEnv.apiKey).toBe("sk-env-delta")
-    expect(fromEnv.authHeader).toBeUndefined()
+    expect(fromEnv.proxyKey).toBe("sk-env-delta")
+    // The provider credential uses the normal generic-endpoint sources.
+    expect(fromEnv.authType).toBe("api-key")
+    expect(fromEnv.apiKey).toBe("sk-generic")
+    expect(fromEnv.authHeader).toBe("X-Generic")
     expect(fromEnv.providerModel).toBeUndefined()
     expect(fromEnv.effortLevels).toBeUndefined()
 
@@ -233,18 +375,23 @@ describe("proxy speedup flags", () => {
       "--proxy-speedup-endpoint=https://eq.example.com/v1",
       "--proxy-speedup-key=sk-eq",
       "--proxy-speedup-surface=eq-surface",
+      "--proxy-speedup-upstream=https://up.example.com/v1",
       "--model=m1",
     ]
     const direct = parseCliOptions(rawArgs, NO_CFG, NO_ENV, NOOP_FORMATTER)
     expect(direct.provider).toBe("generic-endpoint")
     expect(direct.endpoint).toBe("https://eq.example.com/v1")
-    expect(direct.apiKey).toBe("sk-eq")
+    expect(direct.proxyKey).toBe("sk-eq")
+    expect(direct.apiKey).toBeUndefined()
+    expect(direct.proxyUpstream).toBe("https://up.example.com/v1")
     expect(direct.format).toBe("eq-surface")
 
     const normalized = parseCliOptions(normalizeArgs(rawArgs), NO_CFG, NO_ENV, NOOP_FORMATTER)
     expect(normalized.provider).toBe("generic-endpoint")
     expect(normalized.endpoint).toBe("https://eq.example.com/v1")
-    expect(normalized.apiKey).toBe("sk-eq")
+    expect(normalized.proxyKey).toBe("sk-eq")
+    expect(normalized.apiKey).toBeUndefined()
+    expect(normalized.proxyUpstream).toBe("https://up.example.com/v1")
     expect(normalized.format).toBe("eq-surface")
     expect(normalized.model).toBe("m1")
   })
@@ -271,9 +418,15 @@ describe("proxy speedup flags", () => {
         "sk-delta",
         "--proxy-speedup-surface",
         "openai-chat-delta",
+        "--proxy-speedup-upstream",
+        "https://up.example.com/v1",
         "hello world",
       ]),
     ).toEqual({ kind: "literal", text: "hello world" })
+
+    expect(prompt(["--proxy-speedup-upstream", "https://up.example.com/v1"])).toEqual({
+      kind: "none",
+    })
 
     expect(
       prompt(["--proxy-speedup-endpoint=https://delta.example.com/v1", "hello from eq"]),
@@ -297,7 +450,11 @@ describe("proxy speedup flags", () => {
     const parse = (raw: string[]) =>
       parseCliOptions(normalizeArgs(raw), NO_CFG, NO_ENV, NOOP_FORMATTER)
 
-    for (const flag of ["--proxy-speedup-endpoint", "--proxy-speedup-surface"]) {
+    for (const flag of [
+      "--proxy-speedup-endpoint",
+      "--proxy-speedup-surface",
+      "--proxy-speedup-upstream",
+    ]) {
       for (const bad of [
         [flag],
         [flag, "   "],
@@ -336,15 +493,15 @@ describe("proxy speedup flags", () => {
       NO_ENV,
       NOOP_FORMATTER,
     )
-    expect(directDashKey.apiKey).toBe("-dash-secret")
-    expect(directDashKey.authType).toBe("bearer")
+    expect(directDashKey.proxyKey).toBe("-dash-secret")
+    expect(directDashKey.apiKey).toBeUndefined()
 
     const normDashKey = parse([
       "--proxy-speedup-endpoint=https://delta.example.com/v1",
       "--proxy-speedup-key=-dash-secret",
     ])
-    expect(normDashKey.apiKey).toBe("-dash-secret")
-    expect(normDashKey.authType).toBe("bearer")
+    expect(normDashKey.proxyKey).toBe("-dash-secret")
+    expect(normDashKey.apiKey).toBeUndefined()
   })
 
   test("prompt values, --, and --host-mode args are not parsed as proxy speedup flags (M1)", () => {
@@ -473,12 +630,16 @@ describe("proxy speedup flags", () => {
       authType: "bearer",
       apiKey: "sk-secret",
       authHeader: "X-Key",
+      proxyKey: "delta-secret",
+      proxyUpstream: "https://up.example.com/v1",
       providerModel: "upstream-m",
       effortLevels: ["low", "high"],
       sessionId: "sid-2",
       pid: 123,
       version: "0.1.0",
     })
+    expect(genericEnv.MINIMAL_AGENT_PROXY_KEY).toBe("delta-secret")
+    expect(genericEnv.MINIMAL_AGENT_PROXY_UPSTREAM).toBe("https://up.example.com/v1")
     expect(genericEnv.MINIMAL_AGENT_PROVIDER).toBe("generic-endpoint")
     expect(genericEnv.MINIMAL_AGENT_ENDPOINT).toBe("https://delta.example.com/v1")
     expect(genericEnv.MINIMAL_AGENT_FORMAT).toBe("openai-chat-delta")
@@ -491,6 +652,8 @@ describe("proxy speedup flags", () => {
     const staleEnv: NodeJS.ProcessEnv = {
       MINIMAL_AGENT_API_KEY: "sk-stale",
       MINIMAL_AGENT_AUTH_HEADER: "X-Stale",
+      MINIMAL_AGENT_PROXY_KEY: "stale-proxy",
+      MINIMAL_AGENT_PROXY_UPSTREAM: "https://stale.example.com",
     }
     publishSessionEnv(staleEnv, {
       model: "deepseek-v4.1-flash-1214-uncensored",
@@ -505,5 +668,7 @@ describe("proxy speedup flags", () => {
     expect(staleEnv.MINIMAL_AGENT_AUTH_TYPE).toBe("none")
     expect(staleEnv.MINIMAL_AGENT_API_KEY).toBeUndefined()
     expect(staleEnv.MINIMAL_AGENT_AUTH_HEADER).toBeUndefined()
+    expect(staleEnv.MINIMAL_AGENT_PROXY_KEY).toBeUndefined()
+    expect(staleEnv.MINIMAL_AGENT_PROXY_UPSTREAM).toBeUndefined()
   })
 })

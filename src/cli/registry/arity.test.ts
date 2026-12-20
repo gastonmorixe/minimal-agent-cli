@@ -266,6 +266,7 @@ const PROXY_SPEEDUP_WITH_VALUES: Readonly<Record<string, string>> = {
   "--proxy-speedup-endpoint": "endpoint: required <url>",
   "--proxy-speedup-key": "endpoint: required <key>",
   "--proxy-speedup-surface": "endpoint: required <id>",
+  "--proxy-speedup-upstream": "endpoint: required <url>",
 }
 
 /** Intended addition: the `-V` short form of `--version` (plan 2.1). */
