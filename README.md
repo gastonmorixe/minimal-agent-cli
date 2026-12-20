@@ -112,6 +112,7 @@ Useful flags:
 - **Dry run:** `--dry-run` prints the model request as JSON and does not send it
 - **Debug logging:** `--debug`
 - **Skip quota check:** `--skip-quota`
+- **Delta proxy:** `--proxy-speedup-endpoint <url>`, `--proxy-speedup-key <key>`, `--proxy-speedup-surface <id>` (see "Delta proxy")
 
 ### First run
 
@@ -229,16 +230,35 @@ minimal-agent --provider generic-endpoint \
   --auth-type api-key --api-key "$MY_KEY"
 ```
 
-`--format` accepts any registered wire surface (today: `openai-chat-completions`).
+`--format` accepts any registered wire surface (today: `openai-chat-completions` and `openai-chat-delta`).
 `--auth-type` is `api-key` / `bearer` / `none` / `custom-header` (pair the last
 with `--auth-header`). `--provider-model` overrides the wire model id, and
 `--effort-levels "low,medium,high"` lets `--effort` pass through for a reasoning
 backend. `MINIMAL_AGENT_TOKENIZER` sets the tokenizer family for the token
-estimate (for example `qwen` or `llama3`; see the generic-endpoint plugin
+estimate (for example `qwen` or `llama3`. See the generic-endpoint plugin
 README). An unknown name stops the start with an error. Every flag has a `MINIMAL_AGENT_*` env and config equivalent. A plaintext
 `http://` endpoint is auto-routed to HTTP/1.1 (the default HTTP/2 transport can't
 talk to a plain HTTP/1.1 server). See
 [`docs/2026-07-09-generic-endpoint-and-surface-codecs.md`](https://github.com/gastonmorixe/minimal-agent-core/blob/main/docs/2026-07-09-generic-endpoint-and-surface-codecs.md).
+
+## Delta proxy
+
+To route chat traffic through a [delta proxy](https://github.com/gastonmorixe/minimal-agent-delta-proxy), pass `--proxy-speedup-endpoint`. The CLI then uses the `generic-endpoint` provider with the `openai-chat-delta` surface. The key is isolated from `--api-key` and the other generic-endpoint settings.
+
+```sh
+minimal-agent \
+  --proxy-speedup-endpoint https://delta-proxy.example.com \
+  --proxy-speedup-key "$DELTA_PROXY_KEY" \
+  --model gpt-4o
+```
+
+| Flag | Env var | Default | Meaning |
+| --- | --- | --- | --- |
+| `--proxy-speedup-endpoint <url>` | `MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT` | none (necessary to activate) | Delta proxy endpoint URL. |
+| `--proxy-speedup-key <key>` | `MINIMAL_AGENT_PROXY_SPEEDUP_KEY` | unset (`authType: "none"`) | Delta proxy API key or bearer token. |
+| `--proxy-speedup-surface <id>` | `MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE` | `openai-chat-delta` | Wire surface id override. |
+
+An explicit `--provider` turns off the env-only form. See [`docs/proxy-speedup.md`](docs/proxy-speedup.md) for the full resolution rules.
 
 ## Config
 
@@ -337,11 +357,11 @@ the BSDs, illumos, AIX), and `windows`.
 
 A plugin-level whitelist gates the whole package (tools, modes, hooks, prompt).
 A tool-level whitelist gates just that tool and is ANDed with the plugin's. The
-host detects the platform from `process.platform`; override it for a run with
+host detects the platform from `process.platform`. Override it for a run with
 `--platform <macos|linux|windows|all>` or `MINIMAL_AGENT_PLATFORM` (CLI > env >
 detected). `all` (also `any`/`*`) bypasses gating entirely. Platform gating is a
 hard capability constraint, so unlike `--enable-plugin` it is not overridden by a
-force-enable; name the right platform or use `all`.
+force-enable. Name the right platform or use `all`.
 
 ## Environment
 
@@ -375,6 +395,9 @@ Common environment variables:
 - **`MINIMAL_AGENT_GITHUB_TOKEN`:** Token for cloning a private plugins repo (falls back to `GITHUB_TOKEN` / `GH_TOKEN` / `gh auth token`).
 - **`MINIMAL_AGENT_DISABLE_CRON=1`:** Disable the schedule plugin (heartbeat inert, cron tools refuse).
 - **`MINIMAL_AGENT_CRON_DIR`:** Relocate the schedule store (default `~/.minimal-agent/sessions`).
+- **`MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT`:** Delta proxy endpoint URL (same as `--proxy-speedup-endpoint`).
+- **`MINIMAL_AGENT_PROXY_SPEEDUP_KEY`:** Delta proxy API key or bearer token (same as `--proxy-speedup-key`).
+- **`MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE`:** Delta proxy wire surface id (same as `--proxy-speedup-surface`).
 
 `minimal-agent --help` prints more. A plugin can read variables that are not
 in that list: the README of the plugin has them.
@@ -503,7 +526,7 @@ instead of the 80-character previews.
 Each part shows a faint size label, for example `1.2 kB · ~310 tok`: the
 UTF-8 bytes of the text that goes on the wire for that part, and an
 approximate token count from the provider estimator of the model (the
-provider plugin sets it; the CLI reads it with
+provider plugin sets it. The CLI reads it with
 `@minimal-agent/core/host/token-estimate`). A model with no estimator shows
 the bytes only, for example `1.2 kB`. This applies to header and body
 rows (key + value), tools (name + description + JSON of `input_schema`),
@@ -523,7 +546,7 @@ Before `tools`, the dump shows two more sections. `headers` gives the final
 HTTP request headers (names lowercase and sorted). `body` gives the other
 fields of the wire body, for example `tool_choice`, `temperature`,
 `metadata` or `context_management`. Core masks each secret before the CLI
-gets it (`Bearer …abcd`, `<redacted:N chars>`); the REPL draws a masked
+gets it (`Bearer …abcd`, `<redacted:N chars>`). The REPL draws a masked
 value dim and italic. The default form gives one aligned `key value` row per
 entry. With `--verbose`, the values are full, and an object value shows as
 indented JSON behind a `┆` gutter.
