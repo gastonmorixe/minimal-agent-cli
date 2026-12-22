@@ -21,6 +21,8 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Changed
 
+- Pin core to `9bde081` to restore child process launches after a Bun upgrade.
+
 - 2026-12-06 `a6db8c1`: **One wall-aligned frame clock for all live
   clocks** (`src/ui/frame-clock.ts`, `src/editor/live-batch.ts`). Live
   clocks skipped or repeated a second, because each slot re-armed its timer
