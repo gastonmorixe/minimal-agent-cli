@@ -608,6 +608,8 @@ describe("proxy speedup flags", () => {
       authHeader: "X-Key",
       providerModel: "upstream-m",
       effortLevels: ["low", "high"],
+      contextWindow: 794_624,
+      maxOutputTokens: 32_768,
       sessionId: "sid-1",
       pid: 123,
       version: "0.1.0",
@@ -620,6 +622,8 @@ describe("proxy speedup flags", () => {
     expect(nonGenericEnv.MINIMAL_AGENT_AUTH_HEADER).toBeUndefined()
     expect(nonGenericEnv.MINIMAL_AGENT_PROVIDER_MODEL).toBeUndefined()
     expect(nonGenericEnv.MINIMAL_AGENT_EFFORT_LEVELS).toBeUndefined()
+    expect(nonGenericEnv.MINIMAL_AGENT_CONTEXT_WINDOW).toBeUndefined()
+    expect(nonGenericEnv.MINIMAL_AGENT_MAX_OUTPUT_TOKENS).toBeUndefined()
 
     const genericEnv: NodeJS.ProcessEnv = {}
     publishSessionEnv(genericEnv, {
@@ -634,6 +638,8 @@ describe("proxy speedup flags", () => {
       proxyUpstream: "https://up.example.com/v1",
       providerModel: "upstream-m",
       effortLevels: ["low", "high"],
+      contextWindow: 794_624,
+      maxOutputTokens: 32_768,
       sessionId: "sid-2",
       pid: 123,
       version: "0.1.0",
@@ -648,6 +654,8 @@ describe("proxy speedup flags", () => {
     expect(genericEnv.MINIMAL_AGENT_AUTH_HEADER).toBe("X-Key")
     expect(genericEnv.MINIMAL_AGENT_PROVIDER_MODEL).toBe("upstream-m")
     expect(genericEnv.MINIMAL_AGENT_EFFORT_LEVELS).toBe("low,high")
+    expect(genericEnv.MINIMAL_AGENT_CONTEXT_WINDOW).toBe("794624")
+    expect(genericEnv.MINIMAL_AGENT_MAX_OUTPUT_TOKENS).toBe("32768")
 
     const staleEnv: NodeJS.ProcessEnv = {
       MINIMAL_AGENT_API_KEY: "sk-stale",

@@ -76,6 +76,11 @@ exports[`root help snapshot COLUMNS=80, NO_COLOR=1: wrapped to 80, no color 1`] 
       --effort-levels <levels>        Generic endpoint effort ladder,
                                       comma-separated (env:
                                       MINIMAL_AGENT_EFFORT_LEVELS)
+      --context-window <tokens>       Generic endpoint context window in tokens
+                                      (env: MINIMAL_AGENT_CONTEXT_WINDOW)
+      --max-output-tokens <tokens>    Generic endpoint max output tokens per
+                                      response (env:
+                                      MINIMAL_AGENT_MAX_OUTPUT_TOKENS)
       --proxy-speedup-endpoint <url>  Delta proxy endpoint URL (env:
                                       MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT)
       --proxy-speedup-key <key>       Delta proxy key, sent as X-Delta-Proxy-Key
@@ -219,6 +224,10 @@ exports[`root help snapshot COLUMNS=80, NO_COLOR=1: wrapped to 80, no color 1`] 
                                         --provider-model)
     MINIMAL_AGENT_EFFORT_LEVELS         Generic endpoint effort ladder,
                                         comma-separated (flag: --effort-levels)
+    MINIMAL_AGENT_CONTEXT_WINDOW        Generic endpoint context window in
+                                        tokens (flag: --context-window)
+    MINIMAL_AGENT_MAX_OUTPUT_TOKENS     Generic endpoint max output tokens per
+                                        response (flag: --max-output-tokens)
     MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT
                                         Delta proxy endpoint URL (flag:
                                         --proxy-speedup-endpoint)
@@ -378,6 +387,9 @@ exports[`root help snapshot COLUMNS=120, NO_COLOR=1: wrapped to 120, no color 1`
       --auth-header <name>            Auth header name for --auth-type custom-header (env: MINIMAL_AGENT_AUTH_HEADER)
       --provider-model <id>           Wire model id override (env: MINIMAL_AGENT_PROVIDER_MODEL)
       --effort-levels <levels>        Generic endpoint effort ladder, comma-separated (env: MINIMAL_AGENT_EFFORT_LEVELS)
+      --context-window <tokens>       Generic endpoint context window in tokens (env: MINIMAL_AGENT_CONTEXT_WINDOW)
+      --max-output-tokens <tokens>    Generic endpoint max output tokens per response (env:
+                                      MINIMAL_AGENT_MAX_OUTPUT_TOKENS)
       --proxy-speedup-endpoint <url>  Delta proxy endpoint URL (env: MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT)
       --proxy-speedup-key <key>       Delta proxy key, sent as X-Delta-Proxy-Key (env: MINIMAL_AGENT_PROXY_SPEEDUP_KEY)
       --proxy-speedup-upstream <url>  Delta proxy upstream URL, sent as X-Delta-Upstream (env:
@@ -467,6 +479,8 @@ exports[`root help snapshot COLUMNS=120, NO_COLOR=1: wrapped to 120, no color 1`
     MINIMAL_AGENT_AUTH_HEADER               Custom auth header name (flag: --auth-header)
     MINIMAL_AGENT_PROVIDER_MODEL            Wire model id override (flag: --provider-model)
     MINIMAL_AGENT_EFFORT_LEVELS             Generic endpoint effort ladder, comma-separated (flag: --effort-levels)
+    MINIMAL_AGENT_CONTEXT_WINDOW            Generic endpoint context window in tokens (flag: --context-window)
+    MINIMAL_AGENT_MAX_OUTPUT_TOKENS         Generic endpoint max output tokens per response (flag: --max-output-tokens)
     MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT    Delta proxy endpoint URL (flag: --proxy-speedup-endpoint)
     MINIMAL_AGENT_PROXY_SPEEDUP_KEY         Delta proxy key, sent as X-Delta-Proxy-Key (flag: --proxy-speedup-key)
     MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM    Delta proxy upstream URL, sent as X-Delta-Upstream (flag:

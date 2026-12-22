@@ -35,6 +35,7 @@
 
 import type { FlagSpec } from "@minimal-agent/core/plugin-api/types/cli-contract"
 
+import { ENDPOINT_FLAGS } from "./endpoint-flags.ts"
 import { SYSTEM_PROMPT_FLAGS } from "./system-prompt-flags.ts"
 
 // ---------------------------------------------------------------------------
@@ -185,133 +186,6 @@ const MODEL_FLAGS: readonly FlagSpec[] = [
     description: ["Ignored with a warning when the model does not accept it."],
     group: "model",
     hidden: true,
-    global: true,
-  },
-]
-
-// ---------------------------------------------------------------------------
-// endpoint
-// ---------------------------------------------------------------------------
-
-const ENDPOINT_FLAGS: readonly FlagSpec[] = [
-  {
-    name: "endpoint",
-    type: "string",
-    value: "required",
-    valueName: "url",
-    env: "MINIMAL_AGENT_ENDPOINT",
-    summary: "Generic endpoint URL",
-    description: ["Use with --provider generic-endpoint."],
-    group: "endpoint",
-    global: true,
-  },
-  {
-    name: "format",
-    aliases: ["surface"],
-    type: "string",
-    value: "required",
-    valueName: "id",
-    env: "MINIMAL_AGENT_FORMAT",
-    summary: "Generic endpoint wire surface",
-    description: ["A registered wire surface id."],
-    group: "endpoint",
-    global: true,
-  },
-  {
-    name: "auth-type",
-    type: "string",
-    value: "required",
-    valueName: "type",
-    choices: ["api-key", "bearer", "none", "custom-header"],
-    env: "MINIMAL_AGENT_AUTH_TYPE",
-    summary: "Generic endpoint auth type",
-    group: "endpoint",
-    global: true,
-  },
-  {
-    name: "api-key",
-    type: "string",
-    value: "required",
-    valueName: "key",
-    env: "MINIMAL_AGENT_API_KEY",
-    summary: "Generic endpoint key or token",
-    group: "endpoint",
-    global: true,
-  },
-  {
-    name: "auth-header",
-    type: "string",
-    value: "required",
-    valueName: "name",
-    env: "MINIMAL_AGENT_AUTH_HEADER",
-    summary: "Auth header name for --auth-type custom-header",
-    group: "endpoint",
-    global: true,
-  },
-  {
-    name: "provider-model",
-    type: "string",
-    value: "required",
-    valueName: "id",
-    env: "MINIMAL_AGENT_PROVIDER_MODEL",
-    summary: "Wire model id override",
-    description: ["Separate from the local --model."],
-    group: "endpoint",
-    global: true,
-  },
-  {
-    name: "effort-levels",
-    type: "string",
-    value: "required",
-    valueName: "levels",
-    env: "MINIMAL_AGENT_EFFORT_LEVELS",
-    summary: "Generic endpoint effort ladder, comma-separated",
-    description: ['For example "low,medium,high". It lets --effort pass through.'],
-    group: "endpoint",
-    global: true,
-  },
-  {
-    name: "proxy-speedup-endpoint",
-    type: "string",
-    value: "required",
-    valueName: "url",
-    env: "MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT",
-    summary: "Delta proxy endpoint URL",
-    description: ['Routes through generic-endpoint with surface "openai-chat-delta" by default.'],
-    group: "endpoint",
-    global: true,
-  },
-  {
-    name: "proxy-speedup-key",
-    type: "string",
-    value: "required",
-    valueName: "key",
-    env: "MINIMAL_AGENT_PROXY_SPEEDUP_KEY",
-    summary: "Delta proxy key, sent as X-Delta-Proxy-Key",
-    description: ["Never sent as the provider auth. Use --api-key for the provider key."],
-    group: "endpoint",
-    global: true,
-  },
-  {
-    name: "proxy-speedup-upstream",
-    type: "string",
-    value: "required",
-    valueName: "url",
-    env: "MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM",
-    summary: "Delta proxy upstream URL, sent as X-Delta-Upstream",
-    description: ["Absent: the proxy uses its default upstream."],
-    group: "endpoint",
-    global: true,
-  },
-  {
-    name: "proxy-speedup-surface",
-    type: "string",
-    value: "required",
-    valueName: "id",
-    env: "MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE",
-    summary: "Delta proxy wire surface override",
-    description: ['Defaults to "openai-chat-delta" when --proxy-speedup-endpoint is set.'],
-    group: "endpoint",
     global: true,
   },
 ]

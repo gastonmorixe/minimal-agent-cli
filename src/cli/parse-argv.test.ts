@@ -168,6 +168,49 @@ describe("parseCliOptions — generic endpoint flags", () => {
     const opts = parseCliOptions([], NO_CFG, NO_ENV, NOOP_FORMATTER)
     expect(opts.effortLevels).toBeUndefined()
   })
+
+  test("--context-window and --max-output-tokens parse positive integers with CLI > env precedence", () => {
+    const fromCli = parseCliOptions(
+      ["--context-window", "794624", "--max-output-tokens=32768"],
+      NO_CFG,
+      { MINIMAL_AGENT_CONTEXT_WINDOW: "128000", MINIMAL_AGENT_MAX_OUTPUT_TOKENS: "8192" },
+      NOOP_FORMATTER,
+    )
+    expect(fromCli.contextWindow).toBe(794_624)
+    expect(fromCli.maxOutputTokens).toBe(32_768)
+
+    const fromEnv = parseCliOptions(
+      [],
+      NO_CFG,
+      { MINIMAL_AGENT_CONTEXT_WINDOW: " 262144 ", MINIMAL_AGENT_MAX_OUTPUT_TOKENS: "16384" },
+      NOOP_FORMATTER,
+    )
+    expect(fromEnv.contextWindow).toBe(262_144)
+    expect(fromEnv.maxOutputTokens).toBe(16_384)
+
+    const blankEnv = parseCliOptions(
+      [],
+      NO_CFG,
+      { MINIMAL_AGENT_CONTEXT_WINDOW: "   ", MINIMAL_AGENT_MAX_OUTPUT_TOKENS: "" },
+      NOOP_FORMATTER,
+    )
+    expect(blankEnv.contextWindow).toBeUndefined()
+    expect(blankEnv.maxOutputTokens).toBeUndefined()
+  })
+
+  test("--context-window and --max-output-tokens reject invalid or missing values", () => {
+    for (const flag of ["--context-window", "--max-output-tokens"]) {
+      for (const bad of [[flag], [flag, "0"], [flag, "-10"], [flag, "12.5"], [flag, "abc"]]) {
+        expect(() => parseCliOptions(bad, NO_CFG, NO_ENV, NOOP_FORMATTER)).toThrow(CliFlagError)
+      }
+    }
+    expect(() =>
+      parseCliOptions([], NO_CFG, { MINIMAL_AGENT_CONTEXT_WINDOW: "0" }, NOOP_FORMATTER),
+    ).toThrow(CliFlagError)
+    expect(() =>
+      parseCliOptions([], NO_CFG, { MINIMAL_AGENT_MAX_OUTPUT_TOKENS: "nope" }, NOOP_FORMATTER),
+    ).toThrow(CliFlagError)
+  })
 })
 
 describe("selection flag operands", () => {

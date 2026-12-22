@@ -75,6 +75,8 @@ export interface ResolveStartupProviderStateInput {
       | "proxyUpstream"
       | "providerModel"
       | "effortLevels"
+      | "contextWindow"
+      | "maxOutputTokens"
       | "cliCredentialName"
     >
   >
@@ -235,6 +237,12 @@ function publishGenericEndpointEnv(opts: ResolveStartupProviderStateInput["opts"
   if (opts.providerModel) process.env.MINIMAL_AGENT_PROVIDER_MODEL = opts.providerModel
   if (opts.effortLevels && opts.effortLevels.length > 0) {
     process.env.MINIMAL_AGENT_EFFORT_LEVELS = opts.effortLevels.join(",")
+  }
+  if (opts.contextWindow !== undefined) {
+    process.env.MINIMAL_AGENT_CONTEXT_WINDOW = String(opts.contextWindow)
+  }
+  if (opts.maxOutputTokens !== undefined) {
+    process.env.MINIMAL_AGENT_MAX_OUTPUT_TOKENS = String(opts.maxOutputTokens)
   }
 }
 

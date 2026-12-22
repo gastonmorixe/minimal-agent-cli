@@ -66,6 +66,8 @@ export const SUBAGENT_INHERITANCE: Readonly<Record<string, SubagentInheritEntry>
   "auth-header": no("secret, never written to the startup profile"),
   "provider-model": UNREVIEWED,
   "effort-levels": UNREVIEWED,
+  "context-window": no("sets MINIMAL_AGENT_CONTEXT_WINDOW, inherited through process.env"),
+  "max-output-tokens": no("sets MINIMAL_AGENT_MAX_OUTPUT_TOKENS, inherited through process.env"),
   "proxy-speedup-endpoint": no("sets MINIMAL_AGENT_ENDPOINT, inherited through process.env"),
   "proxy-speedup-key": no(
     "secret, never written to the startup profile. Sets MINIMAL_AGENT_PROXY_KEY in process.env when active. A generic-endpoint worker reads it from process.env",

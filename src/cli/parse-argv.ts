@@ -93,6 +93,8 @@ export interface CliOptions {
   readonly proxyUpstream: string | undefined
   readonly providerModel: string | undefined
   readonly effortLevels: string[] | undefined
+  readonly contextWindow: number | undefined
+  readonly maxOutputTokens: number | undefined
   readonly cliCredentialName: string | undefined
   readonly wantListModels: boolean
   /** Live catalogs: `--list-models-live` / `providers models-live`. */
@@ -243,6 +245,24 @@ export function parseTemperature(
   if (!Number.isFinite(value)) {
     throw new CliFlagError(
       `${input.source} requires a finite number. Got ${JSON.stringify(input.raw)}.`,
+    )
+  }
+  return value
+}
+
+/**
+ * `--context-window <tokens>` / `--max-output-tokens <tokens>` (or env): a
+ * positive safe integer. Flag wins over env; invalid values throw exit 2.
+ */
+export function parsePositiveTokenLimit(
+  input: { readonly source: string; readonly raw: string } | undefined,
+): number | undefined {
+  if (input === undefined) return undefined
+  const text = input.raw.trim()
+  const value = /^\d+$/.test(text) ? Number(text) : Number.NaN
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new CliFlagError(
+      `${input.source} requires a positive integer. Got ${JSON.stringify(input.raw)}.`,
     )
   }
   return value
@@ -511,6 +531,22 @@ export function parseCliOptions(
     : proxySpeedupActive
       ? undefined
       : userConfig.effortLevels
+  const hasFlag = (name: string): boolean =>
+    args.includes(name) || args.some((a) => a.startsWith(`${name}=`))
+  const contextWindow = parsePositiveTokenLimit(
+    hasFlag("--context-window")
+      ? { source: "--context-window", raw: readFlagValue("--context-window") ?? "" }
+      : env.MINIMAL_AGENT_CONTEXT_WINDOW?.trim()
+        ? { source: "MINIMAL_AGENT_CONTEXT_WINDOW", raw: env.MINIMAL_AGENT_CONTEXT_WINDOW }
+        : undefined,
+  )
+  const maxOutputTokens = parsePositiveTokenLimit(
+    hasFlag("--max-output-tokens")
+      ? { source: "--max-output-tokens", raw: readFlagValue("--max-output-tokens") ?? "" }
+      : env.MINIMAL_AGENT_MAX_OUTPUT_TOKENS?.trim()
+        ? { source: "MINIMAL_AGENT_MAX_OUTPUT_TOKENS", raw: env.MINIMAL_AGENT_MAX_OUTPUT_TOKENS }
+        : undefined,
+  )
   const cliCredentialName = selection["--credential-name"]
 
   const wantListModels = args.includes("--list-models")
@@ -684,6 +720,8 @@ export function parseCliOptions(
     proxyUpstream,
     providerModel,
     effortLevels,
+    contextWindow,
+    maxOutputTokens,
     cliCredentialName,
     wantListModels,
     wantListModelsLive,

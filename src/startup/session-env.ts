@@ -20,6 +20,8 @@ export interface SessionEnvValues {
   readonly proxyUpstream?: string | undefined
   readonly providerModel?: string | undefined
   readonly effortLevels?: readonly string[] | undefined
+  readonly contextWindow?: number | undefined
+  readonly maxOutputTokens?: number | undefined
   readonly sessionId: string
   readonly pid: number
   readonly version: string
@@ -74,6 +76,12 @@ export function publishSessionEnv(env: NodeJS.ProcessEnv, v: SessionEnvValues): 
     if (v.providerModel) env.MINIMAL_AGENT_PROVIDER_MODEL = v.providerModel
     if (v.effortLevels && v.effortLevels.length > 0) {
       env.MINIMAL_AGENT_EFFORT_LEVELS = v.effortLevels.join(",")
+    }
+    if (v.contextWindow !== undefined) {
+      env.MINIMAL_AGENT_CONTEXT_WINDOW = String(v.contextWindow)
+    }
+    if (v.maxOutputTokens !== undefined) {
+      env.MINIMAL_AGENT_MAX_OUTPUT_TOKENS = String(v.maxOutputTokens)
     }
   }
   env.MINIMAL_AGENT_SESSION_ID = v.sessionId

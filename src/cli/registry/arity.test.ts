@@ -269,6 +269,12 @@ const PROXY_SPEEDUP_WITH_VALUES: Readonly<Record<string, string>> = {
   "--proxy-speedup-upstream": "endpoint: required <url>",
 }
 
+/** Intended addition: generic-endpoint token limit flags. */
+const GENERIC_LIMITS_WITH_VALUES: Readonly<Record<string, string>> = {
+  "--context-window": "endpoint: required <tokens>",
+  "--max-output-tokens": "endpoint: required <tokens>",
+}
+
 /** Intended addition: the `-V` short form of `--version` (plan 2.1). */
 const VERSION_SHORT_TO_LONG: Readonly<Record<string, string>> = { "-V": "--version" }
 
@@ -297,6 +303,7 @@ describe("V-18: derived arity tables equal the old hand tables plus the pinned g
           ...Object.keys(SUBAGENT_INHERIT_WITH_VALUES),
           ...Object.keys(CACHE_FLAGS_WITH_VALUES),
           ...Object.keys(PROXY_SPEEDUP_WITH_VALUES),
+          ...Object.keys(GENERIC_LIMITS_WITH_VALUES),
         ]),
       ),
     )

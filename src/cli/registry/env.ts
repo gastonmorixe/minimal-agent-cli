@@ -130,6 +130,16 @@ const VISIBLE_ENV: readonly BuiltinEnvSpec[] = [
     summary: "Generic endpoint effort ladder, comma-separated",
   },
   {
+    name: "MINIMAL_AGENT_CONTEXT_WINDOW",
+    flag: "context-window",
+    summary: "Generic endpoint context window in tokens",
+  },
+  {
+    name: "MINIMAL_AGENT_MAX_OUTPUT_TOKENS",
+    flag: "max-output-tokens",
+    summary: "Generic endpoint max output tokens per response",
+  },
+  {
     name: "MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT",
     flag: "proxy-speedup-endpoint",
     summary: "Delta proxy endpoint URL",
