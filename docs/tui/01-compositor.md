@@ -153,6 +153,14 @@ The diagnostic sink uses it through `routeDiagnosticsThroughCompositor` (`src/st
 
 Tests: `compositor-block.test.ts` (behaviors on a headless terminal) and `compositor-block.mdstream.test.ts` (real mdstream 0.3.9 output from `src/test-utils/fixtures/mdstream-segments.json`, cut at every offset, with a live area and without, plus two negative controls that must fail).
 
+### mdstream previews after a shrink
+
+mdstream reads `COLUMNS` once, at spawn. After the terminal shrinks, its raw echo can be wider than one row, and its one-row erase then leaves a fragment in scrollback for each redraw. `PreviewRowFilter` (`src/ui/formatter/preview-row-filter.ts`) cuts each echo to the live width and passes committed lines through unchanged.
+
+Accepted limit: an echo painted before the shrink can leave one wrapped fragment on a terminal that reflows. The filter cannot tell reflow from truncation, and one more cursor-up could erase earlier output.
+
+Tests: `src/ui/resize-preview.test.ts` and `src/ui/formatter/preview-row-filter.test.ts`.
+
 ## `setLiveArea` path (editor / status updates)
 
 ```

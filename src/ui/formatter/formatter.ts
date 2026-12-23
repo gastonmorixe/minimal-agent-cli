@@ -38,6 +38,8 @@
 import type { FileSink, Subprocess } from "bun"
 
 import { AnsiStreamBuffer } from "../terminal/ansi-stream.ts"
+import { isMdstream } from "./defaults.ts"
+import { PreviewRowFilter } from "./preview-row-filter.ts"
 
 type FormatterOutput = Pick<NodeJS.WriteStream, "write"> & {
   columns?: number
@@ -86,6 +88,8 @@ export class Formatter {
   private readonly stdoutAnsiBuffer = new AnsiStreamBuffer()
   /** Same protection for formatter stderr, which is also routed via output. */
   private readonly stderrAnsiBuffer = new AnsiStreamBuffer()
+  /** Fits mdstream previews to the live width. Null for other formatters. */
+  private previewFilter: PreviewRowFilter | null = null
 
   /**
    * Create a formatter subprocess wrapper.
@@ -112,25 +116,27 @@ export class Formatter {
   start(): void {
     if (this.proc) return
 
+    const env = formatterEnv(this.output)
     this.proc = Bun.spawn(this.cmd, {
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
-      env: formatterEnv(this.output),
+      env,
     })
 
     this.stdin = this.proc.stdin
     this.normalizedFirstChunk = false
     this.stdoutAnsiBuffer.flush()
     this.stderrAnsiBuffer.flush()
+    this.previewFilter = isMdstream(this.cmd[0]) ? new PreviewRowFilter(spawnColumns(env)) : null
 
     // Read stdout and stderr concurrently and pipe them through the configured
     // output sink. Stderr must not inherit the real fd in live-area mode
     // because raw child writes would bypass the compositor and corrupt the UI.
     // The for-await loop runs in parallel with write() calls.
     this.displayPromise = Promise.all([
-      this.drainOutput(this.proc.stdout, this.stdoutAnsiBuffer, true),
-      this.drainOutput(this.proc.stderr, this.stderrAnsiBuffer, false),
+      this.drainOutput(this.proc.stdout, this.stdoutAnsiBuffer, true, this.previewFilter),
+      this.drainOutput(this.proc.stderr, this.stderrAnsiBuffer, false, null),
     ]).then(() => undefined)
   }
 
@@ -191,16 +197,19 @@ export class Formatter {
     stream: ReadableStream<Uint8Array>,
     ansiBuffer: AnsiStreamBuffer,
     normalizeFirstChunk: boolean,
+    filter: PreviewRowFilter | null,
   ): Promise<void> {
     const decoder = new TextDecoder()
+    // `columns` is a live getter: read it for each write.
+    const fit = (text: string) => (filter ? filter.push(text, this.output.columns) : text)
     for await (const chunk of stream) {
       const normalized = normalizeFirstChunk ? this.normalizeOutputChunk(chunk) : chunk
       if (!normalized) continue
       const text = decoder.decode(normalized, { stream: true })
-      const safe = ansiBuffer.push(text)
+      const safe = fit(ansiBuffer.push(text))
       if (safe.length > 0) this.output.write(safe)
     }
-    const tail = decoder.decode() + ansiBuffer.flush()
+    const tail = fit(decoder.decode() + ansiBuffer.flush()) + (filter?.flush() ?? "")
     if (tail.length > 0) this.output.write(tail)
   }
 
@@ -221,6 +230,8 @@ export class Formatter {
       this.displayPromise = null
       this.stdoutAnsiBuffer.flush()
       this.stderrAnsiBuffer.flush()
+      this.previewFilter?.reset()
+      this.previewFilter = null
     }
   }
 }
@@ -249,12 +260,12 @@ export { parseFormatterCommand } from "@minimal-agent/core/plugin-api/utils/shel
  * partial-redraw row count and only cleared the bottom wrap row,
  * stranding the top row of raw markdown above the rendered version.
  *
- * We do NOT refresh `COLUMNS` mid-stream on `SIGWINCH`. The formatter is
- * spawned once per session, so a resize between spawn and a flush is
- * still possible. mdstream 0.2.2 mitigates that on its side by tracking
- * the wrap row count incrementally as bytes are emitted (using whatever
- * width was live at each emit) — see mdstream's CHANGELOG entry under
- * the unreleased section.
+ * `COLUMNS` is a snapshot. The env of a running process cannot change, so
+ * a resize never reaches the child, and mdstream keeps the spawn width for
+ * its previews, its wrap counts and its table fit. A terminal that is
+ * narrower now would wrap a preview, and mdstream's one-row erase would
+ * leave raw text in scrollback. {@link PreviewRowFilter} handles that on
+ * this side with the live width.
  */
 function formatterEnv(output: FormatterOutput): Record<string, string> {
   const env: Record<string, string> = { ...process.env } as Record<string, string>
@@ -265,4 +276,13 @@ function formatterEnv(output: FormatterOutput): Record<string, string> {
     env.LINES = String(Math.floor(output.rows))
   }
   return env
+}
+
+/**
+ * The width mdstream takes from its env. `Infinity` when `COLUMNS` is not a
+ * positive integer: mdstream then finds a width that this side cannot see.
+ */
+function spawnColumns(env: Readonly<Record<string, string>>): number {
+  const columns = /^\d+$/.test(env.COLUMNS ?? "") ? Number(env.COLUMNS) : 0
+  return columns > 0 ? columns : Number.POSITIVE_INFINITY
 }
