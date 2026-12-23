@@ -95,10 +95,9 @@ bun --config=/dev/null --no-env-file --no-install --tsconfig-override=/dev/null 
 > package from the registry that a project `.npmrc` names. The CLI cannot stop
 > this, because it did not start yet, and there is no trust prompt.
 
-> **Warning:** The flags do not make an untrusted folder safe. The CLI also
-> loads plugins from `<cwd>/.agents/minimal-agent/plugins/`, and their code
-> runs at startup with no trust prompt. Examine that folder before you start
-> the CLI in a project that you do not trust.
+The CLI also asks before it loads the plugins of a project, see "Trust for
+project plugins". The flags and that question do not make an untrusted folder
+fully safe: tools and commands of a session run in that folder.
 
 `ma`, the installed `minimal-agent` bin, and each agent, background runner and
 plugin script that core `selfSpawn` starts from source pass the flags. A
@@ -470,6 +469,27 @@ The CLI reads 3 plugin roots. Precedence: project, then user, then embedded.
   the dirs in `MINIMAL_AGENT_PLUGIN_SIBLINGS` (colon separated). A compiled
   binary also has its built-in plugins, below every disk root, so a project
   or user copy of a plugin id wins.
+
+#### Trust for project plugins
+
+A project plugin runs code with all your rights, and a cloned repo can bring
+its own. So the CLI loads project plugins only after your approval:
+
+- An interactive session shows the folder and the plugin ids, and asks. The
+  default answer is no. It also names each plugin that replaces an installed
+  one.
+- The approval is in `~/.minimal-agent/project-plugins.json`. It is for one
+  folder and for the content of all its files. After a change in a file, the
+  CLI asks again. A git worktree is a different folder.
+- A run that cannot ask (`-p`, piped input, ACP, a sub-agent, a command such
+  as `plugins list`) uses an approval that exists. Without one it skips the
+  project plugins and writes one line to stderr.
+- `--trust-project-plugins`, or `MINIMAL_AGENT_TRUST_PROJECT_PLUGINS=1`,
+  loads them for one run with no question. Sub-agents of that run get the
+  same trust.
+
+The approval does not cover a file outside the plugin folder that a plugin
+imports.
 
 Dev mode: when a checkout dir holds at least one plugin package (a subdir with
 `manifest.json` or `provider.json`), the user tier is empty and the CLI does

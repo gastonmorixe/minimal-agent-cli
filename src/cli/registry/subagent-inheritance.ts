@@ -108,6 +108,7 @@ export const SUBAGENT_INHERITANCE: Readonly<Record<string, SubagentInheritEntry>
   "plugin-prompts-for": INHERIT,
   "dry-run": no("a worker must send its request"),
   platform: UNREVIEWED,
+  "trust-project-plugins": no("sets an env value, and the worker inherits process.env"),
   "trust-hooks": no("sets an env value, and the worker inherits process.env"),
   "host-mode": no("the worker runs as a subagent, not a host mode"),
   bare: INHERIT,

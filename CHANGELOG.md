@@ -21,6 +21,16 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Security
 
+- 2026-12-23: **Project plugins need your approval before they load.** Before,
+  the code in `<cwd>/.agents/minimal-agent/plugins` ran at startup with no
+  question, so a cloned repo could run code. Now a session on a terminal shows
+  the folder and the plugin ids and asks (default no). A change in a file asks
+  again. A run that cannot ask (`-p`, ACP, a sub-agent, a command) skips
+  plugins with no approval and writes one line to stderr. New flag
+  `--trust-project-plugins` and env value
+  `MINIMAL_AGENT_TRUST_PROJECT_PLUGINS=1` load them for one run. **If you use
+  project plugins in scripts, approve them one time in a terminal or add the
+  flag.**
 - 2026-12-23: **Bun does not run project code before the CLI starts from
   source.** `ma` and the shebangs of `src/index.ts` and `src/main.ts` start
   Bun with

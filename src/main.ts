@@ -95,18 +95,16 @@ import {
   teardownSessionRun,
   writeStreamFailure,
 } from "./startup/entry-exit.ts"
+import { showFirstRunWelcome } from "./startup/first-run-welcome.ts"
 import { createShutdownCoordinator, type ShutdownCoordinator } from "./startup/graceful-shutdown.ts"
 import { readEmbeddedPackageVersion } from "./startup/help.ts"
 import { withHostPorts } from "./startup/host-ports.ts"
 import { followLiveTarget, liveForkSlot } from "./startup/live-target.ts"
 import * as roots from "./startup/plugin-roots.ts"
+import { askForProjectPlugins } from "./startup/project-plugin-trust.ts"
 import { printProviderBanner } from "./startup/provider-banner.ts"
 import { resolveStartupProviderState, startProviderWarmups } from "./startup/provider-boot.ts"
-import {
-  modelHidesReasoning,
-  providerWantsQuotaProbe,
-  signInStepLabel,
-} from "./startup/provider-presentation.ts"
+import { modelHidesReasoning, providerWantsQuotaProbe } from "./startup/provider-presentation.ts"
 import {
   formatProviderStartupError,
   ProviderStartupError,
@@ -146,7 +144,7 @@ import type { StreamInfo } from "./startup/stream-json-writer.ts"
 import { takeControlEnv, workerSessionWrapper } from "./startup/target-control-worker.ts"
 import { cliHasPlugins, cliLoaderBase } from "./startup/text-contracts.ts"
 import { instantiateSessionTurnAttachments, sidebandOf } from "./startup/turn-attachment-context.ts"
-import { isColdStart, maybeShowFirstRunWelcome } from "./ui/chrome/first-run.ts"
+import { isColdStart } from "./ui/chrome/first-run.ts"
 import { buildReadyBanner } from "./ui/chrome/ready-banner.ts"
 import { resolveFormatter } from "./ui/formatter/auto.ts"
 import { applyFormatterDefaults } from "./ui/formatter/defaults.ts"
@@ -385,7 +383,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
 
   // Every plugin root, computed here (S40): core knows no default plugin
   // location. See `startup/plugin-roots.ts`.
-  const pluginRoots = roots.computePluginRoots(providerEmbeddedDir, env, cwd, userDir, pluginMode)
+  const allRoots = roots.computePluginRoots(providerEmbeddedDir, env, cwd, userDir, pluginMode)
 
   // Provider plugins (provider.json) live in the plugins repo. On an
   // installed box they are git-cloned into `<userDir>/plugins` (just above).
@@ -393,7 +391,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   // clone root (install mode only), so a cloned provider is found. Without
   // the user root a fresh install finds zero providers → `0 models
   // available` and a fatal boot.
-  await bootProviderDiscovery({ roots: providerRootsOf(pluginRoots) })
+  await bootProviderDiscovery({ roots: providerRootsOf(allRoots) })
 
   // Dispatch one-shot subcommands (dump/sessions/usage/list-*/login/logout/
   // auth-status). Returns true when handled (we return); login/logout/
@@ -426,24 +424,18 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   const coldStart = isColdStart()
 
   // First-run welcome card. Interactive cold starts only — a scripted
-  // `--prompt` run stays silent. Frames the one-time auto-setup (sign-in,
-  // mdstream, plugins) so the spinners that follow read as expected setup.
-  // The steps listed mirror exactly what the boot flow does next.
+  // `--prompt` run stays silent.
   const firstRunInteractive = process.stdin.isTTY === true && process.stdout.isTTY === true
-  if (coldStart && firstRunInteractive && SHOW_HEADER) {
-    maybeShowFirstRunWelcome({
-      isInteractive: true,
-      steps: [
-        // Provider-supplied label: names the default provider's displayName,
-        // or a neutral "sign in to your account" when none is registered.
-        { label: signInStepLabel() },
-        { label: `fetch ${c.bold("mdstream")}, the Markdown renderer` },
-        {
-          label: `fetch the extended plugins ${c.dim("(Fetch, Skill, slash-menu, …)")}`,
-        },
-      ],
-    })
-  }
+  if (coldStart && firstRunInteractive && SHOW_HEADER) showFirstRunWelcome()
+
+  // Project plugins are code of the start folder: they need an approval.
+  // After the cold-start check, because an approval creates the agent home.
+  const pluginRoots = await askForProjectPlugins({
+    roots: allRoots,
+    env,
+    agentHome: userDir,
+    interactive: firstRunInteractive && isReplRun(extractPromptFromArgs(args), commandPlan.command),
+  })
 
   // Diagnostic bus: attach the file sink as early as possible so even
   // plugin-load warnings land in `~/.minimal-agent/logs/ma-session-<sid>.log`.

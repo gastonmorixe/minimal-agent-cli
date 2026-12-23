@@ -91,6 +91,8 @@ async function runCli(args: string[]) {
       ...cleanSpawnEnv(),
       ...tempHomeSpawnEnv(),
       NODE_ENV: "test",
+      // The probe is a project plugin, and this run cannot ask for trust.
+      MINIMAL_AGENT_TRUST_PROJECT_PLUGINS: "1",
       MINIMAL_AGENT_TEST_AUTH: "1",
       MINIMAL_AGENT_TRANSPORT: "test",
       MINIMAL_AGENT_PROVIDER: "opencode-go",

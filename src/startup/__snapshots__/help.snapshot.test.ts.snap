@@ -143,6 +143,9 @@ exports[`root help snapshot COLUMNS=80, NO_COLOR=1: wrapped to 80, no color 1`] 
       --platform <os>               Override the platform for plugin and tool
                                     gating (one of: macos, linux, windows, all;
                                     env: MINIMAL_AGENT_PLATFORM)
+      --trust-project-plugins       Load the plugins of this project without a
+                                    question, for this run (env:
+                                    MINIMAL_AGENT_TRUST_PROJECT_PLUGINS)
       --trust-hooks                 Trust all hooks for this run, sets
                                     MA_TRUST_HOOKS=1
       --host-mode <id>              Hand the process to a plugin host mode, for
@@ -430,6 +433,8 @@ exports[`root help snapshot COLUMNS=120, NO_COLOR=1: wrapped to 120, no color 1`
       --plugin-prompts-for <id>     Keep the prompt text of these plugins on
       --platform <os>               Override the platform for plugin and tool gating (one of: macos, linux, windows,
                                     all; env: MINIMAL_AGENT_PLATFORM)
+      --trust-project-plugins       Load the plugins of this project without a question, for this run (env:
+                                    MINIMAL_AGENT_TRUST_PROJECT_PLUGINS)
       --trust-hooks                 Trust all hooks for this run, sets MA_TRUST_HOOKS=1
       --host-mode <id>              Hand the process to a plugin host mode, for example acp
     Session

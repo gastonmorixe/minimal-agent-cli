@@ -249,11 +249,11 @@ describe("global flags", () => {
     expect(blocks).toEqual(order)
   })
 
-  test("visible global flags match the root help rows (51 Options, 6 System prompt, help, version)", () => {
+  test("visible global flags match the root help rows (52 Options, 6 System prompt, help, version)", () => {
     const visible = reg.globalFlags.filter((f) => f.hidden !== true)
     const sp = visible.filter((f) => f.group === "system-prompt")
     const help = visible.filter((f) => f.group === "help")
-    expect(visible.length - sp.length - help.length).toBe(51)
+    expect(visible.length - sp.length - help.length).toBe(52)
     expect(sp.length).toBe(6)
     expect(help.map((f) => f.name)).toEqual(["help", "version"])
   })
@@ -312,6 +312,7 @@ describe("env", () => {
       "MINIMAL_AGENT_SERVICE_TIER",
       "MINIMAL_AGENT_CREDENTIAL_NAME",
       "MINIMAL_AGENT_PLATFORM",
+      "MINIMAL_AGENT_TRUST_PROJECT_PLUGINS",
       "MINIMAL_AGENT_SESSION_ID",
       "VERBOSE",
       // SPEC-ONESHOT, hidden until wired. The env row comes with the wiring.

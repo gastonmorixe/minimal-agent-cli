@@ -220,6 +220,7 @@ const PLUGIN_PROMPTS_NO_VALUE: Readonly<Record<string, string>> = {
 /** Intended addition: `--trust-hooks` sets MA_TRUST_HOOKS=1 before plugins load. */
 const TRUST_HOOKS_NO_VALUE: Readonly<Record<string, string>> = {
   "--trust-hooks": "plugins: none",
+  "--trust-project-plugins": "plugins: none",
 }
 
 /** Intended addition: `-V, --version` (plan 2.1). Startup reads it before the scan. */

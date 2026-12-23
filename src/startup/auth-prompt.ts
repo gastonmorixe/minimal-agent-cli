@@ -130,7 +130,7 @@ export async function getAuthWithFirstTimePrompt(
  * `commands/login.ts`'s `readLine` but inlined so we don't pull in the
  * full login command module before we know it's needed.
  */
-async function readSingleLineFromStdin(
+export async function readSingleLineFromStdin(
   promptText: string,
   input: NodeJS.ReadableStream = process.stdin,
   output: CommandOutput = process.stderr,

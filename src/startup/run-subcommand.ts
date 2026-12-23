@@ -16,6 +16,7 @@
  */
 
 import { loadSidebandOnly } from "@minimal-agent/core/host/sideband"
+import type { PluginRoots } from "@minimal-agent/core/host-kit/plugin-loader"
 import { resolveAgentHome } from "@minimal-agent/core/plugin-api/utils/agent-paths"
 import type { CommandPlan } from "../cli/command-plan.ts"
 import type { PrintFormat } from "../cli/print-format.ts"
@@ -45,6 +46,7 @@ import { resolveHelpColor } from "../ui/help/policy.ts"
 import { c } from "../ui/style/ansi.ts"
 import { failureText } from "./core-text.ts"
 import { computePluginRoots } from "./plugin-roots.ts"
+import { trustedPluginRoots } from "./project-plugin-trust.ts"
 
 /** Everything the subcommand dispatcher needs from the entry point. */
 export interface SubcommandContext {
@@ -61,6 +63,13 @@ export interface SubcommandContext {
   readonly repoRoot: string
   /** Inline-or-spaced flag reader from the entry point. */
   readonly readFlagValue: (name: string) => string | undefined
+}
+
+/** The plugin roots of a command. A command cannot ask, so it skips project plugins with no approval. */
+function commandPluginRoots(repoRoot: string): PluginRoots {
+  const home = resolveAgentHome()
+  const all = computePluginRoots(repoRoot, process.env, process.cwd(), home)
+  return trustedPluginRoots(all, process.env, home)
 }
 
 /**
@@ -86,12 +95,7 @@ export async function runStartupSubcommand(ctx: SubcommandContext): Promise<bool
           paths: ctx.dumpPaths,
           cwd: process.cwd(),
           // The same roots as `list-plugins`: the codec plugin is found there.
-          pluginRoots: computePluginRoots(
-            ctx.repoRoot,
-            process.env,
-            process.cwd(),
-            resolveAgentHome(),
-          ),
+          pluginRoots: commandPluginRoots(ctx.repoRoot),
         })
       } catch (err) {
         if (err instanceof DumpCommandError) {
@@ -127,7 +131,7 @@ export async function runStartupSubcommand(ctx: SubcommandContext): Promise<bool
       // `sessions` has no plugin loader: boot the sideband codec and kinds
       // only, for the lazy summary title (the same roots as `dump`).
       const sideband = await loadSidebandOnly({
-        roots: computePluginRoots(ctx.repoRoot, process.env, process.cwd(), resolveAgentHome()),
+        roots: commandPluginRoots(ctx.repoRoot),
       })
       const { rows, exitCode } = runSessionsEntry({
         flags: parsed.flags,
@@ -159,7 +163,7 @@ export async function runStartupSubcommand(ctx: SubcommandContext): Promise<bool
       return true
     case "list-plugins":
       runListPluginsCommand({
-        roots: computePluginRoots(ctx.repoRoot, process.env, process.cwd(), resolveAgentHome()),
+        roots: commandPluginRoots(ctx.repoRoot),
         cliArgs: args,
       })
       return true
