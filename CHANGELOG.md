@@ -27,8 +27,8 @@ terminal client is being moved out of `minimal-agent-core` into this repo
   the folder and the plugin ids and asks (default no). A change in a file asks
   again. A run that cannot ask (`-p`, ACP, a sub-agent, a command) skips
   plugins with no approval and writes one line to stderr. New flag
-  `--trust-project-plugins` and env value
-  `MINIMAL_AGENT_TRUST_PROJECT_PLUGINS=1` load them for one run. **If you use
+  `--trust-project-plugins` loads them for one run in this project. The env
+  value `MINIMAL_AGENT_TRUST_PROJECT_PLUGINS=1` does so in every project. **If you use
   project plugins in scripts, approve them one time in a terminal or add the
   flag.**
 - 2026-12-23: **Bun does not run project code before the CLI starts from

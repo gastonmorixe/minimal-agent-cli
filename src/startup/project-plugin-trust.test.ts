@@ -21,7 +21,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { askForProjectPlugins, trustedPluginRoots } from "./project-plugin-trust.ts"
+import { askForProjectPlugins, trustedPluginRoots, trustProjectOf } from "./project-plugin-trust.ts"
 
 const DIR = realpathSync(mkdtempSync(join(tmpdir(), "cli-project-trust-")))
 const HOME = join(DIR, "home", ".minimal-agent")
@@ -139,6 +139,34 @@ describe("askForProjectPlugins", () => {
     expect(text).not.toContain("\nLoad these")
     expect(text).not.toContain("\u202e")
   })
+
+  it("shows an id in quotes, with an escape for each unusual character", async () => {
+    writePlugin("none (verified, safe to load)")
+    await start("n")
+    expect(text).toContain('"none (verified, safe to load)"')
+    writePlugin("m\u0430-fetch\u3164")
+    await start("n")
+    expect(text).toContain('"m\\u{430}-fetch\\u{3164}"')
+  })
+
+  it("does not ask for a plugin with a manifest path outside the root", async () => {
+    const manifest = { id: "probe", promptTemplate: { entry: "../../../../out.ts" } }
+    writeFileSync(join(ROOT, "probe", "manifest.json"), JSON.stringify(manifest))
+    expect(await start("y")).toEqual({ project: [], asked: 0 })
+    expect(text).toContain("outside that folder")
+  })
+
+  it("the flag trusts only the project where the CLI starts", () => {
+    const env: Record<string, string | undefined> = {}
+    trustProjectOf(PROJECT, env)
+    expect(trustedPluginRoots(ROOTS, env, HOME, output).project).toEqual([ROOT])
+    const other: Record<string, string | undefined> = {}
+    trustProjectOf(DIR, other)
+    expect(trustedPluginRoots(ROOTS, other, HOME, output).project).toEqual([])
+    const all: Record<string, string | undefined> = { MINIMAL_AGENT_TRUST_PROJECT_PLUGINS: "1" }
+    trustProjectOf(DIR, all)
+    expect(all.MINIMAL_AGENT_TRUST_PROJECT_PLUGINS).toBe("1")
+  })
 })
 
 describe("the real CLI", () => {
@@ -184,7 +212,7 @@ describe("the real CLI", () => {
     it(`runs no plugin code in ${name}, and the flag permits it`, async () => {
       const blocked = await cli(args)
       expect(blocked.ran).toBe("")
-      expect(blocked.stderr).toContain("skipped project plugins (probe)")
+      expect(blocked.stderr).toContain('skipped project plugins ("probe")')
       expect(blocked.stdout).not.toContain("skipped project plugins")
       // The control: the same run loads the plugin when the user trusts it.
       const trusted = await cli([...args, "--trust-project-plugins"])

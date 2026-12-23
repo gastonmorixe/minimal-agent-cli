@@ -484,12 +484,17 @@ its own. So the CLI loads project plugins only after your approval:
 - A run that cannot ask (`-p`, piped input, ACP, a sub-agent, a command such
   as `plugins list`) uses an approval that exists. Without one it skips the
   project plugins and writes one line to stderr.
-- `--trust-project-plugins`, or `MINIMAL_AGENT_TRUST_PROJECT_PLUGINS=1`,
-  loads them for one run with no question. Sub-agents of that run get the
-  same trust.
+- `--trust-project-plugins` loads them for one run with no question.
+  Sub-agents of that run in the same project get the same trust.
+- `MINIMAL_AGENT_TRUST_PROJECT_PLUGINS=1` trusts the plugins of **every**
+  project where a process with that value starts. Use it only where all
+  projects are yours, for example in CI.
 
-The approval does not cover a file outside the plugin folder that a plugin
-imports.
+A plugin with a manifest path outside `.agents/minimal-agent/plugins/` cannot
+be approved. The approval does not cover a file outside that folder that
+plugin code imports. This includes packages in the `node_modules` of the
+project: a `git pull` or an install there can change code that an approved
+plugin runs, and the CLI does not ask again.
 
 Dev mode: when a checkout dir holds at least one plugin package (a subdir with
 `manifest.json` or `provider.json`), the user tier is empty and the CLI does

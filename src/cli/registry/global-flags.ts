@@ -554,7 +554,7 @@ const PLUGINS_FLAGS: readonly FlagSpec[] = [
       "Plugins in .agents/minimal-agent/plugins run code with all your rights.",
       "Without this flag, a terminal session asks one time, and asks again after a change.",
       "A run that cannot ask skips them and writes one line to stderr.",
-      "Sub-agents of this run get the same trust.",
+      "Sub-agents of this run in the same project get the same trust.",
     ],
     group: "plugins",
     global: true,

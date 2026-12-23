@@ -9,12 +9,16 @@
  * - Each other route cannot ask. It skips the plugins and writes one line
  *   to stderr ({@link trustedPluginRoots}).
  *
- * `--trust-project-plugins` or `MINIMAL_AGENT_TRUST_PROJECT_PLUGINS=1`
- * trusts them for one run. A sub-agent gets no special rule: it reads the
- * same approval file, and it inherits the env value.
+ * `--trust-project-plugins` trusts them for one run. It puts the real path of
+ * the project root in `MINIMAL_AGENT_TRUST_PROJECT_PLUGINS`, so a child in a
+ * different project does not get the trust. The value `1` has no such limit.
+ * A sub-agent gets no special rule: it reads the same approval file, and it
+ * inherits the env value.
  *
  * @module startup/project-plugin-trust
  */
+
+import { join } from "node:path"
 
 import {
   approveProjectPlugins,
@@ -22,6 +26,7 @@ import {
   gateProjectPlugins,
   type PluginRoots,
   type ProjectTrustResult,
+  projectTrustValue,
   TRUST_PROJECT_PLUGINS_ENV,
 } from "@minimal-agent/core/host-kit/plugin-loader"
 
@@ -35,8 +40,16 @@ import { type CommandOutput, writeCommandRows } from "../ui/command-output.ts"
 
 import { readSingleLineFromStdin } from "./auth-prompt.ts"
 import { errorText } from "./core-text.ts"
+import { PROJECT_PLUGINS_SUBDIR } from "./plugin-roots.ts"
 
 type Env = Record<string, string | undefined>
+
+/** Apply `--trust-project-plugins`: trust the project root of `cwd` in `env`. */
+export function trustProjectOf(cwd: string, env: Env): void {
+  // `1` is already wider.
+  if (env[TRUST_PROJECT_PLUGINS_ENV] === "1") return
+  env[TRUST_PROJECT_PLUGINS_ENV] = projectTrustValue(join(cwd, PROJECT_PLUGINS_SUBDIR))
+}
 
 /** Check the project roots. No question and no output. */
 export function checkProjectPlugins(
@@ -44,7 +57,7 @@ export function checkProjectPlugins(
   env: Env,
   agentHome: string | undefined,
 ): ProjectTrustResult {
-  return gateProjectPlugins(roots, { agentHome, trustAll: env[TRUST_PROJECT_PLUGINS_ENV] === "1" })
+  return gateProjectPlugins(roots, { agentHome, trust: env[TRUST_PROJECT_PLUGINS_ENV] })
 }
 
 /**
@@ -98,7 +111,7 @@ async function askForRoot(
   ask: (question: string) => Promise<string>,
   output: CommandOutput,
 ): Promise<void> {
-  // An unreadable root cannot be approved. The caller writes the skip line.
+  // This root cannot be approved. The caller writes the skip line.
   if (blocked.hash === undefined) return
   writeCommandRows(renderProjectPluginsIntro(blocked), output)
   const answer = await ask(renderProjectPluginsQuestion())

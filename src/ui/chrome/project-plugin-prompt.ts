@@ -2,7 +2,7 @@
  * Terminal rows for the trust question about project plugins.
  *
  * Plugin ids and folder names come from the project, so they are not safe
- * text: {@link plain} removes terminal controls and limits the length.
+ * text: {@link quoted} and {@link plain} make them safe and limit the length.
  *
  * @module ui/chrome/project-plugin-prompt
  */
@@ -24,8 +24,21 @@ function plain(text: string, max: number): string {
   return line.length > max ? `${line.slice(0, max)}...` : line
 }
 
+/**
+ * A plugin id in quotes, so its words do not look like our text. A character
+ * that is not printable ASCII shows as an escape: it can look like a
+ * different letter, or like nothing.
+ */
+function quoted(id: string): string {
+  const cut = id.length > 60 ? `${id.slice(0, 60)}...` : id
+  return JSON.stringify(cut).replace(
+    /[^\x20-\x7e]/gu,
+    (ch) => `\\u{${(ch.codePointAt(0) ?? 0).toString(16)}}`,
+  )
+}
+
 function names(ids: readonly string[]): string {
-  const shown = ids.slice(0, MAX_NAMES).map((id) => plain(id, 60))
+  const shown = ids.slice(0, MAX_NAMES).map(quoted)
   const more = ids.length - shown.length
   return shown.join(", ") + (more > 0 ? ` and ${more} more` : "")
 }
@@ -35,6 +48,12 @@ export function projectPluginsSkippedLine(blocked: BlockedProjectPlugins): strin
   const where = plain(blocked.root, 400)
   if (blocked.reason === "unreadable") {
     return `minimal-agent: skipped project plugins in ${where}: cannot read all files`
+  }
+  if (blocked.reason === "outside") {
+    return (
+      `minimal-agent: skipped project plugins (${names(blocked.ids)}) in ${where}: ` +
+      "a manifest names a file outside that folder"
+    )
   }
   const why = blocked.reason === "changed" ? "changed after your approval" : "not approved"
   return (

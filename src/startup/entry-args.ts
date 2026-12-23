@@ -19,7 +19,6 @@ import { resolveEffectivePlatform } from "@minimal-agent/core/host/plugin-platfo
 import { setSessionId } from "@minimal-agent/core/host/session-id"
 import { matchSessionTarget } from "@minimal-agent/core/host/session-index"
 import { SystemPromptOverrideError } from "@minimal-agent/core/host/system-prompt-overrides"
-import { TRUST_PROJECT_PLUGINS_ENV } from "@minimal-agent/core/host-kit/plugin-loader"
 import type { CatalogCliEntry } from "@minimal-agent/core/plugin-api/types/cli-contract"
 import { resolveAgentHome } from "@minimal-agent/core/plugin-api/utils/agent-paths"
 import { findDashTypos, formatDashTypoError, normalizeArgs } from "../cli/cli-args.ts"
@@ -49,7 +48,7 @@ import {
   renderHostModeHelpJson,
 } from "./help.ts"
 import { computePluginRoots } from "./plugin-roots.ts"
-import { checkProjectPlugins } from "./project-plugin-trust.ts"
+import { checkProjectPlugins, trustProjectOf } from "./project-plugin-trust.ts"
 import { loadStartupProfileArg } from "./startup-profile-boot.ts"
 
 /** Process environment shape used by startup argument preparation. */
@@ -110,12 +109,12 @@ export function defaultHelpCatalog(
     env.MINIMAL_AGENT_NO_AGENTS_MD === "1"
   const platformIdx = rawArgv.indexOf("--platform")
   const agentHome = resolveAgentHome(env)
+  const catalogEnv = { ...env }
+  if (rawArgv.includes("--trust-project-plugins")) trustProjectOf(cwd, catalogEnv)
   return readHelpCatalog({
     roots: checkProjectPlugins(
       computePluginRoots(cliRoot, env, cwd, agentHome),
-      rawArgv.includes("--trust-project-plugins")
-        ? { ...env, [TRUST_PROJECT_PLUGINS_ENV]: "1" }
-        : env,
+      catalogEnv,
       agentHome,
     ).roots,
     config: loadPluginEnabledOverrides(),
@@ -223,7 +222,7 @@ export function prepareEntrypointArgs(input: PrepareEntrypointArgsInput): Entryp
     input.env.MA_TRUST_HOOKS = "1"
   }
   if (args.includes("--trust-project-plugins")) {
-    input.env[TRUST_PROJECT_PLUGINS_ENV] = "1"
+    trustProjectOf(input.cwd, input.env)
   }
 
   // `--startup-profile <path>` (sub-agent inherit): read it before every
