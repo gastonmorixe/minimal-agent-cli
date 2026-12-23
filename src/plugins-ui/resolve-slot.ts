@@ -18,6 +18,13 @@ import type {
   ManifestLiveAreaSlot,
   ResolvedLiveAreaSlot,
 } from "@minimal-agent/core/plugin-api/types/plugin"
+import {
+  childEnv,
+  PLUGIN_DIR_ENV,
+  PROJECT_CWD_ENV,
+  pluginExecArgv,
+  pluginNeutralCwd,
+} from "@minimal-agent/core/plugin-api/utils/self-spawn"
 
 import { importPluginModule } from "./plugin-module.ts"
 
@@ -166,12 +173,19 @@ export async function resolveLiveAreaSlot(
       // Not detached: the slot stays in the CLI process group (terminal
       // SIGHUP, `/dev/tty`). The timeout and `ctx.abort` kill it by pid, and
       // the exit listener kills it if the CLI exits first.
-      const proc = Bun.spawn([exeAbs, ...cmd.slice(1)], {
+      // A neutral folder: no tsconfig.json, jsconfig.json, bunfig.toml or
+      // .env of the project. The project folder is MINIMAL_AGENT_CWD and the
+      // package dir TUI_PLUGIN_DIR. A Bun shebang gets the isolation flags.
+      const proc = Bun.spawn(pluginExecArgv(exeAbs, cmd.slice(1)), {
         stdin: "pipe",
         stdout: "pipe",
         stderr: "inherit",
-        cwd: ctx.packageDir,
-        env: ctx.env,
+        cwd: pluginNeutralCwd(),
+        env: childEnv({
+          ...ctx.env,
+          [PROJECT_CWD_ENV]: ctx.cwd,
+          [PLUGIN_DIR_ENV]: ctx.packageDir,
+        }),
       })
       const pid = proc.pid
       trackSlotPid(pid)
