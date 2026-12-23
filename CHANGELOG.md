@@ -34,9 +34,9 @@ terminal client is being moved out of `minimal-agent-core` into this repo
   <path>/src/index.ts` without the flags still has the problem, see "Start it
   in a project folder" in the README. Bun also does not install a missing
   package for a source plugin: run `bun install` in the plugin. The compiled
-  binary does not change. Project plugins in
-  `<cwd>/.agents/minimal-agent/plugins` are a separate matter and do not
-  change.
+  binary does not change. This does not make an untrusted folder safe: the
+  CLI still loads the plugins in `<cwd>/.agents/minimal-agent/plugins` with no
+  trust prompt.
 
 ### Changed
 

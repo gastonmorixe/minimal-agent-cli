@@ -95,6 +95,11 @@ bun --config=/dev/null --no-env-file --no-install --tsconfig-override=/dev/null 
 > package from the registry that a project `.npmrc` names. The CLI cannot stop
 > this, because it did not start yet, and there is no trust prompt.
 
+> **Warning:** The flags do not make an untrusted folder safe. The CLI also
+> loads plugins from `<cwd>/.agents/minimal-agent/plugins/`, and their code
+> runs at startup with no trust prompt. Examine that folder before you start
+> the CLI in a project that you do not trust.
+
 `ma`, the installed `minimal-agent` bin, and each agent, background runner and
 plugin script that core `selfSpawn` starts from source pass the flags. A
 command that a plugin manifest, a hook or a user script names runs as it is:
