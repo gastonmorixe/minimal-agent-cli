@@ -496,7 +496,11 @@ be approved. The approval does not cover a file outside that folder that
 plugin code imports or that a manifest gives to a command as an argument.
 This includes packages in the `node_modules` of the
 project: a `git pull` or an install there can change code that an approved
-plugin runs, and the CLI does not ask again.
+plugin runs, and the CLI does not ask again. The approval covers project
+plugins only. After an edit of a file, the diagnostics plugin also starts the
+diagnostics tools of the project (`node_modules/.bin/biome`, `tsgo`, `tsc`)
+with no question, approved or not. Set `MINIMAL_AGENT_DIAGNOSTICS_DISABLED=1`
+to turn that off.
 
 Dev mode: when a checkout dir holds at least one plugin package (a subdir with
 `manifest.json` or `provider.json`), the user tier is empty and the CLI does
