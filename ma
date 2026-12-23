@@ -26,4 +26,8 @@ if ! command -v bun >/dev/null 2>&1; then
   exit 127
 fi
 
-exec bun "$root/src/index.ts" "$@"
+# Bun reads bunfig.toml (a preload runs code) and .env from the caller's
+# directory before the first line of the CLI, and it can install packages from
+# the registry of a project .npmrc. That directory can be an untrusted project.
+# The flags must come before the script path, and the "=" is mandatory.
+exec bun --config=/dev/null --no-env-file --no-install "$root/src/index.ts" "$@"

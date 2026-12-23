@@ -19,6 +19,17 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ## [Unreleased]
 
+### Security
+
+- 2026-12-23: **A start from source does not run code of the project
+  folder.** `ma` and the shebangs of `src/index.ts` and `src/main.ts` start
+  Bun with `--config=/dev/null --no-env-file --no-install`. Before, a
+  `bunfig.toml` preload in an untrusted project ran with no trust prompt, and
+  its `.env` set env variables. The CLI from source thus no longer gets
+  variables from a project `.env`: export them in the shell. `bun
+  <path>/src/index.ts` without the flags still has the problem, see "Start it
+  in a project folder" in the README. The compiled binary does not change.
+
 ### Changed
 
 - Pin core to `9bde081` to restore child process launches after a Bun upgrade.

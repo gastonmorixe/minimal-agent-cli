@@ -75,6 +75,30 @@ directory, so `ln -sf "$PWD/ma" ~/.local/bin/ma` makes it runnable anywhere.
 The bin is `src/index.ts` (`package.json#bin`, name `minimal-agent`). It calls
 `src/main.ts`, which does the startup work.
 
+### Start it in a project folder
+
+From source, start the CLI in a project folder with `ma`, or give `bun` these
+flags before the script path (the `=` is mandatory):
+
+```sh
+cd /path/to/project
+ma
+bun --config=/dev/null --no-env-file --no-install /path/to/minimal-agent-cli/src/index.ts
+```
+
+> **Warning:** Do not run `bun /path/to/minimal-agent-cli/src/index.ts`
+> without the flags in a folder that you do not trust. Bun reads the files of
+> that folder before the first line of the CLI: a `preload` in `bunfig.toml`
+> runs code, and `.env` sets env variables. Bun can also install a missing
+> package from the registry that a project `.npmrc` names. The CLI cannot stop
+> this, because it did not start yet, and there is no trust prompt.
+
+`ma`, the installed `minimal-agent` bin and each child process that the agent
+starts from source pass the flags. So the CLI does not get variables from the
+`.env` of the project. Export them in your shell. A compiled binary does not
+read these files and needs no flags. If you set `MINIMAL_AGENT_BIN` or
+`MINIMAL_AGENT_BG_RUNTIME` to a `bun` command, put the flags in the value.
+
 One prompt, then exit:
 
 ```sh
