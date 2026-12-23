@@ -492,7 +492,8 @@ its own. So the CLI loads project plugins only after your approval:
 
 A plugin with a manifest path outside `.agents/minimal-agent/plugins/` cannot
 be approved. The approval does not cover a file outside that folder that
-plugin code imports. This includes packages in the `node_modules` of the
+plugin code imports or that a manifest gives to a command as an argument.
+This includes packages in the `node_modules` of the
 project: a `git pull` or an install there can change code that an approved
 plugin runs, and the CLI does not ask again.
 
