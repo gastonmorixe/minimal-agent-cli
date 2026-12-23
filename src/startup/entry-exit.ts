@@ -8,6 +8,7 @@
  * @module startup/entry-exit
  */
 
+import { setBashCwdChangeListener } from "@minimal-agent/core/host/bash-cwd"
 import { Facility, getDiagnosticBus, Severity } from "@minimal-agent/core/host/diagnostics"
 import { getSessionId } from "@minimal-agent/core/host/session-id"
 import { AGENT_HOME_ENV, resolveAgentHome } from "@minimal-agent/core/plugin-api/utils/agent-paths"
@@ -55,6 +56,20 @@ export function writeStreamFailure(state: StreamFailureState, err: unknown): boo
 export function endFailedRun(wroteStream: boolean, exit: (code: number) => never): number {
   if (!wroteStream) exit(1)
   return 1
+}
+
+/**
+ * Await idempotent shutdown-coordinator disposal before ending a failed run
+ * with {@link endFailedRun}, so a hard `exit(1)` never bypasses plugin/child
+ * teardown.
+ */
+export async function disposeAndEndFailedRun(
+  coordinator: { dispose: () => Promise<void> },
+  wroteStream: boolean,
+  exit: (code: number) => never,
+): Promise<number> {
+  await coordinator.dispose()
+  return endFailedRun(wroteStream, exit)
 }
 
 /**
@@ -121,4 +136,27 @@ export function publishAgentHomeEnv(env: NodeJS.ProcessEnv): string {
   const resolved = resolveAgentHome(env)
   env[AGENT_HOME_ENV] = resolved
   return resolved
+}
+
+/**
+ * Run post-session teardown after a non-interactive prompt or REPL ends.
+ *
+ * Emits `sessionEnd`, closes the markdown code highlighter if active, clears
+ * the bash cwd-change listener, and awaits idempotent shutdown-coordinator
+ * disposal before any hard `exit(0)` (for example at REPL exit).
+ */
+export async function teardownSessionRun(
+  hostLifecycle: {
+    sessionEnd?: (payload: { sid: string; cwd: string; model: string }) => unknown
+  },
+  cwd: string,
+  model: string,
+  codeHighlighter: { close: () => Promise<void> } | null | undefined,
+  coordinator?: { markSessionEnded: () => void; dispose: () => Promise<void> },
+): Promise<void> {
+  coordinator?.markSessionEnded()
+  void hostLifecycle.sessionEnd?.({ sid: getSessionId(), cwd, model })
+  await codeHighlighter?.close()
+  setBashCwdChangeListener(null)
+  await coordinator?.dispose()
 }

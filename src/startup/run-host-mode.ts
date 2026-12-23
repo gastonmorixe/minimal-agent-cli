@@ -38,7 +38,10 @@ import type {
   HostTargetSelection,
   HostTargetView,
 } from "@minimal-agent/core/host-kit/host-mode"
-import type { PluginLoader } from "@minimal-agent/core/host-kit/plugin-loader"
+import {
+  type PluginLoader,
+  terminateAllChildrenGraceful,
+} from "@minimal-agent/core/host-kit/plugin-loader"
 import type { ModelInfoSnapshot } from "@minimal-agent/core/plugin-api/types/plugin"
 import { AgentCore, type TurnResult } from "@minimal-agent/core/sdk/agent-core"
 import type { PromptSource } from "../cli/extract-prompt.ts"
@@ -160,6 +163,8 @@ export async function runHostMode(input: RunHostModeInput): Promise<void> {
     code = 1
   } finally {
     ctx.restore()
+    if (typeof input.loader.dispose === "function") await input.loader.dispose()
+    await terminateAllChildrenGraceful()
   }
   process.exitCode = code
 }

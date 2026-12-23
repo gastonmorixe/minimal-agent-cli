@@ -88,12 +88,14 @@ import { type EntrypointStderr, prepareEntrypointArgs } from "./startup/entry-ar
 import {
   currentExitCode,
   diag,
-  endFailedRun,
+  disposeAndEndFailedRun,
   failStorelessResume,
   publishAgentHomeEnv,
   type StreamFailureState,
+  teardownSessionRun,
   writeStreamFailure,
 } from "./startup/entry-exit.ts"
+import { createShutdownCoordinator, type ShutdownCoordinator } from "./startup/graceful-shutdown.ts"
 import { readEmbeddedPackageVersion } from "./startup/help.ts"
 import { withHostPorts } from "./startup/host-ports.ts"
 import { followLiveTarget, liveForkSlot } from "./startup/live-target.ts"
@@ -200,6 +202,7 @@ export async function main(options: MainOptions = {}): Promise<number> {
   // An injected exit (tests) throws. Let that throw pass through unchanged
   // instead of reporting it as a fatal error.
   const shutdown = cliShutdown(options.exit ?? ((code: number): never => process.exit(code)))
+  const coordinator = createShutdownCoordinator()
   const failure: StreamFailureState = {}
   try {
     return await runEntrypoint(
@@ -209,6 +212,7 @@ export async function main(options: MainOptions = {}): Promise<number> {
         cwd: options.cwd ?? process.cwd(),
         exit: shutdown.exit,
         shutdownSignal: shutdown.signal,
+        coordinator,
         ...(options.stderr ? { stderr: options.stderr } : {}),
       },
       failure,
@@ -219,9 +223,10 @@ export async function main(options: MainOptions = {}): Promise<number> {
     console.error(
       err instanceof ProviderStartupError ? formatProviderStartupError(err) : formatFatalError(err),
     )
-    return endFailedRun(wrote, shutdown.exit)
+    return disposeAndEndFailedRun(coordinator, wrote, shutdown.exit)
   } finally {
     shutdown.end()
+    await coordinator.dispose()
     await defaultNetworkClient.close()
   }
 }
@@ -234,6 +239,7 @@ interface EntrypointIo {
   readonly exit: (code: number) => never
   /** Aborts at shutdown; the loader host gives it to plugin side calls. */
   readonly shutdownSignal: AbortSignal
+  readonly coordinator: ShutdownCoordinator
   readonly stderr?: EntrypointStderr
 }
 
@@ -241,7 +247,7 @@ interface EntrypointIo {
 async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Promise<number> {
   // A sub-agent: take its target control key out of the env before any tool can read it.
   const targetControl = takeControlEnv()
-  const { env, cwd, exit } = io
+  const { env, cwd, exit, coordinator } = io
   applyPreferredDnsResultOrder()
 
   // `update` (plan phase 7): before any config, provider, plugin, or session
@@ -725,6 +731,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
     // Plugin side calls (title calls) abort when the CLI ends.
     hostOptions: { shutdownSignal: io.shutdownSignal, liveFork: liveFork.get },
   }).then(dryRun.checked)
+  io.coordinator.attachLoader(loader)
   // Expose the loader's event bus to deep emit-points (notably
   // `client.ts`, which broadcasts `quota.headersReceived` after every
   // successful API response — see src/global-bus.ts for the rationale).
@@ -918,11 +925,11 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   const resumeSameSid = resumeSameArg !== undefined
   if (effectiveResumeArg) {
     // `text`: the full line for the user. Absent: the text of `err`.
-    const failResume = (err: unknown, text?: string): number => {
+    const failResume = (err: unknown, text?: string): Promise<number> => {
       const wrote = writeStreamFailure(failure, err)
       const what = `could not resume session ${effectiveResumeArg}`
       console.error(`  ${c.boldRed("error")} ${text ?? failureText(what, err)}`)
-      return endFailedRun(wrote, exit)
+      return disposeAndEndFailedRun(coordinator, wrote, exit)
     }
     let target: SessionTargetMatch
     try {
@@ -1303,9 +1310,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
           ),
       })
     } finally {
-      void hostLifecycle.sessionEnd?.({ sid: getSessionId(), cwd, model: agent.getModel() })
-      await codeHighlighter?.close()
-      setBashCwdChangeListener(null)
+      await teardownSessionRun(hostLifecycle, cwd, agent.getModel(), codeHighlighter, coordinator)
     }
     // The event-stream route sets process.exitCode (for example 1 for a
     // paused run) and returns. Keep that code.
@@ -1355,9 +1360,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
       })
     }
   } finally {
-    void hostLifecycle.sessionEnd?.({ sid: getSessionId(), cwd, model: agent.getModel() })
-    await codeHighlighter?.close()
-    setBashCwdChangeListener(null)
+    await teardownSessionRun(hostLifecycle, cwd, agent.getModel(), codeHighlighter, coordinator)
   }
 
   // The REPL leaves stdin and the terminal handles open. End the process now.
