@@ -31,7 +31,7 @@ import { createMediaPasteHook } from "../paste/media-paste.ts"
 import { cliPasteChain } from "../paste/paste-chain.ts"
 import type { ReplAgentLike, runRepl } from "../repl.ts"
 import type { Spinner } from "../ui/spinner/index.ts"
-import { attachCacheBreakRows } from "../ui/status/cache-break-row.ts"
+import { attachCacheSummaryRows } from "../ui/status/cache-summary-row.ts"
 import { attachLiveAreaRequestDumpIfWanted } from "../ui/status/debug-dump-live.ts"
 import type { StatusSpinnerTheme } from "../ui/status/line-renderer.ts"
 import type { ScrollbackDiagnosticSink } from "../ui/status/scrollback.ts"
@@ -297,18 +297,15 @@ export async function runLiveAreaRepl(opts: LiveAreaReplOptions): Promise<void> 
   // A turn end also ends each open retry chain of the scrollback sink, when
   // no recovery notice came (for example the turn paused or aborted).
   const disposeChainEnd = attachRetryChainTurnEnd(scrollbackSink, loader.hooks())
-  // One scrollback row for EVERY prompt-cache break, from the
-  // `cache.didBreak` bus event, not from the log severity (the scrollback
-  // sink drops info, so an expected TTL expiry was invisible). It also goes
-  // through `writeBlock`, never a direct stdout/stderr write. A break of
-  // another session (an in-process sub-agent) is labeled.
-  const sessionId = getSessionId()
-  const disposeCacheBreakRows = attachCacheBreakRows(
+  // ONE scrollback row for the prompt-cache misses of a session, from the
+  // `cache.didSummary` bus event (todo 009), not one row for every break and
+  // not from the log severity. It also goes through `writeBlock`, never a
+  // direct stdout/stderr write.
+  const disposeCacheSummaryRows = attachCacheSummaryRows(
     loader.bus(),
     (text) => compositor.writeBlock(text),
     {
       columns: () => process.stdout.columns,
-      ...(sessionId ? { ownSessionId: sessionId } : {}),
     },
   )
 
@@ -351,7 +348,7 @@ export async function runLiveAreaRepl(opts: LiveAreaReplOptions): Promise<void> 
     dumpHandle?.dispose()
     disposeMediaPaste()
     disposeChipWatch()
-    disposeCacheBreakRows()
+    disposeCacheSummaryRows()
     disposeChainEnd()
     restoreDiagnosticWriter()
     interceptor.uninstall()

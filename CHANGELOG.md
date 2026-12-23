@@ -69,6 +69,15 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Added
 
+- 2026-12-23: **One cache summary row for each session, not one row for
+  each miss** (todo 009). The REPL subscribes to the `cache.didSummary` bus
+  event with `attachCacheSummaryRows` (`src/ui/status/cache-summary-row.ts`)
+  instead of one `cache.didBreak` row for each break. The row is loud
+  (`◆`, solid) only for a loud summary (a fixable miss with a real cost),
+  else a quiet dim row (`◇`). A summary of another session is labeled with
+  its first 8 characters, as the break row. The break row file stays for
+  hosts that show each break.
+
 `--subagent-unclamped-tools` lets specialists use role tools outside the
 lead's `--tools` list. The default is off. `--no-subagent-unclamped-tools`
 overrides `MINIMAL_AGENT_SUBAGENT_UNCLAMPED_TOOLS` or `subagentUnclampedTools`
