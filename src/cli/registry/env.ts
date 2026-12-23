@@ -239,6 +239,12 @@ const VISIBLE_ENV: readonly BuiltinEnvSpec[] = [
     summary: "Comma-separated plugin ids to force on this run",
   },
   {
+    name: "MINIMAL_AGENT_TRUST_PROJECT_PLUGINS",
+    set: "1",
+    summary:
+      "Load project plugins without a question in every project. --trust-project-plugins trusts only this one",
+  },
+  {
     name: "MINIMAL_AGENT_NO_AGENTS_MD",
     set: "1",
     flag: "no-agents-md",

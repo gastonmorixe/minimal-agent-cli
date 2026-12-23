@@ -286,13 +286,13 @@ describe("global flags", () => {
 })
 
 describe("env", () => {
-  test("54 visible rows, as in root help", () => {
-    expect(reg.env.filter((e) => e.hidden !== true).length).toBe(54)
+  test("55 visible rows, as in root help", () => {
+    expect(reg.env.filter((e) => e.hidden !== true).length).toBe(55)
   })
 
-  test("19 visible rows carry a value hint (NAME=1 or NAME=0)", () => {
+  test("20 visible rows carry a value hint (NAME=1 or NAME=0)", () => {
     const set = reg.env.filter((e) => e.set !== undefined)
-    expect(set.length).toBe(19)
+    expect(set.length).toBe(20)
     expect(set.every((e) => e.set === "1" || e.set === "0")).toBe(true)
   })
 
@@ -312,7 +312,6 @@ describe("env", () => {
       "MINIMAL_AGENT_SERVICE_TIER",
       "MINIMAL_AGENT_CREDENTIAL_NAME",
       "MINIMAL_AGENT_PLATFORM",
-      "MINIMAL_AGENT_TRUST_PROJECT_PLUGINS",
       "MINIMAL_AGENT_SESSION_ID",
       "VERBOSE",
       // SPEC-ONESHOT, hidden until wired. The env row comes with the wiring.

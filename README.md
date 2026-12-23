@@ -431,6 +431,7 @@ Common environment variables:
 - **`MINIMAL_AGENT_SHOW_HIDDEN_CHARS=1`:** Show spaces, tabs, and newlines in the editor.
 - **`MINIMAL_AGENT_SKIP_QUOTA=1`:** Skip the startup quota check.
 - **`MINIMAL_AGENT_NO_PLUGIN_SYNC=1`:** Skip the first-run plugin clone.
+- **`MINIMAL_AGENT_TRUST_PROJECT_PLUGINS=1`:** Load project plugins with no question in **every** project. For one project, use `--trust-project-plugins`. See "Trust for project plugins".
 - **`MINIMAL_AGENT_NO_BINARY_SETUP=1`:** Skip the `mdstream` download.
 - **`MINIMAL_AGENT_PLUGIN_SIBLINGS`:** Plugin checkout dirs for dev mode, colon separated.
 - **`MINIMAL_AGENT_PLUGINS_REPO`:** Git URL for the extended plugins repo (fork/mirror).

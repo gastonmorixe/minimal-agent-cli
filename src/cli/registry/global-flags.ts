@@ -548,12 +548,12 @@ const PLUGINS_FLAGS: readonly FlagSpec[] = [
     name: "trust-project-plugins",
     type: "boolean",
     value: "none",
-    env: "MINIMAL_AGENT_TRUST_PROJECT_PLUGINS",
-    summary: "Load the plugins of this project without a question, for this run",
+    summary:
+      "Load the plugins of this project without a question, for this run. Without it, a run that cannot ask (-p, a sub-agent) loads only approved ones",
     description: [
       "Plugins in .agents/minimal-agent/plugins run code with all your rights.",
       "Without this flag, a terminal session asks one time, and asks again after a change.",
-      "A run that cannot ask skips them and writes one line to stderr.",
+      "A run that cannot ask (-p, a sub-agent) skips them and writes one line to stderr.",
       "Sub-agents of this run in the same project get the same trust.",
     ],
     group: "plugins",
