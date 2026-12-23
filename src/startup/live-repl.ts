@@ -300,12 +300,15 @@ export async function runLiveAreaRepl(opts: LiveAreaReplOptions): Promise<void> 
   // ONE scrollback row for the prompt-cache misses of a session, from the
   // `cache.didSummary` bus event (todo 009), not one row for every break and
   // not from the log severity. It also goes through `writeBlock`, never a
-  // direct stdout/stderr write.
+  // direct stdout/stderr write. A summary of another session (an in-process
+  // sub-agent) is labeled.
+  const sessionId = getSessionId()
   const disposeCacheSummaryRows = attachCacheSummaryRows(
     loader.bus(),
     (text) => compositor.writeBlock(text),
     {
       columns: () => process.stdout.columns,
+      ...(sessionId ? { ownSessionId: sessionId } : {}),
     },
   )
 
