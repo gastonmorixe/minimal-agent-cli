@@ -21,8 +21,8 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Security
 
-- 2026-12-23: **A start from source does not run code of the project
-  folder.** `ma` and the shebangs of `src/index.ts` and `src/main.ts` start
+- 2026-12-23: **Bun does not run project code before the CLI starts from
+  source.** `ma` and the shebangs of `src/index.ts` and `src/main.ts` start
   Bun with
   `--config=/dev/null --no-env-file --no-install --tsconfig-override=/dev/null`.
   Before, an untrusted project ran its code with no trust prompt: the `paths`
@@ -32,7 +32,11 @@ terminal client is being moved out of `minimal-agent-core` into this repo
   `tsconfig.json`. The CLI from source thus no longer gets
   variables from a project `.env`: export them in the shell. `bun
   <path>/src/index.ts` without the flags still has the problem, see "Start it
-  in a project folder" in the README. The compiled binary does not change.
+  in a project folder" in the README. Bun also does not install a missing
+  package for a source plugin: run `bun install` in the plugin. The compiled
+  binary does not change. Project plugins in
+  `<cwd>/.agents/minimal-agent/plugins` are a separate matter and do not
+  change.
 
 ### Changed
 

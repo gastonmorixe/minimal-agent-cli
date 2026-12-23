@@ -95,11 +95,14 @@ bun --config=/dev/null --no-env-file --no-install --tsconfig-override=/dev/null 
 > package from the registry that a project `.npmrc` names. The CLI cannot stop
 > this, because it did not start yet, and there is no trust prompt.
 
-`ma`, the installed `minimal-agent` bin and each child process that the agent
-starts from source pass the flags. So the CLI does not get variables from the
+`ma`, the installed `minimal-agent` bin, and each agent, background runner and
+plugin script that core `selfSpawn` starts from source pass the flags. A
+command that a plugin manifest, a hook or a user script names runs as it is:
+if it starts `bun`, put the flags in its shebang or command. So the CLI does not get variables from the
 `.env` of the project. Export them in your shell. A compiled binary does not
 read these files and needs no flags. A plugin that runs from source cannot use
-the `paths` of its own `tsconfig.json`. If you set `MINIMAL_AGENT_BIN` or
+the `paths` of its own `tsconfig.json`, and Bun does not install its missing
+packages: run `bun install` in the plugin. If you set `MINIMAL_AGENT_BIN` or
 `MINIMAL_AGENT_BG_RUNTIME` to a `bun` command, put the flags in the value.
 
 One prompt, then exit:
