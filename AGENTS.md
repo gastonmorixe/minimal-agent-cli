@@ -12,7 +12,7 @@ bun run src/index.ts -p "hi"         # one prompt, then exit
 bun run src/index.ts --host-mode acp # hand the process to the ACP plugin host mode
 ```
 
-These commands are for this folder. In a different folder, use `ma` or `bun --config=/dev/null --no-env-file --no-install <path>/src/index.ts`: without the flags, Bun runs the `bunfig.toml` preload and reads the `.env` of that folder before our first line. Keep the flags in `ma` and in the shebang of `src/index.ts` (`src/e2e/bun-isolation.e2e.test.ts` tests both).
+These commands are for this folder. In a different folder, use `ma` or `bun --config=/dev/null --no-env-file --no-install --tsconfig-override=/dev/null <path>/src/index.ts`: without the flags, the `tsconfig.json` `paths` (also of a parent folder) or the `bunfig.toml` preload of that folder run its code before our first line, and Bun reads its `.env`. Keep the flags in `ma` and in the shebang of `src/index.ts` (`src/e2e/bun-isolation.e2e.test.ts` tests both).
 
 `src/index.ts` is the bin (`package.json#bin`). It calls `src/main.ts`, which does the startup work. `--host-mode <id>` needs a loaded, enabled plugin that declares that `hostModes[]` id. The `acp` mode comes from `ma-acp-plugin` in `minimal-agent-plugins`. Its host-mode argument `--approval` (off by default) turns on the approval gate. See that plugin's README. Terminal renderer docs are in `docs/tui/`. User-facing usage is in [`README.md`](README.md).
 

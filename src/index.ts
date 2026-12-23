@@ -1,12 +1,13 @@
-#!/usr/bin/env -S bun --config=/dev/null --no-env-file --no-install
+#!/usr/bin/env -S bun --config=/dev/null --no-env-file --no-install --tsconfig-override=/dev/null
 /**
  * The `minimal-agent` bin. It runs {@link main} and sets
  * `process.exitCode` from its result. It never calls `process.exit` itself,
  * so queued stdout (stream-json lines) drains before the process ends.
  * All startup logic lives in `./main.ts`.
  *
- * The flags in the shebang stop Bun from reading `bunfig.toml` and `.env` of
- * the project where the CLI starts, and from installing packages. `bun` with
+ * The flags in the shebang stop Bun from reading `tsconfig.json`,
+ * `bunfig.toml` and `.env` of the project where the CLI starts, and from
+ * installing packages. `bun` with
  * this path and no flags reads them before the first line here, so this file
  * cannot stop that (see "Start it in a project folder" in the README).
  *

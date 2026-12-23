@@ -1,4 +1,4 @@
-#!/usr/bin/env -S bun --config=/dev/null --no-env-file --no-install
+#!/usr/bin/env -S bun --config=/dev/null --no-env-file --no-install --tsconfig-override=/dev/null
 // DO NOT disable max-lines !!!
 // It's here for a reason: so I force you to decouple and split files into
 // better and smaller chunks. - the owner

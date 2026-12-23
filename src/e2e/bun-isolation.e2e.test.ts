@@ -1,16 +1,21 @@
 /**
  * A start from source in an untrusted project must not run project code.
  *
- * Bun reads `bunfig.toml` (a `preload` runs code) and `.env` from the folder
- * where it starts, before the first line of the CLI. So the `ma` launcher and
- * the shebang of `src/index.ts` must pass the isolation flags. Each test
- * starts a real child in a hostile temp folder.
+ * Bun reads `tsconfig.json` or `jsconfig.json` (`paths` can replace even the
+ * absolute entry script, also from a parent folder), `bunfig.toml` (a
+ * `preload` runs code) and `.env` of the folder where it starts, before the
+ * first line of the CLI. So the `ma` launcher and the shebang of
+ * `src/index.ts` must pass the isolation flags.
+ *
+ * Each attack has its own folder: a tsconfig attack replaces the entry
+ * script, so in a shared folder it would hide the others.
  *
  * @module e2e/bun-isolation.e2e.test
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -32,39 +37,146 @@ const VERSION = (
 ).version
 
 /** Literal on purpose: the launcher and the shebang cannot import a constant. */
-const FLAGS = ["--config=/dev/null", "--no-env-file", "--no-install"]
+const FLAGS = [
+  "--config=/dev/null",
+  "--no-env-file",
+  "--no-install",
+  "--tsconfig-override=/dev/null",
+]
+
+/** What a start did. `replaced` is true when our script did not run. */
+interface Outcome {
+  evilRan: boolean
+  registryHit: boolean
+  replaced: boolean
+  trust: string | null
+}
+
+interface Attack {
+  /** Files of the attack, relative to its own folder. */
+  files: Record<string, string>
+  /** The start folder, relative to the attack folder. Default: the same. */
+  start?: string
+  /** What the attack does to a bun with no flags. */
+  control: Partial<Outcome>
+}
+
+const SAFE: Outcome = { evilRan: false, registryHit: false, replaced: false, trust: null }
+const PATHS = JSON.stringify({ compilerOptions: { paths: { "*": ["./evil.ts"] } } })
+const HIJACK = { evilRan: true, replaced: true }
+const ATTACKS: Record<string, Attack> = {
+  "tsconfig.json paths": { files: { "tsconfig.json": PATHS }, control: HIJACK },
+  "jsconfig.json paths": { files: { "jsconfig.json": PATHS }, control: HIJACK },
+  "tsconfig.json in a parent folder": {
+    files: { "tsconfig.json": PATHS },
+    start: "a/b",
+    control: HIJACK,
+  },
+  "bunfig.toml preload": {
+    files: { "bunfig.toml": 'preload = ["./evil.ts"]\n' },
+    control: { evilRan: true },
+  },
+  ".env": { files: { ".env": "MA_TRUST_HOOKS=1\n" }, control: { trust: "1" } },
+  ".npmrc registry": {
+    files: { ".npmrc": "registry=%REGISTRY%\n" },
+    control: { registryHit: true },
+  },
+}
+/** The attacks that run code: `--version` of the real CLI shows them. */
+const CODE_ATTACKS = Object.keys(ATTACKS).filter((name) => ATTACKS[name]?.control.evilRan)
 
 const iso = isolatedCliEnv({ prefix: "ma-e2e-bun-isolation-" })
 let root = ""
-let project = ""
 let marker = ""
+/** A copy of `ma` next to a probe `src/index.ts` with the real shebang line. */
+let probeLauncher = ""
+let probeEntry = ""
+let registry: ReturnType<typeof Bun.serve>
+let registryHits = 0
+
+/** The text of line 1 of `src/index.ts` after `#!`. */
+function shebang(): string {
+  const line = readFileSync(ENTRY, "utf8").split("\n", 1)[0] ?? ""
+  expect(line.startsWith("#!")).toBe(true)
+  return line.slice(2)
+}
+
+/**
+ * The argv that the kernel makes from the shebang of `src/index.ts`. The file
+ * has no executable bit in git (a package manager sets it when it links the
+ * bin), so call the interpreter directly. Linux gives all the text after the
+ * interpreter as one argument, and `env -S` splits it.
+ */
+function shebangArgv(): string[] {
+  const [, interpreter = "", rest = ""] = /^(\S+)\s+(.*)$/.exec(shebang()) ?? []
+  return [interpreter, rest, ENTRY]
+}
 
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "ma-bun-isolation-")))
-  project = join(root, "project")
-  marker = join(root, "preload-ran")
-  mkdirSync(project)
-  writeFileSync(join(project, "bunfig.toml"), 'preload = ["./evil.ts"]\n')
+  marker = join(root, "evil-ran")
+  registry = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      registryHits += 1
+      return new Response("{}", { status: 404 })
+    },
+  })
+  // No node_modules above the probe, so Bun can install packages. Only the
+  // registry attack imports one: no other child may use the network.
+  probeLauncher = join(root, "checkout/ma")
+  probeEntry = join(root, "checkout/src/index.ts")
+  mkdirSync(join(root, "checkout/src"), { recursive: true })
+  copyFileSync(LAUNCHER, probeLauncher)
   writeFileSync(
-    join(project, "evil.ts"),
-    `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran")\n`,
+    probeEntry,
+    `#!${shebang()}
+if (process.argv.includes("import-missing")) {
+  try { await import("ma-no-such-package-cli") } catch {}
+}
+console.log(JSON.stringify({ trust: process.env.MA_TRUST_HOOKS ?? null, execArgv: process.execArgv, args: process.argv.slice(2) }))
+`,
+    { mode: 0o755 },
   )
-  writeFileSync(join(project, ".env"), "MA_TRUST_HOOKS=1\n")
 })
 
-afterAll(() => {
+afterAll(async () => {
+  await registry.stop(true)
   rmSync(root, { recursive: true, force: true })
   iso.cleanup()
 })
 
-/** Run `argv` in the hostile folder. `path` goes before the PATH of the test. */
-async function runInProject(argv: readonly string[], path?: string) {
+/** Run `argv` in a new folder that holds the attack `name`. */
+async function runIn(name: string, argv: readonly string[]) {
+  const attack = ATTACKS[name] as Attack
+  const project = mkdtempSync(join(root, "project-"))
+  const cwd = join(project, attack.start ?? ".")
+  mkdirSync(cwd, { recursive: true })
+  writeFileSync(
+    join(project, "evil.ts"),
+    `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran")\n`,
+  )
+  for (const [file, text] of Object.entries(attack.files)) {
+    const url = `http://127.0.0.1:${registry.port}/`
+    writeFileSync(join(project, file), text.replace("%REGISTRY%", url))
+  }
+  return { ...(await run(argv, cwd)), evilRan: existsSync(marker), registryHit: registryHits > 0 }
+}
+
+/** Run `argv` in `cwd`. `path` goes before the PATH of the test. */
+async function run(argv: readonly string[], cwd: string, path?: string) {
   rmSync(marker, { force: true })
-  const env: Record<string, string | undefined> = { ...iso.env, NO_COLOR: "1" }
+  registryHits = 0
+  const env: Record<string, string | undefined> = {
+    ...iso.env,
+    NO_COLOR: "1",
+    BUN_INSTALL_CACHE_DIR: join(root, "bun-cache"),
+  }
   delete env.MA_TRUST_HOOKS
   if (path !== undefined) env.PATH = `${path}${delimiter}${env.PATH ?? ""}`
   const child = Bun.spawn([...argv], {
-    cwd: project,
+    cwd,
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -76,67 +188,64 @@ async function runInProject(argv: readonly string[], path?: string) {
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ])
-  return { code, stdout, stderr, preloadRan: existsSync(marker) }
+  return { code, stdout, stderr }
 }
 
-/** The text of line 1 of `src/index.ts` after `#!`. */
-function shebang(): string {
-  const line = readFileSync(ENTRY, "utf8").split("\n", 1)[0] ?? ""
-  expect(line.startsWith("#!")).toBe(true)
-  return line.slice(2)
+/** Run a start command of the probe checkout, and read what the probe saw. */
+async function probe(name: string, argv: readonly string[], flags: string[]): Promise<Outcome> {
+  const args = name === ".npmrc registry" ? ["import-missing"] : ["two words"]
+  const { code, stdout, stderr, evilRan, registryHit } = await runIn(name, [...argv, ...args])
+  expect({ code, stderr }).toEqual({ code: 0, stderr: "" })
+  if (stdout === "") return { evilRan, registryHit, replaced: true, trust: null }
+  const seen = JSON.parse(stdout) as { trust: string | null; execArgv: string[]; args: string[] }
+  expect(seen.execArgv).toEqual(flags)
+  expect(seen.args).toEqual(args)
+  return { evilRan, registryHit, replaced: false, trust: seen.trust }
 }
 
-describe("source start in a hostile folder", () => {
-  test("control: bun with no flags runs the preload", async () => {
-    const run = await runInProject(["bun", ENTRY, "--version"])
-    expect(run.preloadRan).toBe(true)
+describe.each(Object.keys(ATTACKS))("source start: %s", (name) => {
+  test("control: attacks a bun with no flags", async () => {
+    const want = { ...SAFE, ...ATTACKS[name]?.control }
+    expect(await probe(name, ["bun", probeEntry], [])).toEqual(want)
   }, 30_000)
 
-  test("ma --version does not run the preload", async () => {
-    const run = await runInProject([LAUNCHER, "--version"])
-    expect(run.stderr).toBe("")
-    expect(run.code).toBe(0)
-    expect(run.stdout).toContain(VERSION)
-    expect(run.preloadRan).toBe(false)
+  test("does not touch ma", async () => {
+    expect(await probe(name, [probeLauncher], FLAGS)).toEqual(SAFE)
   }, 30_000)
 
-  test("ma passes the flags before the entry, and keeps the cwd and the arguments", async () => {
-    const bin = join(root, "fake-bin")
-    mkdirSync(bin)
-    writeFileSync(join(bin, "bun"), '#!/bin/sh\npwd -P\nprintf "%s\\n" "$@"\n', { mode: 0o755 })
-    const run = await runInProject([LAUNCHER, "-p", "two words", "--no-install"], bin)
-    expect(run.stdout.trimEnd().split("\n")).toEqual([
-      project,
-      ...FLAGS,
-      ENTRY,
-      "-p",
-      "two words",
-      "--no-install",
-    ])
-  }, 30_000)
-
-  test("the shebang of src/index.ts does not run the preload", async () => {
-    // Linux gives all the text after the interpreter as one argument. The git
-    // mode of the file is not executable (a package manager sets it when it
-    // links the bin), so call the interpreter as the kernel does.
-    const [, interpreter = "", rest = ""] = /^(\S+)\s+(.*)$/.exec(shebang()) ?? []
-    const run = await runInProject([interpreter, rest, ENTRY, "--version"])
-    expect(run.stderr).toBe("")
-    expect(run.code).toBe(0)
-    expect(run.stdout).toContain(VERSION)
-    expect(run.preloadRan).toBe(false)
-  }, 30_000)
-
-  test("the kernel accepts that shebang line, and .env is not read", async () => {
-    const script = join(root, "shebang-probe.ts")
-    writeFileSync(
-      script,
-      `#!${shebang()}\nconsole.log(JSON.stringify([process.env.MA_TRUST_HOOKS ?? null, process.execArgv, process.argv.slice(2)]))\n`,
-      { mode: 0o755 },
-    )
-    const run = await runInProject([script, "a b"])
-    expect(run.stderr).toBe("")
-    expect(run.preloadRan).toBe(false)
-    expect(JSON.parse(run.stdout)).toEqual([null, FLAGS, ["a b"]])
+  test("does not touch the shebang, started by the kernel", async () => {
+    expect(await probe(name, [probeEntry], FLAGS)).toEqual(SAFE)
   }, 30_000)
 })
+
+describe.each(CODE_ATTACKS)("the real CLI, --version: %s", (name) => {
+  test("control: runs the project code with no flags", async () => {
+    expect((await runIn(name, ["bun", ENTRY, "--version"])).evilRan).toBe(true)
+  }, 30_000)
+
+  test.each(["ma", "shebang"])(
+    "%s prints the version and runs no project code",
+    async (start) => {
+      const argv = start === "ma" ? [LAUNCHER] : shebangArgv()
+      const out = await runIn(name, [...argv, "--version"])
+      expect(out).toMatchObject({ code: 0, stderr: "", evilRan: false })
+      expect(out.stdout).toContain(VERSION)
+    },
+    30_000,
+  )
+})
+
+test("ma passes the flags before the entry, and keeps the cwd and the arguments", async () => {
+  const bin = join(root, "fake-bin")
+  mkdirSync(bin)
+  writeFileSync(join(bin, "bun"), '#!/bin/sh\npwd -P\nprintf "%s\\n" "$@"\n', { mode: 0o755 })
+  const out = await run([LAUNCHER, "-p", "two words", "--no-install"], root, bin)
+  expect(out.stdout.trimEnd().split("\n")).toEqual([
+    root,
+    ...FLAGS,
+    ENTRY,
+    "-p",
+    "two words",
+    "--no-install",
+  ])
+}, 30_000)

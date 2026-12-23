@@ -23,9 +23,13 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 - 2026-12-23: **A start from source does not run code of the project
   folder.** `ma` and the shebangs of `src/index.ts` and `src/main.ts` start
-  Bun with `--config=/dev/null --no-env-file --no-install`. Before, a
-  `bunfig.toml` preload in an untrusted project ran with no trust prompt, and
-  its `.env` set env variables. The CLI from source thus no longer gets
+  Bun with
+  `--config=/dev/null --no-env-file --no-install --tsconfig-override=/dev/null`.
+  Before, an untrusted project ran its code with no trust prompt: the `paths`
+  of a `tsconfig.json` or `jsconfig.json` (also in a parent folder) replaced
+  the entry script, and a `bunfig.toml` preload ran. Its `.env` set env
+  variables. A plugin from source cannot use the `paths` of its own
+  `tsconfig.json`. The CLI from source thus no longer gets
   variables from a project `.env`: export them in the shell. `bun
   <path>/src/index.ts` without the flags still has the problem, see "Start it
   in a project folder" in the README. The compiled binary does not change.
