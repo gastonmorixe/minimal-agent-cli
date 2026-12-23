@@ -119,7 +119,8 @@ export type InteractiveSessionDeps = BuildAgentCoreDeps & {
   /**
    * `--resume` target: the session store's id and directory. When set, the
    * session opens through core's `resumeSession` (S50), and
-   * `initialMessages` / `initialCheckpoint` are not used.
+   * `initialMessages` / `initialCheckpoint` / `initialThinkingPolicy` are read
+   * from the store by core instead of being seeded from deps.
    */
   resumeFrom?: { sid: string; dir: string }
 }
@@ -397,6 +398,9 @@ async function openInteractiveSession(
     ...options,
     ...(deps.initialMessages !== undefined ? { initialMessages: deps.initialMessages } : {}),
     ...(deps.initialCheckpoint !== undefined ? { initialCheckpoint: deps.initialCheckpoint } : {}),
+    ...(deps.initialThinkingPolicy !== undefined
+      ? { initialThinkingPolicy: deps.initialThinkingPolicy }
+      : {}),
   })
 }
 

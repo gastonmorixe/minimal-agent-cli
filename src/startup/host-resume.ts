@@ -23,7 +23,11 @@ import { join } from "node:path"
 
 import type { RoundCheckpoint } from "@minimal-agent/core"
 import { AGENT_VERSION } from "@minimal-agent/core/host/build-info"
-import { lastTurnRoundCheckpoint, loadSession } from "@minimal-agent/core/host/session-restore"
+import {
+  lastThinkingPolicy,
+  lastTurnRoundCheckpoint,
+  loadSession,
+} from "@minimal-agent/core/host/session-restore"
 import { NO_SIDEBAND, sidebandOf } from "@minimal-agent/core/host/sideband"
 import { BlobStore, loadBlobStoreConfig } from "@minimal-agent/core/host-kit/blob-store"
 import type { BuildAgentCoreDeps } from "@minimal-agent/core/host-kit/build-agent-core"
@@ -81,6 +85,7 @@ export function prepareHostResume(
     loader && typeof loader.sideband === "function" ? sidebandOf(loader) : NO_SIDEBAND
   const loaded = loadSession(sid, dir, { sideband })
   const checkpoint: RoundCheckpoint | null = lastTurnRoundCheckpoint(loaded.records)
+  const initialThinkingPolicy = lastThinkingPolicy(loaded.records)
   const store = SessionStore.open({
     sid,
     dir,
@@ -125,6 +130,7 @@ export function prepareHostResume(
       initialMessages: loaded.messages,
       // A cut-off turn: core closes its open tool calls before the next request.
       ...(checkpoint ? { initialCheckpoint: checkpoint } : {}),
+      ...(initialThinkingPolicy ? { initialThinkingPolicy } : {}),
     },
     messageCount: loaded.messages.length,
   }

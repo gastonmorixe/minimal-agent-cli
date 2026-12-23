@@ -116,6 +116,7 @@ import {
   primeModeFromHistory,
   type ResumedToolDisplay,
   type ResumeState,
+  resumeSeedDeps,
   unfinishedTurnHint,
 } from "./startup/resume-load.ts"
 import { isHostModeRun, isInteractiveResumeRun, isReplRun } from "./startup/resume-mode.ts"
@@ -914,6 +915,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   // S50: set when the resumed session's last turn is unfinished. The run
   // then continues that turn by itself before anything else.
   let roundCheckpoint: ResumeState["roundCheckpoint"] = null
+  let resumed: ResumeState | null = null
   const resumeSameSid = resumeSameArg !== undefined
   if (effectiveResumeArg) {
     // `text`: the full line for the user. Absent: the text of `err`.
@@ -941,7 +943,6 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
       streamInfo = { ...streamInfo, resumedFrom: resumeSid }
       failure.info = streamInfo
     }
-    let resumed: ResumeState
     try {
       resumed = loadResumeState(resumeSid, env, sidebandOf(loader))
     } catch (err) {
@@ -1115,9 +1116,9 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
     fileTrackingStore,
     initialMessages,
     // S50: resume through core's `resumeSession` when the store is open.
-    // Without a store, seed the history and the checkpoint directly.
+    // Without a store, seed the history, checkpoint, and thinking policy directly.
     ...(resumeTarget ? { resumeFrom: resumeTarget } : {}),
-    ...(roundCheckpoint ? { initialCheckpoint: roundCheckpoint } : {}),
+    ...resumeSeedDeps(resumed),
     toolTimeTracker,
     codeHighlighter,
     systemPromptOverrides: opts.systemPromptOverrides,
@@ -1285,7 +1286,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
                 cacheTtl,
                 ...coreFlags,
                 initialMessages,
-                ...(roundCheckpoint ? { initialCheckpoint: roundCheckpoint } : {}),
+                ...resumeSeedDeps(resumed),
                 loader: hasPlugins ? loader : null,
                 modeManager,
                 toolNamePolicy: opts.cliToolFilter,

@@ -15,8 +15,10 @@ import type { RoundCheckpoint } from "@minimal-agent/core"
 import { parseReplaySidecarTasks } from "@minimal-agent/core/host/session-replay-sidecar"
 import {
   compactDisplayBoundaries,
+  lastThinkingPolicy,
   lastTurnRoundCheckpoint,
   loadSession,
+  type ThinkingPolicyRecord,
 } from "@minimal-agent/core/host/session-restore"
 import type { SidebandReader } from "@minimal-agent/core/host/sideband"
 import { lastAdvertisedModeFromHistory, type ModeManager } from "@minimal-agent/core/host-kit/modes"
@@ -73,8 +75,27 @@ export interface ResumeState {
    * new message starts a new turn instead.
    */
   readonly roundCheckpoint: RoundCheckpoint | null
+  /** Newest persisted thinking-history policy record, when present. */
+  readonly initialThinkingPolicy?: ThinkingPolicyRecord
   /** Text for the `resume` startup row. */
   readonly banner: string
+}
+
+/**
+ * Session-open seed fields carried from {@link ResumeState} (unfinished-turn
+ * checkpoint and persisted thinking-history latch).
+ */
+export function resumeSeedDeps(
+  state: Pick<ResumeState, "roundCheckpoint" | "initialThinkingPolicy"> | null,
+): {
+  initialCheckpoint?: RoundCheckpoint
+  initialThinkingPolicy?: ThinkingPolicyRecord
+} {
+  if (!state) return {}
+  return {
+    ...(state.roundCheckpoint ? { initialCheckpoint: state.roundCheckpoint } : {}),
+    ...(state.initialThinkingPolicy ? { initialThinkingPolicy: state.initialThinkingPolicy } : {}),
+  }
 }
 
 /**
@@ -143,6 +164,7 @@ export function loadResumeState(
   // only the banner knows why the editor is not empty.
   const draftNote = pendingDraft !== null ? ` ${c.dim("(unsent draft restored)")}` : ""
   const roundCheckpoint = lastTurnRoundCheckpoint(loaded.records)
+  const initialThinkingPolicy = lastThinkingPolicy(loaded.records)
   const continueNote = roundCheckpoint !== null ? ` ${c.dim("(unfinished turn)")}` : ""
   const banner = `resume ${c.cyan(resumeSid)} ${c.dim(`(${initialMessages.length} message(s))`)}${repairNote}${droppedNote}${draftNote}${continueNote}`
 
@@ -158,6 +180,7 @@ export function loadResumeState(
       ...(sideband === undefined ? {} : { sideband }),
     }),
     roundCheckpoint,
+    ...(initialThinkingPolicy ? { initialThinkingPolicy } : {}),
     banner,
   }
 }
