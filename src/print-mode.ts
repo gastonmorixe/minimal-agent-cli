@@ -201,6 +201,27 @@ export function renderHumanProgressLine(event: AgentEvent): string {
   }
 }
 
+/** ` at 14:05` for a reset time (local clock), or "" when absent. */
+function resetClockTime(resetAt: number | undefined): string {
+  if (resetAt === undefined || !Number.isFinite(resetAt)) return ""
+  const d = new Date(resetAt)
+  const pad = (n: number): string => String(n).padStart(2, "0")
+  return ` at ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** ` (1d 4h)` when a long wait is known, else "" (a short wait keeps its cause only). */
+function waitLeft(nextDelayMs: number | undefined, resetAt: number | undefined): string {
+  const ms = nextDelayMs ?? (resetAt !== undefined ? resetAt - Date.now() : undefined)
+  if (ms === undefined || !Number.isFinite(ms) || ms < 60_000) return ""
+  let sec = Math.floor(ms / 1000)
+  const d = Math.floor(sec / 86400)
+  sec %= 86400
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const text = d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`
+  return ` (${text} left)`
+}
+
 /** One `human` progress line for a `status` event (a wait inside the run). */
 function renderStatusLine(event: StatusEvent): string {
   // A heartbeat repeats an open wait every 30 s (SPEC-FLEET-8). It keeps a
@@ -218,8 +239,13 @@ function renderStatusLine(event: StatusEvent): string {
       const secs = ((event.nextDelayMs ?? 0) / 1000).toFixed(1)
       return `· retrying, attempt ${event.attempt ?? "?"} in ${secs}s${cause}`
     }
-    case "waiting_for_quota":
-      return `· waiting for quota reset${cause}`
+    case "waiting_for_quota": {
+      // Q2c: print mode names the reset clock time and the time left, so a
+      // long wait reads as `at 14:05 (1d 4h)`, not as a bare duration.
+      const at = resetClockTime(event.resetAt)
+      const left = waitLeft(event.nextDelayMs, event.resetAt)
+      return `· waiting for quota reset${at}${left}${cause}`
+    }
     case "waiting_for_host":
       return `· paused, waiting for host${cause}`
     default: {

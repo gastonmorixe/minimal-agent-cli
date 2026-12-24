@@ -136,8 +136,19 @@ describe("renderHumanProgressLine", () => {
       nextDelayMs: 60_000,
       cause: "rate_limit_error",
     } as const
-    expect(renderHumanProgressLine(wait)).toBe("· waiting for quota reset (rate_limit_error)")
+    expect(renderHumanProgressLine(wait)).toBe(
+      "· waiting for quota reset (1m left) (rate_limit_error)",
+    )
     expect(renderHumanProgressLine({ ...wait, heartbeat: true })).toBe("")
+    // Q2c: a reset time adds the local clock time; a 5d 12h wait reads in days.
+    const at = new Date(2026, 11, 21, 14, 5, 0).getTime()
+    expect(
+      renderHumanProgressLine({
+        ...wait,
+        resetAt: at,
+        nextDelayMs: 475_200_000,
+      }),
+    ).toBe("· waiting for quota reset at 14:05 (5d 12h left) (rate_limit_error)")
   })
 
   test("tool_result shows ok/error status", () => {
