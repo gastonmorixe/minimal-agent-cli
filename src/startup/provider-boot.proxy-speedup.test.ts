@@ -30,6 +30,7 @@ import {
 import { registerTestProvider } from "@minimal-agent/core/testing/provider-fixture"
 
 import { resolveStartupProviderState } from "./provider-boot.ts"
+import { formatProviderStartupError, ProviderStartupError } from "./provider-startup-error.ts"
 import { validateStartupEffort } from "./startup-rows.ts"
 
 const TMP_ROOT = join(import.meta.dir, "..", "..", "tmp")
@@ -133,6 +134,37 @@ describe("native provider with proxySpeedup", () => {
         env: {},
       })
       expect(state.auth).toEqual({ type: "api-key", token: "k1" })
+    }
+  })
+
+  it("with no stored credential, tells how to use --api-key with the proxy", async () => {
+    process.env.MINIMAL_AGENT_AUTH_FILE = join(dir, "empty.jsonc")
+    resetDefaultAuthStoreForTests()
+    const text = async (opts: { proxySpeedup?: ProxySpeedupConfig; apiKeyIgnored?: boolean }) => {
+      const error = await resolveStartupProviderState({
+        opts: { model: "beta-chat", provider: "beta", apiKey: "sk-cli-secret", ...opts },
+        userConfig: {},
+        env: {},
+      }).then(
+        () => undefined,
+        (e: unknown) => e,
+      )
+      if (!(error instanceof ProviderStartupError)) throw new Error("expected a startup error")
+      return formatProviderStartupError(error)
+    }
+    const shown = await text({ proxySpeedup: PROXY, apiKeyIgnored: true })
+    expect(shown).toBe(
+      'fatal: no usable credentials for provider "beta" (model "beta-chat")\n' +
+        "  Sign in: minimal-agent provider beta login\n" +
+        "  To use --api-key with the delta proxy, remove --provider.",
+    )
+    // Only with the endpoint and the --api-key flag together.
+    for (const opts of [
+      {},
+      { proxySpeedup: PROXY },
+      { proxySpeedup: PROXY, apiKeyIgnored: false },
+    ]) {
+      expect(await text(opts)).not.toContain("--api-key")
     }
   })
 

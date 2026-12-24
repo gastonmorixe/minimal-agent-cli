@@ -112,6 +112,8 @@ export interface CliOptions {
   readonly proxyFlagForm: ProxyFlagForm | undefined
   /** One line for each given option that this run ignores. No line has a value. */
   readonly optionWarnings: readonly string[]
+  /** `--api-key` is given with a native proxy form, which ignores it. */
+  readonly apiKeyIgnored: boolean
   readonly providerModel: string | undefined
   readonly effortLevels: string[] | undefined
   readonly contextWindow: number | undefined
@@ -444,12 +446,19 @@ function readProxySpeedupFlags(args: readonly string[]): Partial<Record<ProxySpe
   return values
 }
 
+/** True when `--api-key` is a flag of this run. The args after `--host-mode` belong to that mode. */
+function hasApiKeyFlag(args: readonly string[]): boolean {
+  const hostMode = args.indexOf("--host-mode")
+  const own = hostMode === -1 ? args : args.slice(0, hostMode)
+  return own.some((a) => a === "--api-key" || a.startsWith("--api-key="))
+}
+
 /**
  * The options that the native proxy form ignores, one line each. A line never
  * has the value: it can be a secret.
  */
 function nativeProxyWarnings(
-  args: readonly string[],
+  apiKeyIgnored: boolean,
   upstreamFlag: string | undefined,
   env: EnvLike,
 ): string[] {
@@ -460,10 +469,7 @@ function nativeProxyWarnings(
         "Use --proxy-speedup-upstream to set the upstream.",
     )
   }
-  // The args after `--host-mode` belong to the host mode.
-  const hostMode = args.indexOf("--host-mode")
-  const own = hostMode === -1 ? args : args.slice(0, hostMode)
-  if (own.some((a) => a === "--api-key" || a.startsWith("--api-key="))) {
+  if (apiKeyIgnored) {
     out.push("--api-key is ignored with a native --provider. The stored credential is used.")
   }
   return out
@@ -527,7 +533,10 @@ export function parseCliOptions(
           ...(cliProxySpeedupUpstream ? { upstream: cliProxySpeedupUpstream } : {}),
           ...(proxySpeedupSurface ? { surface: proxySpeedupSurface } : {}),
         }
-  const optionWarnings = proxySpeedup ? nativeProxyWarnings(args, cliProxySpeedupUpstream, env) : []
+  const apiKeyIgnored = proxySpeedup !== undefined && hasApiKeyFlag(args)
+  const optionWarnings = proxySpeedup
+    ? nativeProxyWarnings(apiKeyIgnored, cliProxySpeedupUpstream, env)
+    : []
   const proxyFlagForm: ProxyFlagForm | undefined =
     cliProxySpeedupEndpoint === undefined ? undefined : proxySpeedup ? "native" : "generic"
   // Any other active form replaces the provider with `generic-endpoint`.
@@ -787,6 +796,7 @@ export function parseCliOptions(
     proxySpeedup,
     proxyFlagForm,
     optionWarnings,
+    apiKeyIgnored,
     providerModel,
     effortLevels,
     contextWindow,

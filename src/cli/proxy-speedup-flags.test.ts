@@ -199,6 +199,13 @@ describe("proxy speedup flags", () => {
         "--api-key is ignored with a native --provider. The stored credential is used.",
       ])
     }
+    const ignored = (raw: string[], env: Record<string, string> = {}) =>
+      parseCliOptions(normalizeArgs(raw), NO_CFG, env, NOOP_FORMATTER).apiKeyIgnored
+    expect(ignored([...native, "--api-key", "sk-cli"])).toBe(true)
+    expect(ignored([...native, "--api-key=sk-cli"])).toBe(true)
+    expect(ignored(native, { MINIMAL_AGENT_API_KEY: "sk-env" })).toBe(false)
+    expect(ignored(["--provider", "acme", "--api-key", "sk-cli"])).toBe(false)
+    expect(ignored([...native.slice(2), "--api-key", "sk-cli"])).toBe(false)
     // Only the flag is reported. The generic form uses the key.
     expect(warnings(native, { MINIMAL_AGENT_API_KEY: "sk-env" })).toEqual([])
     expect(warnings([...native.slice(2), "--api-key", "sk-cli"])).toEqual([])

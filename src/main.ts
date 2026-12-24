@@ -289,7 +289,6 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
     effortLevels,
     contextWindow,
     maxOutputTokens,
-    cliCredentialName,
     listModelsProvider,
     printFormat,
     wantJsonOutput,
@@ -493,7 +492,8 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
       effortLevels,
       contextWindow,
       maxOutputTokens,
-      cliCredentialName,
+      cliCredentialName: opts.cliCredentialName,
+      apiKeyIgnored: opts.apiKeyIgnored,
       // A resume starts on the target that the session last used (flags win).
       ...resumeTargetFlags(effectiveResumeArg, opts, effort),
     },
