@@ -6,7 +6,7 @@ status: living
 scope: cli
 working-dir: "."
 created-at: "2026-08-07T13:45:26-0400"
-updated-at: "2026-12-24T11:58:00-0500"
+updated-at: "2026-12-24T12:39:01-0500"
 format: "Keep a Changelog (pragmatic, date-stamped)"
 ---
 
@@ -18,6 +18,16 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 (cutover lands at Program 3B).
 
 ## [Unreleased]
+
+### Fixed
+
+- 2026-12-24: **A restored draft no longer doubles after a failed turn.** When
+  a request failed and you resumed the session, the input could hold the same
+  text two times, and two times more after each new failure. The next prompt
+  now replaces the restored draft in the session file, through the new session
+  record `user_rollback`. If you exit and send nothing, the draft stays. Text
+  that doubled before this fix stays in the draft: delete it one time. Version
+  0.1.2 opens a session with the new record, but ignores the record.
 
 ## [0.1.2] - 2026-12-24
 
