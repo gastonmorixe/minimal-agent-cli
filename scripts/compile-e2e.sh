@@ -39,7 +39,7 @@
 #      test CUD_SOCK, CUD_DIR, CUD_LOG and CUD_ACTION_LOG. The helper is
 #      extracted to `<home>/cache/embedded/<buildId>/ma-computer-use-plugin/
 #      native/build/ComputerUseHelper` with mode 755, passes `codesign --verify
-#      --strict`, answers the ping (protocol 2, its own path), and passes
+#      --strict`, answers the ping (protocol 3, its own path), and passes
 #      `--selftest` when the host runs the arch natively. The check stops only
 #      the helper pid that the ping gave. A ping needs no TCC grant. Skipped
 #      on other hosts, with MA_COMPILE_NO_HELPER=1, or when the binary embeds
@@ -592,10 +592,10 @@ cu_check() {
     failed "computer-use: no ping result reached the mock model" \
       "$(printf '%s\n%s\n%s' "$run_out" "$mock_log" "$(cat "$dir/daemon.log" 2>/dev/null)")"
   else
-    if grep -q ' protocol=2 ' <<<"$ping_line"; then
-      pass "computer-use: Computer ping answered by the helper (pid $CU_PID, protocol 2)"
+    if grep -q ' protocol=3 ' <<<"$ping_line"; then
+      pass "computer-use: Computer ping answered by the helper (pid $CU_PID, protocol 3)"
     else
-      failed "computer-use: the ping does not give protocol 2" "$ping_line"
+      failed "computer-use: the ping does not give protocol 3" "$ping_line"
     fi
     if [[ "$n" == "1" && "$ping_path" == "$CU_FILE" ]]; then
       pass "computer-use: the helper that answers runs the extracted file"
