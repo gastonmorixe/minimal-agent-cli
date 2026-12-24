@@ -49,7 +49,7 @@ describe("userTimestampsFromRecords: user_rollback parity with foldRecordsForDis
       },
       { kind: "tool_result", ts: ts(2), tool_use_id: "tu_1", content: "ok", isError: false },
       { kind: "user", ts: ts(3), content: "aborted follow-up", id: "u2" },
-      { kind: "user_rollback", ts: ts(4), reason: "turn_aborted" },
+      { kind: "user_rollback", ts: ts(4), reason: "turn_aborted", ids: ["u2"] },
       { kind: "user", ts: ts(5), content: "retry", id: "u3" },
     ]
 
@@ -60,7 +60,7 @@ describe("userTimestampsFromRecords: user_rollback parity with foldRecordsForDis
     expect(timestamps).toEqual([new Date(ts(0)), new Date(ts(1)), new Date(ts(2)), new Date(ts(5))])
   })
 
-  it("a failed turn drops one user record and keeps the queued text before it", () => {
+  it("a failed turn drops its prompt and its note, and keeps the queued text before it", () => {
     const records: SessionRecord[] = [
       { kind: "user", ts: ts(0), content: "go", id: "u1" },
       {
@@ -72,12 +72,13 @@ describe("userTimestampsFromRecords: user_rollback parity with foldRecordsForDis
       { kind: "tool_result", ts: ts(2), tool_use_id: "tu_1", content: "ok", isError: false },
       { kind: "user", ts: ts(3), content: "queued", id: "u2" },
       { kind: "user", ts: ts(4), content: "failed", id: "u3" },
-      { kind: "user_rollback", ts: ts(5), reason: "turn_error" },
-      { kind: "user", ts: ts(6), content: "retry", id: "u4" },
+      { kind: "user", ts: ts(5), content: "runaway note", id: "u4" },
+      { kind: "user_rollback", ts: ts(6), reason: "turn_error", ids: ["u3", "u4"] },
+      { kind: "user", ts: ts(7), content: "retry", id: "u5" },
     ]
     const timestamps = userTimestampsFromRecords(records)
     expect(timestamps).toHaveLength(foldRecordsForDisplay(records).length)
-    expect(timestamps).toEqual([0, 1, 2, 3, 6].map((s) => new Date(ts(s))))
+    expect(timestamps).toEqual([0, 1, 2, 3, 7].map((s) => new Date(ts(s))))
   })
 
   it("recomputes lastMessageIsToolUser after user_rollback so a later tool_result still merges", () => {
@@ -94,7 +95,7 @@ describe("userTimestampsFromRecords: user_rollback parity with foldRecordsForDis
       },
       { kind: "tool_result", ts: ts(2), tool_use_id: "tu_1", content: "1", isError: false },
       { kind: "user", ts: ts(3), content: "stale", id: "u2" },
-      { kind: "user_rollback", ts: ts(4), reason: "turn_error" },
+      { kind: "user_rollback", ts: ts(4), reason: "turn_error", ids: ["u2"] },
       { kind: "tool_result", ts: ts(5), tool_use_id: "tu_2", content: "2", isError: false },
     ]
 

@@ -860,16 +860,17 @@ export function userTimestampsFromRecords(records: readonly SessionRecord[]): (D
         continue
       }
       case "user_rollback": {
-        // As the fold: a draft takes all trailing text, a failed turn one record.
+        // As the fold: a draft takes all trailing user text, and a failed turn
+        // takes the records that it names.
         const all = rec.reason === "draft_replaced"
+        const own = new Set(rec.ids?.map((id) => userIdToIndex.get(id)))
         if (all && kinds[kinds.length - 1] === "assistant_tool") {
           out.pop()
           kinds.pop()
         }
-        while (kinds.length > 0 && kinds[kinds.length - 1] === "plain_user") {
+        while (kinds[kinds.length - 1] === "plain_user" && (all || own.has(out.length - 1))) {
           out.pop()
           kinds.pop()
-          if (!all) break
         }
         for (const [k, v] of userIdToIndex) if (v >= out.length) userIdToIndex.delete(k)
         lastMessageIsToolUser = kinds[kinds.length - 1] === "tool_user"
