@@ -100,6 +100,10 @@ export function renderTurnNotice(notice: TurnNotice): string {
       return `\n  ${c.boldYellow("!")} ${c.yellow(
         `A turn.willStop hook blocked the stop more than ${notice.cap} times in a row. Ended the turn.`,
       )}`
+    case "media_stripped":
+      return `\n  ${c.boldYellow("!")} ${c.yellow(
+        `Model "${notice.model}" rejected media input. Replaced ${notice.count} media block(s) with text and resent the turn.`,
+      )}`
     default: {
       const _exhaustive: never = notice
       return _exhaustive

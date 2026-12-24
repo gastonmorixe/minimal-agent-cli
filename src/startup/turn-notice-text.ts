@@ -89,6 +89,8 @@ export function turnNoticePlainText(notice: TurnNotice): string {
       return `[model] Could not adopt model "${notice.requested}" (${notice.reason}); kept "${notice.model}".`
     case "stop_hook_capped":
       return `[stop hook] A turn.willStop hook blocked the stop more than ${notice.cap} times in a row; ended the turn.`
+    case "media_stripped":
+      return `[media] Model "${notice.model}" rejected media input. Replaced ${notice.count} media block(s) with text and resent the turn.`
     default: {
       const _exhaustive: never = notice
       return _exhaustive
