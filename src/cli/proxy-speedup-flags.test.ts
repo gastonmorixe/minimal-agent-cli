@@ -189,10 +189,13 @@ describe("proxy speedup flags", () => {
     expect(parse(["--provider", "acme"]).optionWarnings).toEqual([])
   })
 
-  test("the native form reports an ignored --api-key flag, without its value (F9)", () => {
+  test("the native form reports each ignored API key source, without its value (F9)", () => {
     const native = ["--provider", "acme", "--proxy-speedup-endpoint", "https://delta.example.com"]
-    const warnings = (raw: string[], env: Record<string, string> = {}) =>
-      parseCliOptions(normalizeArgs(raw), NO_CFG, env, NOOP_FORMATTER).optionWarnings
+    const warnings = (
+      raw: string[],
+      env: Record<string, string> = {},
+      cfg: { apiKey?: string } = NO_CFG,
+    ) => parseCliOptions(normalizeArgs(raw), cfg, env, NOOP_FORMATTER).optionWarnings
 
     for (const key of [["--api-key", "sk-cli"], ["--api-key=sk-cli"]]) {
       expect(warnings([...native, ...key])).toEqual([
@@ -206,9 +209,36 @@ describe("proxy speedup flags", () => {
     expect(ignored(native, { MINIMAL_AGENT_API_KEY: "sk-env" })).toBe(false)
     expect(ignored(["--provider", "acme", "--api-key", "sk-cli"])).toBe(false)
     expect(ignored([...native.slice(2), "--api-key", "sk-cli"])).toBe(false)
-    // Only the flag is reported. The generic form uses the key.
-    expect(warnings(native, { MINIMAL_AGENT_API_KEY: "sk-env" })).toEqual([])
-    expect(warnings([...native.slice(2), "--api-key", "sk-cli"])).toEqual([])
+    const ENV = { MINIMAL_AGENT_API_KEY: "sk-env" }
+    const CFG = { apiKey: "sk-cfg" }
+    const line = (source: string) =>
+      `${source} is ignored with a native --provider. The stored credential is used.`
+    expect(warnings(native, ENV)).toEqual([line("MINIMAL_AGENT_API_KEY")])
+    expect(warnings(native, {}, CFG)).toEqual([line("apiKey in the config file")])
+    expect(warnings([...native, "--api-key", "sk-cli"], ENV, CFG)).toEqual([
+      line("--api-key"),
+      line("MINIMAL_AGENT_API_KEY"),
+      line("apiKey in the config file"),
+    ])
+    expect(warnings(native, { MINIMAL_AGENT_API_KEY: " " }, { apiKey: "" })).toEqual([])
+    // The generic form uses the key, and a run with no proxy is silent.
+    expect(warnings([...native.slice(2), "--api-key", "sk-cli"], ENV, CFG)).toEqual([])
+    expect(warnings(["--provider", "acme"], ENV, CFG)).toEqual([])
+  })
+
+  test("an --api-key after -- or --host-mode is not a flag of this run", () => {
+    const native = ["--provider", "acme", "--proxy-speedup-endpoint", "https://delta.example.com"]
+    for (const rest of [
+      ["--", "--api-key", "sk-text"],
+      ["--", "--api-key=sk-text"],
+      ["--", "--host-mode", "acp", "--api-key", "sk-text"],
+      ["--host-mode", "acp", "--api-key", "sk-text"],
+      ["--host-mode", "acp", "--", "--api-key", "sk-text"],
+    ]) {
+      const opts = parseCliOptions([...native, ...rest], NO_CFG, NO_ENV, NOOP_FORMATTER)
+      expect(opts.apiKeyIgnored).toBe(false)
+      expect(opts.optionWarnings).toEqual([])
+    }
   })
 
   test("proxyFlagForm names the form that the endpoint flag selected (F8)", () => {

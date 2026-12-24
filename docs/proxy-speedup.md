@@ -51,8 +51,8 @@ All four flags belong to the `endpoint` global flag group (`value: "required"`).
 
 `parseCliOptions` keeps `provider` and `cliCredentialName`, and puts the proxy settings in `CliOptions.proxySpeedup` (`endpoint`, `key`, `upstream`, `surface`). The key and the surface can come from the env. The upstream comes only from the flag. `endpoint`, `format`, `proxyKey` and `proxyUpstream` do not get the proxy values.
 
-1. **Startup checks:** `resolveStartupProviderState` stops the start for an endpoint that is not an `http(s)` URL, a custom surface, or a model whose surface is not `openai-chat-completions`.
-2. **Credential:** the stored credential is resolved as in a run with no proxy (`--credential-name`, then the config, then the resumed session). An OAuth refresh still works. `--api-key` has no effect on a native provider, with or without the proxy. In the native form, the CLI writes one warning line on stderr for it. If there is also no stored credential, the start fails, and the error says: `To use --api-key with the delta proxy, remove --provider.`
+1. **Startup checks:** `resolveStartupProviderState` stops the start for an endpoint that is not an `http(s)` URL, an endpoint with plain `http://` on a host that is not loopback, a custom surface, or a model whose surface is not `openai-chat-completions`.
+2. **Credential:** the stored credential is resolved as in a run with no proxy (`--credential-name`, then the config, then the resumed session). An OAuth refresh still works. `--api-key`, `MINIMAL_AGENT_API_KEY` and `apiKey` of the config file have no effect on a native provider, with or without the proxy. In the native form, the CLI writes one warning line on stderr for each of them that is set, without the value. If `--api-key` is set and there is no stored credential, the start fails, and the error says: `To use --api-key with the delta proxy, remove --provider.`
 3. **Upstream:** with no `--proxy-speedup-upstream`, core sends the request URL of the provider as `X-Delta-Upstream`. So the credential does not go to the default upstream of the proxy. The CLI ignores `MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM` here and writes one warning line on stderr, without the value: the variable can be left from a run with a different provider, and the credential would go there.
 4. **Target switch:** `/model`, `/provider` and a host-mode switch to a model with a different surface give an error, and the target does not change.
 5. **Banner:** the `proxy` row shows the endpoint and the upstream (`auto` with no override), with no userinfo, query or fragment. It never shows the key.
@@ -61,6 +61,13 @@ All four flags belong to the `endpoint` global flag group (`value: "required"`).
 8. **Sub-agents:** a worker does not get the proxy settings. It calls its provider directly.
 9. **Host mode:** put the proxy flags before `--host-mode <id>`. The args after it go to the host mode, so a proxy flag there does not turn on the proxy.
 10. **Old proxy:** delta proxy 0.2.3 and older forwards only `Authorization`. A provider that needs another header then fails, for example `opencode-go` with 400 `MissingSessionID`. When the proxy relays a 400 or 401 of the upstream and the error has no hint of its own, the CLI adds one line that says that the proxy is possibly 0.2.3 or older (`src/ui/turn-error.ts`). The cause can also be a wrong credential or a bad request. A context length error that the provider plugin recognizes does not get the line. The JSON events and ACP do not have it. Upgrade the proxy first, then the CLI. For a rollback, do the CLI first, then the proxy.
+11. **Plain http:** the request carries the provider credential, so the endpoint must use `https://`. Plain `http://` is permitted only for `localhost`, `*.localhost`, 127.0.0.0/8 and `[::1]`. For a remote proxy with no https, use a local tunnel and give the `http://localhost:<port>` URL. Core does the same check before each request, and an SDK caller gets the permanent error `delta_proxy.bad_endpoint`. Nothing is sent.
+
+Known limits of the native form:
+
+1. The upstream URL can still use plain `http://`. The generic form does not check the endpoint for plain `http://`.
+2. An older proxy that does not mark a 401 of the provider: the CLI shows a proxy key failure, and an expired OAuth token is not refreshed. Upgrade the proxy.
+3. If a provider plugin leaves an open reply with no read and no cancel, the next turns send the full history until the proxy closes that reply. The result is correct, but there is no speedup. No first-party Chat Completions plugin was found that does this.
 
 The session record saves the process argv. In each run, the CLI changes these values before it saves the argv:
 

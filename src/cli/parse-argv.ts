@@ -446,10 +446,13 @@ function readProxySpeedupFlags(args: readonly string[]): Partial<Record<ProxySpe
   return values
 }
 
-/** True when `--api-key` is a flag of this run. The args after `--host-mode` belong to that mode. */
+/**
+ * True when `--api-key` is a flag of this run. The args after `--` are text,
+ * and the args after `--host-mode` belong to that mode.
+ */
 function hasApiKeyFlag(args: readonly string[]): boolean {
-  const hostMode = args.indexOf("--host-mode")
-  const own = hostMode === -1 ? args : args.slice(0, hostMode)
+  const end = args.findIndex((a) => a === "--" || a === "--host-mode")
+  const own = end === -1 ? args : args.slice(0, end)
   return own.some((a) => a === "--api-key" || a.startsWith("--api-key="))
 }
 
@@ -461,6 +464,7 @@ function nativeProxyWarnings(
   apiKeyIgnored: boolean,
   upstreamFlag: string | undefined,
   env: EnvLike,
+  configApiKey: string | undefined,
 ): string[] {
   const out: string[] = []
   if (upstreamFlag === undefined && env.MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM?.trim()) {
@@ -469,8 +473,13 @@ function nativeProxyWarnings(
         "Use --proxy-speedup-upstream to set the upstream.",
     )
   }
-  if (apiKeyIgnored) {
-    out.push("--api-key is ignored with a native --provider. The stored credential is used.")
+  const keySources = [
+    ...(apiKeyIgnored ? ["--api-key"] : []),
+    ...(env.MINIMAL_AGENT_API_KEY?.trim() ? ["MINIMAL_AGENT_API_KEY"] : []),
+    ...(configApiKey?.trim() ? ["apiKey in the config file"] : []),
+  ]
+  for (const source of keySources) {
+    out.push(`${source} is ignored with a native --provider. The stored credential is used.`)
   }
   return out
 }
@@ -535,7 +544,7 @@ export function parseCliOptions(
         }
   const apiKeyIgnored = proxySpeedup !== undefined && hasApiKeyFlag(args)
   const optionWarnings = proxySpeedup
-    ? nativeProxyWarnings(apiKeyIgnored, cliProxySpeedupUpstream, env)
+    ? nativeProxyWarnings(apiKeyIgnored, cliProxySpeedupUpstream, env, userConfig.apiKey)
     : []
   const proxyFlagForm: ProxyFlagForm | undefined =
     cliProxySpeedupEndpoint === undefined ? undefined : proxySpeedup ? "native" : "generic"

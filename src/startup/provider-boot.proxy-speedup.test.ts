@@ -214,4 +214,20 @@ describe("native provider with proxySpeedup", () => {
     await expect(boot({ endpoint: "delta.example.com" })).rejects.toThrow("invalid endpoint URL")
     await expect(boot({ endpoint: "ftp://delta.example.com" })).rejects.toThrow("http:// or https")
   })
+
+  it("rejects plain http to a remote proxy, and accepts it on a loopback host", async () => {
+    const error = await boot({ endpoint: "http://delta.example.com/?key=url-secret" }).then(
+      () => undefined,
+      (e: unknown) => e as Error,
+    )
+    expect(error?.message).toContain("must use https")
+    expect(error?.message).not.toContain("url-secret")
+    for (const endpoint of [
+      "http://localhost:8080",
+      "http://127.0.0.1:8080",
+      "http://[::1]:8080",
+    ]) {
+      expect((await boot({ endpoint })).selectedProviderId).toBe("beta")
+    }
+  })
 })

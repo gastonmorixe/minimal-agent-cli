@@ -6,7 +6,7 @@ status: living
 scope: cli
 working-dir: "."
 created-at: "2026-08-07T13:45:26-0400"
-updated-at: "2026-12-24T14:03:00-0500"
+updated-at: "2026-12-24T17:00:35-0500"
 format: "Keep a Changelog (pragmatic, date-stamped)"
 ---
 
@@ -27,6 +27,11 @@ terminal client is being moved out of `minimal-agent-core` into this repo
   fragment are cut from the URLs of `--endpoint`, `--proxy-speedup-endpoint` and
   `--proxy-speedup-upstream`. An old index file can still hold these values.
   **If you used a key as a flag before, rotate it.**
+- 2026-12-24: **With `--provider`, the delta proxy must use https.** The request
+  carries your provider credential, so the CLI refuses a plain `http://` endpoint
+  at the start. Plain http is permitted only for `localhost`, `*.localhost`,
+  127.0.0.0/8 and `[::1]`. For a remote proxy with no https, use a local tunnel.
+  Without `--provider`, nothing changes: plain http is still accepted there.
 
 ### Added
 
@@ -51,7 +56,7 @@ terminal client is being moved out of `minimal-agent-core` into this repo
   now keeps provider X and ignores K.** Before, the endpoint replaced the
   provider, and the run used K. Now the run uses the stored credential of X, which
   can be a different account, and the URL of X. A warning says that the key is
-  ignored. The CLI also ignores `MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM` in this
+  ignored, also for `MINIMAL_AGENT_API_KEY` and `apiKey` in the config file. The CLI also ignores `MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM` in this
   form, with a warning. With no stored credential, the start fails. It also
   fails for a model that does not use Chat Completions or is not in the catalog
   of X. **To use K as before, remove `--provider X`.** Set
