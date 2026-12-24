@@ -800,16 +800,18 @@ export function toolDisplaysFromRecords(
   return out
 }
 
+type TimestampEntryKind = "plain_user" | "tool_user" | "assistant_plain" | "assistant_tool"
+
 /**
  * Derives a per-message timestamp list aligned with the message array that
  * folding produces from the same records: one entry per user/assistant
  * message, `null` where a record carried no parseable `ts`. Honors `rewind`
- * records by truncating back to the rewound user message, and merges
- * consecutive tool-result user records the same way folding does so indexes
- * stay aligned.
+ * and `user_rollback` records and merges consecutive tool-result user records
+ * the same way folding does so indexes stay aligned.
  */
 export function userTimestampsFromRecords(records: readonly SessionRecord[]): (Date | null)[] {
   const out: (Date | null)[] = []
+  const kinds: TimestampEntryKind[] = []
   // Track which user-record ids we've already produced a message for,
   // so a `rewind` can truncate `out` to the matching offset.
   const userIdToIndex = new Map<string, number>()
@@ -820,33 +822,54 @@ export function userTimestampsFromRecords(records: readonly SessionRecord[]): (D
       case "note":
         continue
       case "user": {
-        out.push(parseDate(rec.ts))
-        if (rec.id !== undefined) userIdToIndex.set(rec.id, out.length - 1)
-        lastMessageIsToolUser =
+        const isToolUser =
           Array.isArray(rec.content) && rec.content.some((b) => b.type === "tool_result")
+        out.push(parseDate(rec.ts))
+        kinds.push(isToolUser ? "tool_user" : "plain_user")
+        if (rec.id !== undefined) userIdToIndex.set(rec.id, out.length - 1)
+        lastMessageIsToolUser = isToolUser
         continue
       }
-      case "assistant":
+      case "assistant": {
+        const hasToolUse =
+          Array.isArray(rec.content) && rec.content.some((b) => b.type === "tool_use")
         out.push(parseDate(rec.ts))
+        kinds.push(hasToolUse ? "assistant_tool" : "assistant_plain")
         lastMessageIsToolUser = false
         continue
+      }
       case "tool_result":
         if (lastMessageIsToolUser) {
-          // Appends to the existing user message; no new index, ts of
+          // Appends to the existing user message: no new index, ts of
           // the parent user record stays as the chip-relevant time.
           continue
         }
         // Starts a new synthetic user message.
         out.push(parseDate(rec.ts))
+        kinds.push("tool_user")
         lastMessageIsToolUser = true
         continue
       case "rewind": {
         const targetIdx = userIdToIndex.get(rec.to)
         if (targetIdx === undefined) continue
         out.length = targetIdx + 1
-        // Prune the map; any id pointing past the kept range goes away.
+        kinds.length = targetIdx + 1
+        // Prune the map: any id pointing past the kept range goes away.
         for (const [k, v] of userIdToIndex) if (v > targetIdx) userIdToIndex.delete(k)
-        lastMessageIsToolUser = false
+        lastMessageIsToolUser = kinds[kinds.length - 1] === "tool_user"
+        continue
+      }
+      case "user_rollback": {
+        if (kinds[kinds.length - 1] === "assistant_tool") {
+          out.pop()
+          kinds.pop()
+        }
+        while (kinds.length > 0 && kinds[kinds.length - 1] === "plain_user") {
+          out.pop()
+          kinds.pop()
+        }
+        for (const [k, v] of userIdToIndex) if (v >= out.length) userIdToIndex.delete(k)
+        lastMessageIsToolUser = kinds[kinds.length - 1] === "tool_user"
         continue
       }
       default:

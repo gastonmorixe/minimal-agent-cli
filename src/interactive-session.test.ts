@@ -9,7 +9,7 @@
  * routing can be characterized without timers or TUI singletons.
  */
 
-import { afterEach, describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it, spyOn } from "bun:test"
 
 import type { AuthResult } from "@minimal-agent/core/host/auth"
 import {
@@ -591,5 +591,18 @@ describe("InteractiveSession", () => {
       name: "AbortError",
     })
     expect(transcript.join("\n")).toContain("NoSuchTool")
+  })
+
+  it("delegates notePendingDraftExtracted() to agentCore", async () => {
+    const sendFn = async function* (): AsyncGenerator<string, StreamedResponse, undefined> {
+      yield "ok"
+      return response("ok")
+    }
+    const session = await createSession(sendFn)
+    const spy = spyOn(session.agentCore(), "notePendingDraftExtracted")
+
+    session.notePendingDraftExtracted()
+
+    expect(spy).toHaveBeenCalledTimes(1)
   })
 })

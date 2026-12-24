@@ -1123,6 +1123,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
     codeHighlighter,
     systemPromptOverrides: opts.systemPromptOverrides,
   })
+  if (pendingDraft !== null) agent.notePendingDraftExtracted()
   // Bind the fork slot before session.willStart, so its plugins can fork.
   liveFork.bind(agent.agentCore())
   void hostLifecycle.sessionStart?.({ sid: getSessionId(), cwd, model: selectedModel })

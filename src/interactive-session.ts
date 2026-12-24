@@ -487,6 +487,10 @@ export class InteractiveSession implements ReplAgentLike {
     this.session.agentCore().noteSessionResumed()
   }
 
+  notePendingDraftExtracted(): void {
+    this.session.agentCore().notePendingDraftExtracted()
+  }
+
   compact(opts?: CompactRequestOpts) {
     return this.session.agentCore().compact(opts)
   }
