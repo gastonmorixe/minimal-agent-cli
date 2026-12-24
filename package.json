@@ -21,7 +21,7 @@
     "node": ">=22.18.0"
   },
   "dependencies": {
-    "@minimal-agent/core": "git+ssh://git@github.com/gastonmorixe/minimal-agent-core.git#2171275f97ef000b1c2608e52e9758ed3eb3a7fc"
+    "@minimal-agent/core": "git+ssh://git@github.com/gastonmorixe/minimal-agent-core.git#84c310cdeee9dd497461ecec21dd6eeae76d21f0"
   },
   "scripts": {
     "start": "bun run src/index.ts",
