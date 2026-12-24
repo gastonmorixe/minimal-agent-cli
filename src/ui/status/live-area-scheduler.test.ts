@@ -164,7 +164,12 @@ describe("LiveAreaScheduler — repaint dedup & routing", () => {
         mk("fleet", "◈ fleet"),
       ],
       sink,
-      { setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, logger: () => {} },
+      {
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+        now: clock.now,
+        logger: () => {},
+      },
     )
     sched.start()
     await clock.tick(0)
@@ -182,7 +187,12 @@ describe("LiveAreaScheduler — repaint dedup & routing", () => {
         makeSlot({ id: "intercom", order: 90, invoke: async () => "⇆ intercom" }),
       ],
       sink,
-      { setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, logger: () => {} },
+      {
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+        now: clock.now,
+        logger: () => {},
+      },
     )
     sched.start()
     await clock.tick(0)
