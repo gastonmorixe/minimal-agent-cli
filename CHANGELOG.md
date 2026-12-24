@@ -6,7 +6,7 @@ status: living
 scope: cli
 working-dir: "."
 created-at: "2026-08-07T13:45:26-0400"
-updated-at: "2026-12-19T07:35:00-0500"
+updated-at: "2026-12-24T11:58:00-0500"
 format: "Keep a Changelog (pragmatic, date-stamped)"
 ---
 
@@ -18,6 +18,8 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 (cutover lands at Program 3B).
 
 ## [Unreleased]
+
+## [0.1.2] - 2026-12-24
 
 ### Security
 
@@ -45,8 +47,64 @@ terminal client is being moved out of `minimal-agent-core` into this repo
   in a project folder" in the README. Bun also does not install a missing
   package for a source plugin: run `bun install` in the plugin. The compiled
   binary does not change. This does not make an untrusted folder safe: the
-  CLI still loads the plugins in `<cwd>/.agents/minimal-agent/plugins` with no
-  trust prompt.
+  tools and commands of a session still run in that folder.
+- 2026-12-23: **Live-area scripts of plugins start in a neutral folder.**
+  Before, a live-area slot command started in the folder of its plugin, so Bun
+  could read the `tsconfig.json`, `bunfig.toml` or `.env` of the project. The
+  script now gets the project folder in `MINIMAL_AGENT_CWD` and its plugin
+  folder in `TUI_PLUGIN_DIR`. A script that used its start folder must read
+  these values.
+
+### Added
+
+- 2026-12-23: **Cache summary rows at milestones, not one row for each
+  miss** (todo 009). A session gets a row at its miss 1, 3, 10, 30 and so on.
+  The REPL subscribes to the `cache.didSummary` bus event with
+  `attachCacheSummaryRows` (`src/ui/status/cache-summary-row.ts`) instead of
+  one `cache.didBreak` row for each break. The row is loud (`◆`, solid) only
+  for a loud summary (a fixable miss with a real cost), else a quiet dim row
+  (`◇`). A summary of another session is labeled with its first 8 characters,
+  as the break row. The break row file stays for hosts that show each break.
+- 2026-12-23: **A notice shows when the model rejects media input.** Core
+  replaces the images, documents, audio and video in the history with a short
+  text and sends the turn again once. The CLI shows one warning line with the
+  model and the number of replaced blocks. The session log keeps the media, so
+  a resume can pay one more rejected request.
+
+### Changed
+
+- 2026-12-23: **Resume and fork keep the thinking-history state of the
+  session.** `--resume`, `--resume-same-sid` and an ACP resume restore it. So
+  a session that fell back from `--thinking-history keep` to `strip` does not
+  start with `keep` again. The default stays `strip`. `keep` now works only on
+  the models that the Anthropic plugin marks for it.
+- 2026-12-23: **The CLI stops plugins and their child processes cleanly on
+  exit.** It runs the cleanup of each plugin, sends SIGTERM to the child
+  processes that it tracks, and sends SIGKILL to those that still run after
+  1.5 s. This covers the end of a REPL, a `-p` run, a failed run, a host mode,
+  SIGTERM and SIGHUP. A signal exit waits at most 3.25 s for this cleanup.
+- 2026-12-24: Pin core to `d3b16819` (0.1.1 had `c92119d5`). With this core:
+  - An unknown provider error code stops after 3 retries.
+  - A complete reply is not requested again when the provider keeps the
+    connection open or resets it.
+  - The final turn of a wrap-up is not sent again after a timeout cut.
+  - The system prompt has at most 2 cache markers, so the message anchor
+    fits in the limit of 4.
+  - An image in a failed tool result no longer makes the Anthropic API reject
+    the request.
+  - Config hooks can run on plugin events (`event.NAME` keys in `hooks.json`).
+  - A Claude 5.6 reply that stops with `schema_enforcement_failed` is discarded
+    and tried again, at most 2 times.
+
+### Fixed
+
+- 2026-12-23: **Raw markdown fragments stayed in scrollback after the terminal
+  became narrower.** mdstream keeps the width from its start, so its live
+  previews wrapped and each redraw left a fragment. The CLI now cuts each
+  preview to the live width. Known limit: a preview that is on screen during
+  the resize can still leave one fragment.
+
+## [0.1.1] and earlier
 
 ### Changed
 
@@ -68,15 +126,6 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 - 2026-12-06 `bea94ce`: core pin moved to `532a2d5` (live-area `nowMs`).
 
 ### Added
-
-- 2026-12-23: **One cache summary row for each session, not one row for
-  each miss** (todo 009). The REPL subscribes to the `cache.didSummary` bus
-  event with `attachCacheSummaryRows` (`src/ui/status/cache-summary-row.ts`)
-  instead of one `cache.didBreak` row for each break. The row is loud
-  (`◆`, solid) only for a loud summary (a fixable miss with a real cost),
-  else a quiet dim row (`◇`). A summary of another session is labeled with
-  its first 8 characters, as the break row. The break row file stays for
-  hosts that show each break.
 
 `--subagent-unclamped-tools` lets specialists use role tools outside the
 lead's `--tools` list. The default is off. `--no-subagent-unclamped-tools`
