@@ -61,6 +61,8 @@ interface Seen {
   body: { canon?: number; model?: string; prefix_len?: number; turn_id?: string }
 }
 let seen: Seen[] = []
+/** When set, the proxy relays this error of the upstream. */
+let upstreamError: { status: number; code: string; message: string } | undefined
 
 const proxy = Bun.serve({
   port: 0,
@@ -71,6 +73,13 @@ const proxy = Bun.serve({
     if (req.headers.get("x-delta-proxy-key") !== PROXY_KEY) {
       const error = { code: "unauthorized", message: "missing or invalid X-Delta-Proxy-Key" }
       return Response.json({ error }, { status: 401 })
+    }
+    if (upstreamError) {
+      const { status, ...error } = upstreamError
+      return Response.json(
+        { error: { ...error, type: "upstream_error", upstream_status: status } },
+        { status, headers: { "x-delta-proxy": "1" } },
+      )
     }
     const frames = [
       { choices: [{ index: 0, delta: { content: "VIA-PROXY" }, finish_reason: "stop" }] },
@@ -91,6 +100,7 @@ afterAll(() => {
 
 beforeEach(() => {
   seen = []
+  upstreamError = undefined
 })
 
 async function runCli(args: string[], proxyKey = PROXY_KEY, env: Record<string, string> = {}) {
@@ -242,6 +252,24 @@ describe("native provider through the delta proxy (real CLI)", () => {
     expect(run.stderr).toContain("anthropic-messages")
     expect(run.stdout + run.stderr).not.toContain(PROXY_KEY)
     expect(seen).toEqual([])
+  }, 60_000)
+
+  it("with --api-key and no stored credential, says to remove --provider", async () => {
+    const env = { MINIMAL_AGENT_AUTH_FILE: join(ISO.agentHome, "no-auth.jsonc") }
+    const run = await runCli([...CHAT, "--api-key", "sk-flag-secret", "-p", "hi"], PROXY_KEY, env)
+    expect(run.exitCode).toBe(1)
+    expect(run.stderr).toContain("To use --api-key with the delta proxy, remove --provider.")
+    expect(run.stdout + run.stderr).not.toContain("sk-flag-secret")
+    expect(run.stdout + run.stderr).not.toContain(PROXY_KEY)
+    expect(seen).toEqual([])
+  }, 60_000)
+
+  it("a 400 of the upstream names a possible old proxy", async () => {
+    upstreamError = { status: 400, code: "MissingSessionID", message: "Missing session ID" }
+    const run = await runCli([...CHAT, ...PIN, "-p", "hi"])
+    expect(run.exitCode).toBe(1)
+    expect(run.stderr).toContain("MissingSessionID")
+    expect(run.stderr).toContain("The delta proxy is possibly 0.2.3 or older")
   }, 60_000)
 
   it("a rejected proxy key fails with one request, and the key is not shown", async () => {

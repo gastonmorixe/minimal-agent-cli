@@ -136,6 +136,9 @@ export function unknownTargetError(
  * for a named credential (`ref`), or when the provider has a saved credential
  * (`saved`), that text is false, and the protocol message is the stderr
  * summary. Only an unnamed run with no saved credential keeps the core text.
+ *
+ * `apiKeyIgnored`: the run gave `--api-key` with the delta proxy and a native
+ * `--provider`. That form ignores the key, so a line says how to use it.
  */
 export function credentialError(
   cause: Error,
@@ -144,6 +147,7 @@ export function credentialError(
   model: string,
   ref: string | undefined,
   saved: boolean,
+  apiKeyIgnored = false,
 ): ProviderStartupError {
   const summary =
     ref !== undefined
@@ -157,6 +161,7 @@ export function credentialError(
     if (saved) next.push("Or select a saved name with --credential-name <name>.")
   }
   if (!saved || ref === undefined) next.push(login)
+  if (apiKeyIgnored) next.push("To use --api-key with the delta proxy, remove --provider.")
   const protocolMessage = ref !== undefined || saved ? summary : message
   return new ProviderStartupError(protocolMessage, summary, next, { cause })
 }

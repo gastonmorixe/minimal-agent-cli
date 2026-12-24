@@ -33,6 +33,7 @@ import {
   type ProxySpeedupConfig,
 } from "@minimal-agent/core/plugin-api/llm/delta-proxy"
 import type { CliOptions } from "../cli/parse-argv.ts"
+import { setNativeProxyActive } from "../ui/turn-error.ts"
 import { errorText } from "./core-text.ts"
 import { credentialError, selectionError, unknownTargetError } from "./provider-startup-error.ts"
 import { resolveBootModel, resolveSingleStoredProviderBootModel } from "./resolve-boot-model.ts"
@@ -109,6 +110,7 @@ export interface ResolveStartupProviderStateInput {
       | "proxyKey"
       | "proxyUpstream"
       | "proxySpeedup"
+      | "apiKeyIgnored"
       | "providerModel"
       | "effortLevels"
       | "contextWindow"
@@ -185,6 +187,7 @@ export async function resolveStartupProviderState(
       selectedModel.match(/\[(1|2)m\]$/i)?.[0],
     )
   }
+  setNativeProxyActive(input.opts.proxySpeedup !== undefined)
   if (input.opts.proxySpeedup) {
     checkNativeProxySpeedup(
       input.opts.proxySpeedup,
@@ -247,6 +250,7 @@ export async function resolveStartupProviderState(
         selectedModelBase,
         requestedCredentialName,
         err.credentialedProviders.some((p) => p.providerId === selectedProviderId),
+        input.opts.proxySpeedup !== undefined && input.opts.apiKeyIgnored,
       )
     }
     if (err instanceof CoreError) throw new Error(errorText(err), { cause: err })

@@ -6,7 +6,7 @@ status: living
 scope: cli
 working-dir: "."
 created-at: "2026-08-07T13:45:26-0400"
-updated-at: "2026-12-24T12:39:01-0500"
+updated-at: "2026-12-24T14:03:00-0500"
 format: "Keep a Changelog (pragmatic, date-stamped)"
 ---
 
@@ -18,6 +18,52 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 (cutover lands at Program 3B).
 
 ## [Unreleased]
+
+### Security
+
+- 2026-12-24: **The session index no longer gets your keys.** The CLI saves its
+  command line in the session index (`index.jsonl`). The values of `--api-key`
+  and `--proxy-speedup-key` are now `[REDACTED]`. The user, password, query and
+  fragment are cut from the URLs of `--endpoint`, `--proxy-speedup-endpoint` and
+  `--proxy-speedup-upstream`. An old index file can still hold these values.
+  **If you used a key as a flag before, rotate it.**
+
+### Added
+
+- 2026-12-24: **`--provider` works with the delta proxy.** With
+  `--proxy-speedup-endpoint`, the CLI now keeps the provider, its stored
+  credential (also with `--credential-name`), its headers and its model catalog,
+  and sends the chat requests through the proxy. The model must use Chat
+  Completions. The upstream is the URL of the provider, or
+  `--proxy-speedup-upstream`. Without `--provider`, nothing changes. Tested
+  live with `opencode-go` through a local build of the proxy. A deployed proxy
+  and an OAuth refresh were not tested.
+- 2026-12-24: **Two messages tell you what to do with the delta proxy.** With
+  `--provider`, `--api-key` and no stored credential, the error says to remove
+  `--provider`. When the upstream replies 400 or 401 to a native provider, a
+  line says that the proxy is possibly 0.2.3 or older. The cause can also be a
+  wrong credential or a bad request. The JSON events and ACP do not have
+  this line.
+
+### Changed
+
+- 2026-12-24: **Breaking: `--provider X --proxy-speedup-endpoint E --api-key K`
+  now keeps provider X and ignores K.** Before, the endpoint replaced the
+  provider, and the run used K. Now the run uses the stored credential of X, which
+  can be a different account, and the URL of X. A warning says that the key is
+  ignored. The CLI also ignores `MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM` in this
+  form, with a warning. With no stored credential, the start fails. It also
+  fails for a model that does not use Chat Completions or is not in the catalog
+  of X. **To use K as before, remove `--provider X`.** Set
+  `--proxy-speedup-upstream` if the proxy default is not the correct upstream.
+- 2026-12-24: **Upgrade the delta proxy first, then the CLI. For a rollback, do
+  the CLI first, then the proxy.** The previous CLI (`63b4f1c`) with the new
+  proxy had no regression in the tested cases. This CLI with proxy 0.2.3 or older works with
+  `--provider` only if the provider needs just `Authorization: Bearer`, because
+  that proxy does not forward the other headers. Other providers fail:
+  `opencode-go` with 400 `MissingSessionID`, and a provider that needs
+  `x-api-key` or `api-key` with 401. With the old proxy, a billing error inside a
+  stream is also sent again and again, and each request can cost money.
 
 ### Fixed
 

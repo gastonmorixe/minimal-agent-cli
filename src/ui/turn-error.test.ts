@@ -1,11 +1,17 @@
-import { describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it } from "bun:test"
 
 import { NoProviderCredentialsError } from "@minimal-agent/core/errors"
 import { ProviderError } from "@minimal-agent/core/plugin-api/llm/errors"
 import { stripAnsi } from "@minimal-agent/core/plugin-api/utils/term-width"
 
 import { errorText } from "../startup/core-text.ts"
-import { errorCode, errorHint, formatFatalError, formatTurnError } from "./turn-error.ts"
+import {
+  errorCode,
+  errorHint,
+  formatFatalError,
+  formatTurnError,
+  setNativeProxyActive,
+} from "./turn-error.ts"
 
 describe("errorHint / errorCode", () => {
   it("reads hint and code from a ProviderError", () => {
@@ -65,6 +71,45 @@ describe("formatFatalError", () => {
     const err = new ProviderError("free tier blocked", "zen", { hint: "log in first" })
     expect(stripAnsi(formatFatalError(err))).toBe("fatal: free tier blocked\n  log in first")
     expect(formatFatalError(new Error("bad"))).toBe("fatal: bad")
+  })
+})
+
+describe("hint for an old delta proxy", () => {
+  const HINT =
+    "The delta proxy is possibly 0.2.3 or older and does not forward a header that this " +
+    "provider needs. Upgrade the proxy, or check the credential."
+  /** The error that an adapter makes from the body of the delta proxy. */
+  const upstreamError = (status: number, code: string) =>
+    new Error(
+      `Acme API ${status}: ${JSON.stringify({
+        error: { code, message: "m", type: "upstream_error", upstream_status: status },
+      })}`,
+    )
+  afterEach(() => setNativeProxyActive(false))
+
+  it("shows for a 400 or 401 of the upstream in the native proxy form", () => {
+    setNativeProxyActive(true)
+    for (const err of [upstreamError(400, "MissingSessionID"), upstreamError(401, "401")]) {
+      expect(stripAnsi(formatFatalError(err))).toBe(`fatal: ${err.message}\n  ${HINT}`)
+      expect(stripAnsi(formatTurnError(err))).toBe(`\n  error ${err.message}\n        ${HINT}\n`)
+    }
+  })
+
+  it("does not show with no native proxy", () => {
+    const err = upstreamError(401, "401")
+    expect(formatFatalError(err)).toBe(`fatal: ${err.message}`)
+  })
+
+  it("does not show for another cause, and the hint of the provider wins", () => {
+    setNativeProxyActive(true)
+    const others = [
+      upstreamError(429, "rate_limit_exceeded"),
+      new Error("Acme API 401: no mark of the proxy"),
+      Object.assign(upstreamError(400, "context_length_exceeded"), { recovery: "compact" }),
+    ]
+    for (const err of others) expect(formatFatalError(err)).toBe(`fatal: ${err.message}`)
+    const own = Object.assign(upstreamError(401, "401"), { hint: "log in first" })
+    expect(stripAnsi(formatFatalError(own))).toBe(`fatal: ${own.message}\n  log in first`)
   })
 })
 
