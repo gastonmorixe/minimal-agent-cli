@@ -26,6 +26,12 @@ import {
   listProviderPlugins,
 } from "@minimal-agent/core/host/provider-plugin"
 import { primeProviderSessionInfo } from "@minimal-agent/core/host/provider-session"
+import {
+  DELTA_COMPATIBLE_SURFACE_ID,
+  DELTA_SURFACE_ID,
+  normalizeDeltaEndpoint,
+  type ProxySpeedupConfig,
+} from "@minimal-agent/core/plugin-api/llm/delta-proxy"
 import type { CliOptions } from "../cli/parse-argv.ts"
 import { errorText } from "./core-text.ts"
 import { credentialError, selectionError, unknownTargetError } from "./provider-startup-error.ts"
@@ -48,6 +54,35 @@ function resolveTypedCredential(providerId: string, ref: string | undefined): st
     )
   }
   return found.kind === "none" ? ref : found.name
+}
+
+/**
+ * Stop the start when the delta proxy cannot serve a native provider: a bad
+ * endpoint URL, a custom wire surface, or a model that does not use Chat
+ * Completions. Core does the same model check at a target switch.
+ */
+function checkNativeProxySpeedup(
+  proxy: ProxySpeedupConfig,
+  providerId: string,
+  modelId: string,
+  surfaceId: string,
+): void {
+  normalizeDeltaEndpoint(proxy.endpoint)
+  if (proxy.surface !== undefined && proxy.surface !== DELTA_SURFACE_ID) {
+    throw new Error(
+      `--proxy-speedup-surface "${proxy.surface}" works only with generic-endpoint. ` +
+        `Provider "${providerId}" uses "${DELTA_SURFACE_ID}". Remove the flag ` +
+        `(or MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE).`,
+    )
+  }
+  if (surfaceId !== DELTA_COMPATIBLE_SURFACE_ID) {
+    throw new Error(
+      `--proxy-speedup-endpoint cannot be used with ${providerId}/${modelId}: the model uses ` +
+        `surface "${surfaceId}", but the delta proxy supports only ` +
+        `"${DELTA_COMPATIBLE_SURFACE_ID}" models. Select a Chat Completions model, or remove ` +
+        `--proxy-speedup-endpoint.`,
+    )
+  }
 }
 
 /** Resolved provider startup state needed by later boot phases. */
@@ -73,6 +108,7 @@ export interface ResolveStartupProviderStateInput {
       | "authHeader"
       | "proxyKey"
       | "proxyUpstream"
+      | "proxySpeedup"
       | "providerModel"
       | "effortLevels"
       | "contextWindow"
@@ -139,13 +175,22 @@ export async function resolveStartupProviderState(
   if (!findModelForProvider(selectedModelBase, selectedProviderId)) {
     plugin.registerAdHocModel?.(selectedModelBase)
   }
-  if (!findModelForProvider(selectedModelBase, selectedProviderId)) {
+  const modelEntry = findModelForProvider(selectedModelBase, selectedProviderId)
+  if (!modelEntry) {
     const models = listRegisteredModels().filter((model) => model.providerId === selectedProviderId)
     throw unknownTargetError(
       selectedModelBase,
       models.map((model) => model.id),
       selectedProviderId,
       selectedModel.match(/\[(1|2)m\]$/i)?.[0],
+    )
+  }
+  if (input.opts.proxySpeedup) {
+    checkNativeProxySpeedup(
+      input.opts.proxySpeedup,
+      selectedProviderId,
+      selectedModelBase,
+      modelEntry.surfaceId,
     )
   }
 

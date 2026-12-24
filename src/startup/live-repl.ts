@@ -24,6 +24,7 @@ import type { ModeManager } from "@minimal-agent/core/host-kit/modes"
 import type { PluginLoader } from "@minimal-agent/core/host-kit/plugin-loader"
 import type { ResolvedLiveAreaSlot } from "@minimal-agent/core/plugin-api/types/plugin"
 import { isDebugRequested } from "../cli/debug-gate.ts"
+import type { ProxyFlagForm } from "../cli/parse-argv.ts"
 import type { CliUserConfig } from "../config/terminal-config.ts"
 import type { ChipRegistry } from "../paste/chip-registry.ts"
 import { clipboardText } from "../paste/clipboard.ts"
@@ -75,6 +76,8 @@ export interface LiveAreaReplOptions {
    * registry. The editor shows each inline sideband node as a chip.
    */
   chips?: ChipRegistry
+  /** The proxy flag form of this run, for the resume hint at exit. */
+  proxyFlagForm: ProxyFlagForm | undefined
 }
 
 /**
@@ -345,6 +348,7 @@ export async function runLiveAreaRepl(opts: LiveAreaReplOptions): Promise<void> 
       sessionId: getSessionId(),
       scrollbackSubmittedAt: userConfig.scrollback?.submittedAt,
       liveAreaSlots,
+      proxyFlagForm: opts.proxyFlagForm,
     })
   } finally {
     // Unsubscribe before the compositor inside runReplLiveArea goes away.

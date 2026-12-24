@@ -29,6 +29,7 @@ import { resolveSubagentUnclampedTools } from "@minimal-agent/core/host/config"
 import { type EffortSource, resolveEffort } from "@minimal-agent/core/host/effort-resolution"
 import { namePolicyFromTools } from "@minimal-agent/core/host/startup-profile"
 import type { SystemPromptOverrides } from "@minimal-agent/core/host/system-prompt-overrides"
+import type { ProxySpeedupConfig } from "@minimal-agent/core/plugin-api/llm/delta-proxy"
 import type { StartupProfile } from "@minimal-agent/core/plugin-api/types/startup-profile"
 import type { ToolNamePolicy } from "@minimal-agent/core/sdk/tool-filter"
 
@@ -61,6 +62,12 @@ export class CliFlagError extends Error {
 export type CliToolFilter = ToolNamePolicy
 
 /**
+ * The two forms of `--proxy-speedup-endpoint`: with a native `--provider`, or
+ * through the `generic-endpoint` provider.
+ */
+export type ProxyFlagForm = "native" | "generic"
+
+/**
  * Every CLI/env/config-derived value the entry point needs, fully resolved.
  * Field names mirror the historical module-scope constants in `index.ts` so
  * the entry point can destructure this struct 1:1.
@@ -81,16 +88,30 @@ export interface CliOptions {
   readonly authHeader: string | undefined
   /**
    * The delta proxy key (`--proxy-speedup-key`), sent as `X-Delta-Proxy-Key`.
-   * Set in proxy-speedup mode, or on a `generic-endpoint` run from the
+   * Set only on a `generic-endpoint` run: from the speedup flags, or from the
    * inherited `MINIMAL_AGENT_PROXY_KEY`. Never the provider credential.
    */
   readonly proxyKey: string | undefined
   /**
    * The upstream URL for the delta proxy (`--proxy-speedup-upstream`), sent
-   * as `X-Delta-Upstream`. Set in proxy-speedup mode, or on a
-   * `generic-endpoint` run from the inherited `MINIMAL_AGENT_PROXY_UPSTREAM`.
+   * as `X-Delta-Upstream`. Set only on a `generic-endpoint` run: from the
+   * speedup flags, or from the inherited `MINIMAL_AGENT_PROXY_UPSTREAM`.
    */
   readonly proxyUpstream: string | undefined
+  /**
+   * The delta proxy of a native provider: `--proxy-speedup-endpoint` with an
+   * explicit `--provider` other than `generic-endpoint`. Core sends the
+   * requests of that provider through it. `key` is a secret: do not print,
+   * save or publish it.
+   */
+  readonly proxySpeedup: ProxySpeedupConfig | undefined
+  /**
+   * The form that the `--proxy-speedup-endpoint` flag selected. Unset with no
+   * flag: an endpoint from the env is there again at the next run.
+   */
+  readonly proxyFlagForm: ProxyFlagForm | undefined
+  /** One line for each given option that this run ignores. No line has a value. */
+  readonly optionWarnings: readonly string[]
   readonly providerModel: string | undefined
   readonly effortLevels: string[] | undefined
   readonly contextWindow: number | undefined
@@ -423,6 +444,31 @@ function readProxySpeedupFlags(args: readonly string[]): Partial<Record<ProxySpe
   return values
 }
 
+/**
+ * The options that the native proxy form ignores, one line each. A line never
+ * has the value: it can be a secret.
+ */
+function nativeProxyWarnings(
+  args: readonly string[],
+  upstreamFlag: string | undefined,
+  env: EnvLike,
+): string[] {
+  const out: string[] = []
+  if (upstreamFlag === undefined && env.MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM?.trim()) {
+    out.push(
+      "MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM is ignored with a native --provider. " +
+        "Use --proxy-speedup-upstream to set the upstream.",
+    )
+  }
+  // The args after `--host-mode` belong to the host mode.
+  const hostMode = args.indexOf("--host-mode")
+  const own = hostMode === -1 ? args : args.slice(0, hostMode)
+  if (own.some((a) => a === "--api-key" || a.startsWith("--api-key="))) {
+    out.push("--api-key is ignored with a native --provider. The stored credential is used.")
+  }
+  return out
+}
+
 /** The raw token after `flag` (a leading dash is allowed). */
 function rawAfter(args: readonly string[], flag: string): string | undefined {
   const idx = args.indexOf(flag)
@@ -453,54 +499,74 @@ export function parseCliOptions(
 
   const selection = readSelectionFlags(args)
   const model = selection["--model"]
-  const proxySpeedup = readProxySpeedupFlags(args)
-  const cliProxySpeedupEndpoint = proxySpeedup["--proxy-speedup-endpoint"]
+  const cliProvider = selection["--provider"]
+  const proxyFlags = readProxySpeedupFlags(args)
+  const cliProxySpeedupEndpoint = proxyFlags["--proxy-speedup-endpoint"]
   const envProxySpeedupEndpoint = env.MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT?.trim() || undefined
-  const proxySpeedupActive =
-    cliProxySpeedupEndpoint !== undefined ||
-    (envProxySpeedupEndpoint !== undefined && selection["--provider"] === undefined)
-  const proxySpeedupEndpoint = cliProxySpeedupEndpoint ?? envProxySpeedupEndpoint
   const proxySpeedupKey =
-    proxySpeedup["--proxy-speedup-key"] ??
-    (env.MINIMAL_AGENT_PROXY_SPEEDUP_KEY?.trim() || undefined)
+    proxyFlags["--proxy-speedup-key"] ?? (env.MINIMAL_AGENT_PROXY_SPEEDUP_KEY?.trim() || undefined)
   const proxySpeedupSurface =
-    proxySpeedup["--proxy-speedup-surface"] ??
+    proxyFlags["--proxy-speedup-surface"] ??
     (env.MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE?.trim() || undefined)
-  const proxySpeedupUpstream =
-    proxySpeedup["--proxy-speedup-upstream"] ??
-    (env.MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM?.trim() || undefined)
+  const cliProxySpeedupUpstream = proxyFlags["--proxy-speedup-upstream"]
+  // The endpoint FLAG with a native `--provider`: the provider stays, and core
+  // sends its requests through the proxy. An endpoint that is only in the env
+  // does not apply to an explicit `--provider` (the opt-out).
+  const nativeProxyEndpoint =
+    cliProvider !== undefined && cliProvider.trim() !== "generic-endpoint"
+      ? cliProxySpeedupEndpoint
+      : undefined
+  // The upstream gets the stored credential of the provider. So only the flag
+  // can set it: an env value can be left from a run with a different provider.
+  const proxySpeedup: ProxySpeedupConfig | undefined =
+    nativeProxyEndpoint === undefined
+      ? undefined
+      : {
+          endpoint: nativeProxyEndpoint,
+          ...(proxySpeedupKey ? { key: proxySpeedupKey } : {}),
+          ...(cliProxySpeedupUpstream ? { upstream: cliProxySpeedupUpstream } : {}),
+          ...(proxySpeedupSurface ? { surface: proxySpeedupSurface } : {}),
+        }
+  const optionWarnings = proxySpeedup ? nativeProxyWarnings(args, cliProxySpeedupUpstream, env) : []
+  const proxyFlagForm: ProxyFlagForm | undefined =
+    cliProxySpeedupEndpoint === undefined ? undefined : proxySpeedup ? "native" : "generic"
+  // Any other active form replaces the provider with `generic-endpoint`.
+  const genericProxySpeedup =
+    proxySpeedup === undefined &&
+    (cliProxySpeedupEndpoint !== undefined ||
+      (envProxySpeedupEndpoint !== undefined && cliProvider === undefined))
   // The proxy key and upstream go out as `X-Delta-Proxy-Key` and
-  // `X-Delta-Upstream`, never as provider auth. In proxy-speedup mode they come
-  // from the speedup flags. A sub-agent on `generic-endpoint` has no speedup
-  // flag, so it reads the internal env that the lead published (the same way
-  // as `MINIMAL_AGENT_API_KEY`). Any other provider does not get them.
+  // `X-Delta-Upstream`, never as provider auth. In the generic proxy form they
+  // come from the speedup flags. A sub-agent on `generic-endpoint` has no
+  // speedup flag, so it reads the internal env that the lead published (the
+  // same way as `MINIMAL_AGENT_API_KEY`). A native provider does not get them
+  // here: these two fields go to `process.env`, `proxySpeedup` does not.
   const genericEndpointRun =
-    (selection["--provider"] ?? (env.MINIMAL_AGENT_PROVIDER?.trim() || undefined)) ===
-    "generic-endpoint"
-  const proxyKey = proxySpeedupActive
+    (cliProvider ?? (env.MINIMAL_AGENT_PROVIDER?.trim() || undefined)) === "generic-endpoint"
+  const proxyKey = genericProxySpeedup
     ? proxySpeedupKey
     : genericEndpointRun
       ? env.MINIMAL_AGENT_PROXY_KEY?.trim() || undefined
       : undefined
-  const proxyUpstream = proxySpeedupActive
-    ? proxySpeedupUpstream
+  const proxyUpstream = genericProxySpeedup
+    ? (cliProxySpeedupUpstream ?? (env.MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM?.trim() || undefined))
     : genericEndpointRun
       ? env.MINIMAL_AGENT_PROXY_UPSTREAM?.trim() || undefined
       : undefined
 
-  const provider = proxySpeedupActive ? "generic-endpoint" : selection["--provider"]
-  const endpoint = proxySpeedupActive
-    ? proxySpeedupEndpoint
+  const provider = genericProxySpeedup ? "generic-endpoint" : cliProvider
+  const endpoint = genericProxySpeedup
+    ? (cliProxySpeedupEndpoint ?? envProxySpeedupEndpoint)
     : (readFlagValue("--endpoint") ?? env.MINIMAL_AGENT_ENDPOINT ?? userConfig.endpoint)
-  const format = proxySpeedupActive
+  const format = genericProxySpeedup
     ? (proxySpeedupSurface ?? "openai-chat-delta")
     : (readFlagValue("--format") ??
       readFlagValue("--surface") ??
       env.MINIMAL_AGENT_FORMAT ??
       env.MINIMAL_AGENT_SURFACE ??
       userConfig.format)
-  // The provider credential uses the same sources in proxy-speedup mode. The
-  // proxy forwards the provider auth header to the upstream unchanged.
+  // The provider credential uses the same sources in the generic proxy form.
+  // The proxy forwards the provider auth header to the upstream unchanged.
   const authTypeRaw =
     readFlagValue("--auth-type") ?? env.MINIMAL_AGENT_AUTH_TYPE ?? userConfig.authType
   const authType =
@@ -513,7 +579,7 @@ export function parseCliOptions(
   const apiKey = readFlagValue("--api-key") ?? env.MINIMAL_AGENT_API_KEY ?? userConfig.apiKey
   const authHeader =
     readFlagValue("--auth-header") ?? env.MINIMAL_AGENT_AUTH_HEADER ?? userConfig.authHeader
-  const providerModel = proxySpeedupActive
+  const providerModel = genericProxySpeedup
     ? (readFlagValue("--provider-model") ?? env.MINIMAL_AGENT_PROVIDER_MODEL)
     : (readFlagValue("--provider-model") ??
       env.MINIMAL_AGENT_PROVIDER_MODEL ??
@@ -528,7 +594,7 @@ export function parseCliOptions(
         .split(",")
         .map((s) => s.trim())
         .filter((s) => s.length > 0)
-    : proxySpeedupActive
+    : genericProxySpeedup
       ? undefined
       : userConfig.effortLevels
   const hasFlag = (name: string): boolean =>
@@ -718,6 +784,9 @@ export function parseCliOptions(
     authHeader,
     proxyKey,
     proxyUpstream,
+    proxySpeedup,
+    proxyFlagForm,
+    optionWarnings,
     providerModel,
     effortLevels,
     contextWindow,

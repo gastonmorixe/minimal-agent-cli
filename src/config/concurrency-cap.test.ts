@@ -69,7 +69,11 @@ describe("main(): each route gets the resolved cap", () => {
       /resolveCliMaxConcurrentToolCalls\(\s*input\.env,\s*userConfig\.maxConcurrentToolCalls,?\s*\)/,
     )
     expect(source).toMatch(
-      /const coreFlags = \{ \.\.\.cacheFlags, maxConcurrentToolCalls: entry\.maxConcurrentToolCalls \}/,
+      /const coreFlags = \{\s+\.\.\.cacheFlags,\s+maxConcurrentToolCalls: entry\.maxConcurrentToolCalls,/,
+    )
+    // The same object carries the delta proxy of a native provider.
+    expect(source).toMatch(
+      /const coreFlags = \{[^;]*?\.\.\.\(opts\.proxySpeedup \? \{ proxySpeedup: opts\.proxySpeedup \} : \{\}\),\n {2}\}/,
     )
   })
 

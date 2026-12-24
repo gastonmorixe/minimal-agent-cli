@@ -350,6 +350,8 @@ async function openInteractiveSession(
     ...(deps.maxConcurrentToolCalls !== undefined
       ? { maxConcurrentToolCalls: deps.maxConcurrentToolCalls }
       : {}),
+    // The delta proxy of a native provider. Core also checks each target switch with it.
+    ...(deps.proxySpeedup !== undefined ? { proxySpeedup: deps.proxySpeedup } : {}),
     ...(deps.sendFn !== undefined ? { sendFn: deps.sendFn } : {}),
     ...(deps.networkClient !== undefined ? { networkClient: deps.networkClient } : {}),
     toolRegistry,

@@ -1,0 +1,8 @@
+{
+  "id": "native-proxy-fixture",
+  "name": "LLM Provider: Native Proxy Fixture",
+  "version": "0.1.0",
+  "description": "Test-only Chat Completions provider for the native proxy speedup e2e test. Its URL is not reachable, so a request that does not go through the proxy fails.",
+  "entry": "./index.ts",
+  "export": "nativeProxyFixtureProviderPlugin"
+}

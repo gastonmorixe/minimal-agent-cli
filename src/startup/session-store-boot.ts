@@ -22,6 +22,7 @@ import { BlobStore, loadBlobStoreConfig } from "@minimal-agent/core/host-kit/blo
 import { FileTrackingStore } from "@minimal-agent/core/host-kit/file-tracking-store"
 import { defaultSessionsDir, SessionStore } from "@minimal-agent/core/host-kit/session-store"
 import { recordedAgentVersion } from "../cli/build-info.ts"
+import { redactArgv } from "../cli/redact-argv.ts"
 import {
   renderLiveSessionWarning,
   renderSessionDriftWarning,
@@ -157,7 +158,7 @@ export async function bootSessionStores(
             systemHash,
             toolsHash,
             agentVersion,
-            argv: process.argv,
+            argv: redactArgv(process.argv),
             provider: providerId,
             ...(credentialName ? { credentialName } : {}),
           })
@@ -168,7 +169,7 @@ export async function bootSessionStores(
             systemHash,
             toolsHash,
             agentVersion,
-            argv: process.argv,
+            argv: redactArgv(process.argv),
             provider: providerId,
             ...(credentialName ? { credentialName } : {}),
             existsOk: resumeSame,

@@ -60,6 +60,23 @@ describe("formatGoodbye", () => {
     expect(joined).not.toContain("--resume")
   })
 
+  it("says that a resume needs the proxy flags again, on a line of its own (F8)", () => {
+    const linesOf = (proxyFlagForm?: "native" | "generic") =>
+      formatGoodbye({ sessionId: SID, proxyFlagForm }).map(strip)
+    const native = linesOf("native")
+    const at = native.findIndex((l) => l.includes("--resume"))
+    expect(native[at]).toBe(`  │ resume    minimal-agent --resume ${SID}`)
+    expect(native[at + 1]).toBe(
+      "  │ proxy     not saved: add --provider and the --proxy-speedup-* flags again",
+    )
+    expect(linesOf("generic")[at + 1]).toBe(
+      "  │ proxy     not saved: add the --proxy-speedup-* flags again",
+    )
+    expect(linesOf().join("\n")).not.toContain("proxy")
+    // No resume line, no hint.
+    expect(strip(formatGoodbye({ proxyFlagForm: "native" }).join("\n"))).not.toContain("proxy")
+  })
+
   it("escape-hatch reason changes the closer copy", () => {
     const normal = strip(formatGoodbye({ sessionId: SID }).join("\n"))
     const hatch = strip(formatGoodbye({ sessionId: SID, reason: "escape-hatch" }).join("\n"))

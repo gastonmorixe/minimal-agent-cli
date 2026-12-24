@@ -40,6 +40,7 @@ import type { HookContextEntry } from "@minimal-agent/core/sdk/lifecycle"
 import type { InputQueuePort } from "@minimal-agent/core/sdk/ports"
 import type { ModelInfo } from "@minimal-agent/core/sdk/transport-types"
 import type { TurnNotice } from "@minimal-agent/core/sdk/turn-notice"
+import type { ProxyFlagForm } from "./cli/parse-argv.ts"
 import type { QueueKeyHandler } from "./editor/types.ts"
 import { RawInput } from "./input/input.ts"
 import { runReplLiveArea } from "./repl-live-area.ts"
@@ -485,6 +486,8 @@ export async function runRepl(
     scrollbackSubmittedAt?: false | "off" | "inline-locale"
     /** Plugin live-area slots from the CLI plugin UI loader (S35). Forwarded. */
     liveAreaSlots?: readonly ResolvedLiveAreaSlot[]
+    /** Forwarded to {@link runReplLiveArea} for the goodbye banner. */
+    proxyFlagForm?: ProxyFlagForm | undefined
   },
 ): Promise<void> {
   if (opts?.useLiveArea) {

@@ -23,6 +23,7 @@ import type { ModelInfo } from "@minimal-agent/core/sdk/transport-types"
 import type { TurnNotice } from "@minimal-agent/core/sdk/turn-notice"
 import { type AskUserFn, type AskUserHostEditor, createAskUserHost } from "./ask-user-host.ts"
 import { type AbortReason, abortBus } from "./bus/abort-bus.ts"
+import type { ProxyFlagForm } from "./cli/parse-argv.ts"
 import {
   type CompactStreamDeps,
   createCompactStream,
@@ -114,6 +115,8 @@ export async function runReplLiveArea(
      * plugin's `ui` block (S35). Core no longer loads them.
      */
     liveAreaSlots?: readonly ResolvedLiveAreaSlot[]
+    /** For the goodbye banner: a resume needs the proxy flags again. */
+    proxyFlagForm?: ProxyFlagForm | undefined
   },
 ): Promise<void> {
   if (!opts.compositor || !opts.editor) {
@@ -1490,10 +1493,8 @@ export async function runReplLiveArea(
     // program-end (no quit) leaves no banner so the user can see whatever
     // last output the agent produced.
     if (quitReason !== null) {
-      printGoodbye({
-        sessionId: opts.sessionId ?? null,
-        reason: quitReason,
-      })
+      const { sessionId = null, proxyFlagForm } = opts
+      printGoodbye({ sessionId, proxyFlagForm, reason: quitReason })
     }
   }
 }

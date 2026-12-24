@@ -268,6 +268,8 @@ export function prepareEntrypointArgs(input: PrepareEntrypointArgsInput): Entryp
       throw e
     }
   })()
+  // On stderr in each mode: stdout can be a protocol stream.
+  for (const line of opts.optionWarnings) stderr.write(`[minimal-agent] warn: ${line}\n`)
   const commandPlan = planCommand({
     dumpArg: opts.dumpArg,
     wantListSessions: opts.wantListSessions,

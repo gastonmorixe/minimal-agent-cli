@@ -158,6 +158,32 @@ describe("prepareEntrypointArgs", () => {
     expect(prepared.maxConcurrentToolCalls).toBe(3)
   })
 
+  it("writes one stderr line for each ignored proxy option, with no value (F1, F9)", () => {
+    const h = makeHarness()
+    const out: string[] = []
+    prepareEntrypointArgs({
+      rawArgv: [
+        "--provider",
+        "acme",
+        "--proxy-speedup-endpoint",
+        "https://delta.example.com",
+        "--api-key",
+        "sk-cli-secret",
+      ],
+      env: { MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM: "https://env-up.example.com/v1" },
+      cwd: import.meta.dir,
+      ...h.deps,
+      stdout: { write: (s: string) => out.push(s) },
+    })
+    expect(h.writes).toEqual([
+      "[minimal-agent] warn: MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM is ignored with a native " +
+        "--provider. Use --proxy-speedup-upstream to set the upstream.\n",
+      "[minimal-agent] warn: --api-key is ignored with a native --provider. " +
+        "The stored credential is used.\n",
+    ])
+    expect(out).toEqual([])
+  })
+
   it("auth-status plan --all is not a help request (normal plan)", () => {
     const h = makeHarness()
     const prepared = prepareEntrypointArgs({
