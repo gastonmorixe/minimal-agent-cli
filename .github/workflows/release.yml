@@ -39,8 +39,8 @@ on:
       # This workflow creates the nightly tags itself.
       - "!v*-nightly.*"
   schedule:
-    # 06:17 UTC daily (off the hour: runs scheduled at :00 queue the longest).
-    - cron: "17 6 * * *"
+    # 06:23 UTC daily (off the hour: runs scheduled at :00 queue the longest).
+    - cron: "23 6 * * *"
   workflow_dispatch:
     inputs:
       channel:
