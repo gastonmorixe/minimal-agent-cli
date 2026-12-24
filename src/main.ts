@@ -315,8 +315,13 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
     dumpFormatArg,
     dumpPaths,
   } = opts
-  // The cache flags and the concurrency cap (resolved once, entry-args.ts) for all 3 routes.
-  const coreFlags = { ...cacheFlags, maxConcurrentToolCalls: entry.maxConcurrentToolCalls }
+  // The cache flags, the concurrency cap (resolved once, entry-args.ts) and the
+  // delta proxy of a native provider, for all 3 routes.
+  const coreFlags = {
+    ...cacheFlags,
+    maxConcurrentToolCalls: entry.maxConcurrentToolCalls,
+    ...(opts.proxySpeedup ? { proxySpeedup: opts.proxySpeedup } : {}),
+  }
   failure.args = args
   failure.outputFormat = outputFormat
   failure.outputSchemaPath = outputSchemaPath
@@ -483,6 +488,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
       authHeader,
       proxyKey,
       proxyUpstream,
+      proxySpeedup: opts.proxySpeedup,
       providerModel,
       effortLevels,
       contextWindow,
@@ -537,11 +543,8 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
         `${c.dim(formatterResolution.label)}${extraLabel}${defaultLabel}`,
       )
     } else {
-      formatterCmd = undefined
       console.error(`  ${c.boldYellow("warn")} ${formatterResolution.warn}`)
     }
-  } else {
-    formatterCmd = undefined
   }
 
   // Print the model / service-tier / thinking / effort / cache-ttl banner
@@ -555,6 +558,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
     effortSource,
     cacheTtl,
     cacheTtlSource,
+    proxySpeedup: opts.proxySpeedup,
   })
   const hidesReasoning = modelHidesReasoning(selectedModel)
   // Fail fast if the resolved effort isn't among the model's declared levels.
@@ -1351,6 +1355,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
         liveAreaSlots: pluginUi.liveAreaSlots,
         pendingDraft,
         scrollbackSink,
+        proxyFlagForm: opts.proxyFlagForm,
       })
     }
   } finally {

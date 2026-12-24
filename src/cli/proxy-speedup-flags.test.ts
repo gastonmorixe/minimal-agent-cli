@@ -11,6 +11,7 @@ import { publishSessionEnv } from "../startup/session-env.ts"
 import { normalizeArgs } from "./cli-args.ts"
 import { extractPromptFromArgs } from "./extract-prompt.ts"
 import { CliFlagError, parseCliOptions } from "./parse-argv.ts"
+import { SUBAGENT_INHERITANCE } from "./registry/subagent-inheritance.ts"
 
 const NO_ENV = {} as const
 const NO_CFG = {} as const
@@ -49,29 +50,171 @@ describe("proxy speedup flags", () => {
       endpoint: "http://cfg-endpoint/v1",
       format: "anthropic-messages",
     } as const
-    const opts = parseCliOptions(
-      normalizeArgs([
-        "--provider",
-        "compute-cheap",
-        "--model",
-        "gpt-5",
-        "--endpoint",
-        "http://cli-endpoint/v1",
-        "--format",
-        "openai-chat",
-        "--surface",
-        "openai-responses",
-        "--proxy-speedup-endpoint",
-        "https://delta.example.com/v1",
-      ]),
+    const rest = [
+      "--model",
+      "gpt-5",
+      "--endpoint",
+      "http://cli-endpoint/v1",
+      "--format",
+      "openai-chat",
+      "--surface",
+      "openai-responses",
+      "--proxy-speedup-endpoint",
+      "https://delta.example.com/v1",
+    ]
+    // No --provider, or --provider generic-endpoint: the generic-endpoint route.
+    for (const providerArgs of [[], ["--provider", "generic-endpoint"]]) {
+      const opts = parseCliOptions(
+        normalizeArgs([...providerArgs, ...rest]),
+        cfg,
+        env,
+        NOOP_FORMATTER,
+      )
+      expect(opts.provider).toBe("generic-endpoint")
+      expect(opts.model).toBe("gpt-5")
+      expect(opts.endpoint).toBe("https://delta.example.com/v1")
+      expect(opts.format).toBe("openai-chat-delta")
+      expect(opts.proxySpeedup).toBeUndefined()
+    }
+
+    // A native --provider stays. The endpoint goes only to `proxySpeedup`.
+    const native = parseCliOptions(
+      normalizeArgs(["--provider", "compute-cheap", ...rest]),
       cfg,
       env,
       NOOP_FORMATTER,
     )
-    expect(opts.provider).toBe("generic-endpoint")
-    expect(opts.model).toBe("gpt-5")
-    expect(opts.endpoint).toBe("https://delta.example.com/v1")
-    expect(opts.format).toBe("openai-chat-delta")
+    expect(native.provider).toBe("compute-cheap")
+    expect(native.model).toBe("gpt-5")
+    expect(native.proxySpeedup).toEqual({ endpoint: "https://delta.example.com/v1" })
+    expect(native.endpoint).toBe("http://cli-endpoint/v1")
+    expect(native.format).toBe("openai-chat")
+  })
+
+  test("a native --provider keeps its credential name and gets the proxy settings apart", () => {
+    const opts = parseCliOptions(
+      normalizeArgs([
+        "--provider",
+        "acme",
+        "--model",
+        "m1",
+        "--credential-name",
+        "me@example.com",
+        "--proxy-speedup-endpoint",
+        "https://delta.example.com",
+        "--proxy-speedup-key",
+        "sk-delta-secret",
+        "--proxy-speedup-upstream",
+        "https://up.example.com/v1",
+      ]),
+      NO_CFG,
+      // The flag wins over the env endpoint.
+      { MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT: "https://env-delta.example.com" },
+      NOOP_FORMATTER,
+    )
+    expect(opts.provider).toBe("acme")
+    expect(opts.cliCredentialName).toBe("me@example.com")
+    expect(opts.proxySpeedup).toEqual({
+      endpoint: "https://delta.example.com",
+      key: "sk-delta-secret",
+      upstream: "https://up.example.com/v1",
+    })
+    // Nothing goes to the generic-endpoint fields, so no env gets the key.
+    expect(opts.proxyKey).toBeUndefined()
+    expect(opts.proxyUpstream).toBeUndefined()
+    expect(opts.endpoint).toBeUndefined()
+    expect(opts.format).toBeUndefined()
+    expect(opts.apiKey).toBeUndefined()
+
+    const env: NodeJS.ProcessEnv = {}
+    publishSessionEnv(env, {
+      model: "m1",
+      providerId: "acme",
+      credentialName: "acme-1",
+      endpoint: opts.endpoint,
+      format: opts.format,
+      proxyKey: opts.proxyKey,
+      proxyUpstream: opts.proxyUpstream,
+      sessionId: "sid-native",
+      pid: 1,
+      version: "0.1.0",
+    })
+    expect(JSON.stringify(env)).not.toContain("sk-delta-secret")
+    expect(env.MINIMAL_AGENT_PROXY_KEY).toBeUndefined()
+    expect(env.MINIMAL_AGENT_PROXY_UPSTREAM).toBeUndefined()
+    expect(env.MINIMAL_AGENT_ENDPOINT).toBeUndefined()
+
+    // A sub-agent gets this env and `--provider`, and no speedup flag: it
+    // calls the provider directly. No speedup flag goes to the startup profile.
+    const child = parseCliOptions(
+      normalizeArgs(["--provider", "acme", "--model", "m1", "--credential-name", "acme-1"]),
+      NO_CFG,
+      env,
+      NOOP_FORMATTER,
+    )
+    expect(child.provider).toBe("acme")
+    expect(child.proxySpeedup).toBeUndefined()
+    expect(child.proxyKey).toBeUndefined()
+    for (const name of ["endpoint", "key", "upstream", "surface"]) {
+      expect(SUBAGENT_INHERITANCE[`proxy-speedup-${name}`]?.label).toBe("no-inherit")
+    }
+  })
+
+  test("the native form takes the upstream only from the flag, never from the env (F1)", () => {
+    const env = { MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM: "https://u:pw@env-up.example.com/v1" }
+    const native = ["--provider", "acme", "--proxy-speedup-endpoint", "https://delta.example.com"]
+    const parse = (raw: string[], e: Record<string, string> = env) =>
+      parseCliOptions(normalizeArgs(raw), NO_CFG, e, NOOP_FORMATTER)
+
+    const envOnly = parse(native)
+    expect(envOnly.proxySpeedup).toEqual({ endpoint: "https://delta.example.com" })
+    expect(envOnly.proxyUpstream).toBeUndefined()
+    expect(envOnly.optionWarnings).toEqual([
+      "MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM is ignored with a native --provider. " +
+        "Use --proxy-speedup-upstream to set the upstream.",
+    ])
+
+    // The flag sets the upstream, so there is nothing to report.
+    const withFlag = parse([...native, "--proxy-speedup-upstream", "https://up.example.com/v1"])
+    expect(withFlag.proxySpeedup?.upstream).toBe("https://up.example.com/v1")
+    expect(withFlag.optionWarnings).toEqual([])
+    expect(parse(native, { MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM: " " }).optionWarnings).toEqual([])
+
+    // The generic form keeps the env variable, and a run with no proxy is silent.
+    for (const providerArgs of [[], ["--provider", "generic-endpoint"]]) {
+      const generic = parse([...providerArgs, ...native.slice(2)])
+      expect(generic.proxyUpstream).toBe("https://u:pw@env-up.example.com/v1")
+      expect(generic.optionWarnings).toEqual([])
+    }
+    expect(parse(["--provider", "acme"]).optionWarnings).toEqual([])
+  })
+
+  test("the native form reports an ignored --api-key flag, without its value (F9)", () => {
+    const native = ["--provider", "acme", "--proxy-speedup-endpoint", "https://delta.example.com"]
+    const warnings = (raw: string[], env: Record<string, string> = {}) =>
+      parseCliOptions(normalizeArgs(raw), NO_CFG, env, NOOP_FORMATTER).optionWarnings
+
+    for (const key of [["--api-key", "sk-cli"], ["--api-key=sk-cli"]]) {
+      expect(warnings([...native, ...key])).toEqual([
+        "--api-key is ignored with a native --provider. The stored credential is used.",
+      ])
+    }
+    // Only the flag is reported. The generic form uses the key.
+    expect(warnings(native, { MINIMAL_AGENT_API_KEY: "sk-env" })).toEqual([])
+    expect(warnings([...native.slice(2), "--api-key", "sk-cli"])).toEqual([])
+  })
+
+  test("proxyFlagForm names the form that the endpoint flag selected (F8)", () => {
+    const form = (raw: string[], env: Record<string, string> = {}) =>
+      parseCliOptions(normalizeArgs(raw), NO_CFG, env, NOOP_FORMATTER).proxyFlagForm
+    const endpoint = ["--proxy-speedup-endpoint", "https://delta.example.com"]
+    expect(form(["--provider", "acme", ...endpoint])).toBe("native")
+    expect(form(endpoint)).toBe("generic")
+    // An endpoint from the env is there again at the next run.
+    expect(form([], { MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT: "https://d.example.com" })).toBe(
+      undefined,
+    )
+    expect(form(["--provider", "acme"])).toBeUndefined()
   })
 
   test("--proxy-speedup-surface overrides the default openai-chat-delta surface", () => {
@@ -354,8 +497,13 @@ describe("proxy speedup flags", () => {
     expect(cleanOptOut.format).toBeUndefined()
     expect(cleanOptOut.authType).toBeUndefined()
     expect(cleanOptOut.apiKey).toBeUndefined()
+    expect(cleanOptOut.proxySpeedup).toBeUndefined()
+    expect(optOut.proxySpeedup).toBeUndefined()
+    expect(fromEnv.proxySpeedup).toBeUndefined()
 
-    const cliForcesGeneric = parseCliOptions(
+    // The endpoint flag with --provider: the provider stays, the proxy is on,
+    // and the other proxy values can come from the env.
+    const cliKeepsNative = parseCliOptions(
       normalizeArgs([
         "--provider",
         "anthropic",
@@ -366,8 +514,13 @@ describe("proxy speedup flags", () => {
       env,
       NOOP_FORMATTER,
     )
-    expect(cliForcesGeneric.provider).toBe("generic-endpoint")
-    expect(cliForcesGeneric.endpoint).toBe("https://cli-delta.example.com/v1")
+    expect(cliKeepsNative.provider).toBe("anthropic")
+    expect(cliKeepsNative.proxySpeedup).toEqual({
+      endpoint: "https://cli-delta.example.com/v1",
+      key: "sk-env-delta",
+      surface: "env-delta-surface",
+    })
+    expect(cliKeepsNative.endpoint).toBe("http://env-generic/v1")
   })
 
   test("= syntax works directly and through normalizeArgs", () => {

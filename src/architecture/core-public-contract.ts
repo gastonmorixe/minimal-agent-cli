@@ -25,6 +25,8 @@ export const CORE_PUBLIC_CONTRACT = {
     // The media gate, registry and token kit for the CLI paste code (src/paste/).
     "./host-kit/media",
     "./plugin-api",
+    // The delta proxy settings of a native provider (`--proxy-speedup-*`).
+    "./plugin-api/llm/delta-proxy",
   ],
   events: ["AgentEvent", "EventSink"],
   lifecycle: ["LifecyclePort", "PolicyDecision", "NOOP_LIFECYCLE"],

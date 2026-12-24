@@ -16,6 +16,7 @@
  * @module goodbye-banner
  */
 
+import type { ProxyFlagForm } from "../../cli/parse-argv.ts"
 import { c } from "../style/ansi.ts"
 
 export interface GoodbyeOptions {
@@ -25,6 +26,11 @@ export interface GoodbyeOptions {
   command?: string
   /** Optional reason — affects only the heading. Default no suffix. */
   reason?: "confirmed" | "escape-hatch"
+  /**
+   * The form of the `--proxy-speedup-endpoint` flag of this run. The session
+   * does not save the proxy settings, so a resume needs the flags again.
+   */
+  proxyFlagForm?: ProxyFlagForm | undefined
 }
 
 /**
@@ -47,6 +53,12 @@ export function formatGoodbye(opts: GoodbyeOptions = {}): string[] {
   if (sid) {
     lines.push(`  ${rail("│")} ${c.sky("session".padEnd(7))}  ${sid}`)
     lines.push(`  ${rail("│")} ${c.sky("resume".padEnd(7))}   ${cmd} --resume ${sid}`)
+    if (opts.proxyFlagForm) {
+      const flags = `${opts.proxyFlagForm === "native" ? "--provider and " : ""}the --proxy-speedup-* flags`
+      lines.push(
+        `  ${rail("│")} ${c.sky("proxy".padEnd(7))}   ${c.dim(`not saved: add ${flags} again`)}`,
+      )
+    }
   } else {
     // No session id available — print a degraded footer.
     lines.push(`  ${rail("│")} ${c.dim("(no session id available — start fresh next time)")}`)

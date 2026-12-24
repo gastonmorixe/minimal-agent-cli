@@ -16,6 +16,10 @@ import {
   validateEffortForModel,
 } from "@minimal-agent/core/host/effort-resolution"
 import { findModel, findModelForProvider } from "@minimal-agent/core/host/model-registry"
+import {
+  type ProxySpeedupConfig,
+  redactDeltaUpstreamUrl,
+} from "@minimal-agent/core/plugin-api/llm/delta-proxy"
 import { printStartupRow } from "../ui/startup/tree.ts"
 import { c } from "../ui/style/ansi.ts"
 
@@ -37,6 +41,17 @@ export interface StartupConfigRows {
   readonly effortSource: EffortSource | undefined
   readonly cacheTtl: string
   readonly cacheTtlSource: CacheTtlSource
+  /** The delta proxy of a native provider. Its key is never printed. */
+  readonly proxySpeedup?: ProxySpeedupConfig | undefined
+}
+
+/**
+ * The `proxy` row: the endpoint and the upstream, each with no userinfo,
+ * query or fragment. `auto` means the request URL of the provider.
+ */
+function proxyRow(proxy: ProxySpeedupConfig): string {
+  const upstream = proxy.upstream ? redactDeltaUpstreamUrl(proxy.upstream) : "auto"
+  return `${redactDeltaUpstreamUrl(proxy.endpoint)} ${c.dim(`(upstream=${upstream})`)}`
 }
 
 /** Render the `(source)` provenance suffix for an effort value. */
@@ -75,6 +90,7 @@ export function printStartupConfigRows(
       ? `${c.boldCyan(cfg.selectedModel)} ${c.boldYellow("⚡ fast")}`
       : c.boldCyan(cfg.selectedModel),
   )
+  if (cfg.proxySpeedup) printStartupRow("proxy", proxyRow(cfg.proxySpeedup))
   if (cfg.serviceTier) {
     printStartupRow("service tier", `${cfg.serviceTier} ${c.dim("(provider-mapped)")}`)
   }

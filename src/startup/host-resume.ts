@@ -40,6 +40,7 @@ import {
 } from "@minimal-agent/core/host-kit/session-store"
 
 import { recordedAgentVersion } from "../cli/build-info.ts"
+import { redactArgv } from "../cli/redact-argv.ts"
 
 /** The `code` of the Error that {@link prepareHostResume} throws for an unknown id. */
 export const SESSION_NOT_FOUND = "session.not-found"
@@ -95,7 +96,7 @@ export function prepareHostResume(
     systemHash: "",
     toolsHash: "",
     agentVersion: recordedAgentVersion(AGENT_VERSION),
-    argv: process.argv,
+    argv: redactArgv(process.argv),
     ...(base.providerId ? { provider: base.providerId } : {}),
     ...(base.credentialName ? { credentialName: base.credentialName } : {}),
     existsOk: true,
