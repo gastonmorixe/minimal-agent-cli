@@ -81,6 +81,26 @@ describe("userTimestampsFromRecords: user_rollback parity with foldRecordsForDis
     expect(timestamps).toEqual([0, 1, 2, 3, 7].map((s) => new Date(ts(s))))
   })
 
+  it("keeps an answered prompt when a later round of the same turn fails", () => {
+    const records: SessionRecord[] = [
+      { kind: "user", ts: ts(0), content: "prompt", id: "u1" },
+      {
+        kind: "assistant",
+        ts: ts(1),
+        content: [{ type: "tool_use", id: "tu_1", name: "Bash", input: {} }],
+        stopReason: "tool_use",
+      },
+      { kind: "tool_result", ts: ts(2), tool_use_id: "tu_1", content: "ok", isError: false },
+      { kind: "user", ts: ts(3), content: "queued", id: "u2" },
+      { kind: "user", ts: ts(4), content: "runaway note", id: "u3" },
+      { kind: "user_rollback", ts: ts(5), reason: "turn_error", ids: ["u1", "u3"] },
+      { kind: "user", ts: ts(6), content: "retry", id: "u4" },
+    ]
+    const timestamps = userTimestampsFromRecords(records)
+    expect(timestamps).toHaveLength(foldRecordsForDisplay(records).length)
+    expect(timestamps).toEqual([0, 1, 2, 3, 6].map((s) => new Date(ts(s))))
+  })
+
   it("recomputes lastMessageIsToolUser after user_rollback so a later tool_result still merges", () => {
     const records: SessionRecord[] = [
       { kind: "user", ts: ts(0), content: "go", id: "u1" },
