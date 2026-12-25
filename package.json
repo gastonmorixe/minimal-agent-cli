@@ -21,7 +21,7 @@
     "node": ">=22.18.0"
   },
   "dependencies": {
-    "@minimal-agent/core": "git+ssh://git@github.com/gastonmorixe/minimal-agent-core.git#dac2a862db213b1a76833c1d0e653184a73e93ce"
+    "@minimal-agent/core": "git+ssh://git@github.com/gastonmorixe/minimal-agent-core.git#422f3c12a380f8ce1bdb742cf9eebbf2aa425662"
   },
   "scripts": {
     "start": "bun run src/index.ts",
@@ -48,7 +48,7 @@
     "@biomejs/biome": "2.6.6",
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
-    "@minimal-agent/config": "git+ssh://git@github.com/gastonmorixe/minimal-agent-config.git#982125bbd78871d48a8d8f67bdcf82c6e8d29603",
+    "@minimal-agent/config": "git+ssh://git@github.com/gastonmorixe/minimal-agent-config.git#2619eecba55549fe6b75bb84b2e638692bfa4678",
     "bun-types": "^1.5.0",
     "eslint-plugin-jsdoc": "^65.4.5",
     "eslint-plugin-tsdoc": "^0.5.4",
