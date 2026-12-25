@@ -36,6 +36,16 @@ export interface ThinkingHistoryHintState {
   readonly fallbackLatched: boolean
 }
 
+/**
+ * Read the thinking-history state of a core. An older core does not have the
+ * method. Then there is no state and no reminder, and the row still shows.
+ */
+export function readThinkingHistoryStatus(
+  core: { getThinkingHistoryStatus?(): ThinkingHistoryHintState } | undefined,
+): ThinkingHistoryHintState | undefined {
+  return core?.getThinkingHistoryStatus?.()
+}
+
 /** Reminder text shown when repeated thinking-strip misses occur in strip mode. */
 export const KEEP_THINKING_HINT_TEXT =
   'hint: to keep thinking history, set --thinking-history keep, MINIMAL_AGENT_THINKING_HISTORY=keep, or "thinkingHistory": "keep" in config.jsonc'
@@ -54,7 +64,9 @@ const KEEP_THINKING_HINT_CHUNKS: readonly string[] = [
 ]
 
 /**
- * Check an untrusted bus payload for a v1 {@link CacheSummaryPayload}.
+ * Check an untrusted bus payload for a v1 {@link CacheSummaryPayload}. An
+ * unknown value in one of the two optional reminder fields removes that field
+ * only, because a newer plugin can have more strategies.
  *
  * @returns The payload when valid, else `null`.
  */
@@ -68,16 +80,12 @@ export function parseCacheSummaryPayload(raw: unknown): CacheSummaryPayload | nu
   if (typeof p.topCategory !== "string" || !CATEGORIES.has(p.topCategory)) return null
   if (!Array.isArray(p.items)) return null
   if (p.at !== undefined && typeof p.at !== "number") return null
-  if (p.strategy !== undefined && (typeof p.strategy !== "string" || !STRATEGIES.has(p.strategy))) {
-    return null
-  }
-  if (
-    p.modelSupportsKeepThinking !== undefined &&
-    typeof p.modelSupportsKeepThinking !== "boolean"
-  ) {
-    return null
-  }
-  return p as unknown as CacheSummaryPayload
+  const { strategy, modelSupportsKeepThinking, ...rest } = p
+  return {
+    ...rest,
+    ...(typeof strategy === "string" && STRATEGIES.has(strategy) ? { strategy } : {}),
+    ...(typeof modelSupportsKeepThinking === "boolean" ? { modelSupportsKeepThinking } : {}),
+  } as unknown as CacheSummaryPayload
 }
 
 /** Options of {@link formatCacheSummaryRow}. */

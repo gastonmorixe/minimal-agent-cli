@@ -32,7 +32,10 @@ import { createMediaPasteHook } from "../paste/media-paste.ts"
 import { cliPasteChain } from "../paste/paste-chain.ts"
 import type { ReplAgentLike, runRepl } from "../repl.ts"
 import type { Spinner } from "../ui/spinner/index.ts"
-import { attachCacheSummaryRows } from "../ui/status/cache-summary-row.ts"
+import {
+  attachCacheSummaryRows,
+  readThinkingHistoryStatus,
+} from "../ui/status/cache-summary-row.ts"
 import { attachLiveAreaRequestDumpIfWanted } from "../ui/status/debug-dump-live.ts"
 import type { StatusSpinnerTheme } from "../ui/status/line-renderer.ts"
 import type { ScrollbackDiagnosticSink } from "../ui/status/scrollback.ts"
@@ -312,7 +315,7 @@ export async function runLiveAreaRepl(opts: LiveAreaReplOptions): Promise<void> 
     {
       columns: () => process.stdout.columns,
       ...(sessionId ? { ownSessionId: sessionId } : {}),
-      thinkingHistoryStatus: () => agent.agentCore?.()?.getThinkingHistoryStatus(),
+      thinkingHistoryStatus: () => readThinkingHistoryStatus(agent.agentCore?.()),
     },
   )
 

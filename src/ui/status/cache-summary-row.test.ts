@@ -8,6 +8,7 @@ import {
   formatCacheSummaryRow,
   KEEP_THINKING_HINT_TEXT,
   parseCacheSummaryPayload,
+  readThinkingHistoryStatus,
   shouldShowKeepThinkingReminder,
   type ThinkingHistoryHintState,
 } from "./cache-summary-row.ts"
@@ -283,10 +284,15 @@ describe("parseCacheSummaryPayload", () => {
     })
     expect(parseCacheSummaryPayload(inspectedPayload)).toEqual(inspectedPayload)
 
-    expect(parseCacheSummaryPayload({ ...summary(), strategy: "unknown_strategy" })).toBeNull()
-    expect(parseCacheSummaryPayload({ ...summary(), strategy: 123 })).toBeNull()
-    expect(parseCacheSummaryPayload({ ...summary(), modelSupportsKeepThinking: "yes" })).toBeNull()
-    expect(parseCacheSummaryPayload({ ...summary(), modelSupportsKeepThinking: 1 })).toBeNull()
+    // An unknown value removes the field, not the row.
+    for (const bad of [
+      { strategy: "unknown_strategy" },
+      { strategy: 123 },
+      { modelSupportsKeepThinking: "yes" },
+      { modelSupportsKeepThinking: 1 },
+    ]) {
+      expect(parseCacheSummaryPayload({ ...summary(), ...bad })).toStrictEqual(summary())
+    }
   })
 })
 
@@ -317,6 +323,25 @@ describe("attachCacheSummaryRows", () => {
     bus.emit(CACHE_DID_SUMMARY, undefined)
     await flush()
     expect(out).toHaveLength(0)
+    dispose()
+    bus.dispose()
+  })
+
+  test("a core without getThinkingHistoryStatus gives the row with no reminder", async () => {
+    const bus = new EventBus(() => {})
+    const out: string[] = []
+    const cores = [{}, undefined, { getThinkingHistoryStatus: () => ELIGIBLE_STATE }]
+    let core: (typeof cores)[number]
+    const dispose = attachCacheSummaryRows(bus, (t) => out.push(t), {
+      ownSessionId: "s1",
+      thinkingHistoryStatus: () => readThinkingHistoryStatus(core),
+    })
+    for (core of cores) {
+      bus.emit(CACHE_DID_SUMMARY, keepThinkingSummary())
+      await flush()
+    }
+    expect(out).toHaveLength(3)
+    expect(out.map((t) => t.includes("--thinking-history keep"))).toEqual([false, false, true])
     dispose()
     bus.dispose()
   })
