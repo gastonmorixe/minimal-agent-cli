@@ -17,7 +17,7 @@
     "#embedded-plugins": "./src/generated/embedded-plugins.empty.ts"
   },
   "engines": {
-    "bun": ">=1.4.4",
+    "bun": ">=1.5.0",
     "node": ">=22.18.0"
   },
   "dependencies": {
@@ -49,7 +49,7 @@
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
     "@minimal-agent/config": "git+ssh://git@github.com/gastonmorixe/minimal-agent-config.git#982125bbd78871d48a8d8f67bdcf82c6e8d29603",
-    "bun-types": "^1.4.4",
+    "bun-types": "^1.5.0",
     "eslint-plugin-jsdoc": "^65.4.5",
     "eslint-plugin-tsdoc": "^0.5.4",
     "husky": "^9.1.7",

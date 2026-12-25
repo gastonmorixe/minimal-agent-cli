@@ -1,5 +1,5 @@
 /**
- * The release target table: every macOS and Linux target Bun 1.4.4 can
+ * The release target table: every macOS and Linux target Bun 1.5.0 can
  * compile for. `scripts/compile.ts` reads it for `--all` and `--target`
  * validation, and `.github/workflows/release.yml` builds its matrix from it
  * (`bun run scripts/release/targets.ts --matrix`).
