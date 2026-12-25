@@ -312,6 +312,7 @@ export async function runLiveAreaRepl(opts: LiveAreaReplOptions): Promise<void> 
     {
       columns: () => process.stdout.columns,
       ...(sessionId ? { ownSessionId: sessionId } : {}),
+      thinkingHistoryStatus: () => agent.agentCore?.()?.getThinkingHistoryStatus(),
     },
   )
 

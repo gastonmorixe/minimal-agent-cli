@@ -6,7 +6,10 @@ import { PALETTE } from "../../terminal-kit/palette.ts"
 import {
   attachCacheSummaryRows,
   formatCacheSummaryRow,
+  KEEP_THINKING_HINT_TEXT,
   parseCacheSummaryPayload,
+  shouldShowKeepThinkingReminder,
+  type ThinkingHistoryHintState,
 } from "./cache-summary-row.ts"
 import { formatScrollbackTs } from "./scrollback.ts"
 
@@ -30,6 +33,27 @@ function summary(over: Partial<CacheSummaryPayload> = {}): CacheSummaryPayload {
     at: AT,
     ...over,
   }
+}
+
+/** A loud summary eligible for the keep-thinking opt-in reminder. */
+function keepThinkingSummary(over: Partial<CacheSummaryPayload> = {}): CacheSummaryPayload {
+  return summary({
+    loud: true,
+    misses: 3,
+    topCause: "thinking_older_entry",
+    topCategory: "fixable",
+    costUSD: 4.5,
+    strategy: "keep_thinking_history",
+    modelSupportsKeepThinking: true,
+    message: "Cache: 3 misses (300,000 tok), about $4.50, cause thinking_older_entry",
+    ...over,
+  })
+}
+
+const ELIGIBLE_STATE: ThinkingHistoryHintState = {
+  mode: "strip",
+  modelAllowsKeep: true,
+  fallbackLatched: false,
 }
 
 const plain = (p: CacheSummaryPayload, columns?: number): string =>
@@ -89,6 +113,151 @@ describe("formatCacheSummaryRow", () => {
       expect(displayWidth(row)).toBeLessThan(columns)
     }
   })
+
+  test("shows keep-thinking reminder with all three opt-in options when eligible", () => {
+    const row = formatCacheSummaryRow(keepThinkingSummary(), {
+      ownSessionId: "s1",
+      thinkingHistory: ELIGIBLE_STATE,
+    })
+    const lines = row.split("\n")
+    expect(lines).toHaveLength(2)
+    expect(lines[1]).toContain(`${PALETTE.gold}╰`)
+    const hintPlain = stripAnsi(lines[1] ?? "")
+    expect(hintPlain).toBe(`  ╰ ${KEEP_THINKING_HINT_TEXT}`)
+    expect(hintPlain).toContain("--thinking-history keep")
+    expect(hintPlain).toContain("MINIMAL_AGENT_THINKING_HISTORY=keep")
+    expect(hintPlain).toContain('"thinkingHistory": "keep"')
+    expect(hintPlain).toContain("config.jsonc")
+  })
+
+  test("omits reminder when strategy is absent or inspected_by_owner", () => {
+    const noStrategy = formatCacheSummaryRow(keepThinkingSummary({ strategy: undefined }), {
+      thinkingHistory: ELIGIBLE_STATE,
+    })
+    const inspected = formatCacheSummaryRow(
+      keepThinkingSummary({ strategy: "inspected_by_owner" }),
+      { thinkingHistory: ELIGIBLE_STATE },
+    )
+    expect(noStrategy).not.toContain("\n")
+    expect(inspected).not.toContain("\n")
+  })
+
+  test("omits reminder when mode is keep", () => {
+    const row = formatCacheSummaryRow(keepThinkingSummary(), {
+      thinkingHistory: { ...ELIGIBLE_STATE, mode: "keep" },
+    })
+    expect(row).not.toContain("\n")
+  })
+
+  test("omits reminder when fallbackLatched is true", () => {
+    const row = formatCacheSummaryRow(keepThinkingSummary(), {
+      thinkingHistory: { ...ELIGIBLE_STATE, fallbackLatched: true },
+    })
+    expect(row).not.toContain("\n")
+  })
+
+  test("omits reminder when model does not allow keep or payload marks unsupported", () => {
+    const modelNoKeep = formatCacheSummaryRow(keepThinkingSummary(), {
+      thinkingHistory: { ...ELIGIBLE_STATE, modelAllowsKeep: false },
+    })
+    const payloadUnsupported = formatCacheSummaryRow(
+      keepThinkingSummary({ modelSupportsKeepThinking: false }),
+      { thinkingHistory: ELIGIBLE_STATE },
+    )
+    expect(modelNoKeep).not.toContain("\n")
+    expect(payloadUnsupported).not.toContain("\n")
+  })
+
+  test("omits reminder when thinkingHistory state is omitted", () => {
+    const row = formatCacheSummaryRow(keepThinkingSummary())
+    expect(row).not.toContain("\n")
+  })
+
+  test("omits reminder for another session", () => {
+    const row = formatCacheSummaryRow(keepThinkingSummary({ sessionId: "sub-12345678" }), {
+      ownSessionId: "own-session",
+      thinkingHistory: ELIGIBLE_STATE,
+    })
+    expect(row).not.toContain("\n")
+    expect(stripAnsi(row)).toContain("session sub-1234")
+  })
+
+  test("wrapped reminder respects width across narrow and normal terminals", () => {
+    for (const columns of [4, 8, 12, 20, 40, 80, 120]) {
+      const rendered = formatCacheSummaryRow(keepThinkingSummary(), {
+        columns,
+        ownSessionId: "s1",
+        thinkingHistory: ELIGIBLE_STATE,
+      })
+      const lines = rendered.split("\n")
+      for (const line of lines) {
+        expect(displayWidth(line)).toBeLessThan(columns)
+      }
+      if (columns === 80 || columns === 120) {
+        expect(lines.length).toBeGreaterThanOrEqual(2)
+        expect(lines.length).toBeLessThanOrEqual(4)
+        const plainText = stripAnsi(rendered)
+        expect(plainText).toContain("--thinking-history keep")
+        expect(plainText).toContain("MINIMAL_AGENT_THINKING_HISTORY=keep")
+        expect(plainText).toContain('"thinkingHistory": "keep"')
+        expect(plainText).toContain("config.jsonc")
+        expect(lines[1]).toContain(`${PALETTE.gold}╰`)
+        for (let i = 2; i < lines.length; i++) {
+          expect(stripAnsi(lines[i] ?? "").startsWith("    ")).toBe(true)
+        }
+      }
+    }
+  })
+})
+
+describe("shouldShowKeepThinkingReminder", () => {
+  test("returns true only when all conditions hold", () => {
+    expect(
+      shouldShowKeepThinkingReminder(keepThinkingSummary(), {
+        ownSessionId: "s1",
+        thinkingHistory: ELIGIBLE_STATE,
+      }),
+    ).toBe(true)
+    // Omitted modelSupportsKeepThinking is allowed (only explicit false blocks).
+    expect(
+      shouldShowKeepThinkingReminder(
+        keepThinkingSummary({ modelSupportsKeepThinking: undefined }),
+        { ownSessionId: "s1", thinkingHistory: ELIGIBLE_STATE },
+      ),
+    ).toBe(true)
+    expect(
+      shouldShowKeepThinkingReminder(keepThinkingSummary({ strategy: "inspected_by_owner" }), {
+        thinkingHistory: ELIGIBLE_STATE,
+      }),
+    ).toBe(false)
+    expect(
+      shouldShowKeepThinkingReminder(keepThinkingSummary(), {
+        ownSessionId: "other",
+        thinkingHistory: ELIGIBLE_STATE,
+      }),
+    ).toBe(false)
+    expect(
+      shouldShowKeepThinkingReminder(keepThinkingSummary({ modelSupportsKeepThinking: false }), {
+        thinkingHistory: ELIGIBLE_STATE,
+      }),
+    ).toBe(false)
+    expect(shouldShowKeepThinkingReminder(keepThinkingSummary(), {})).toBe(false)
+    expect(
+      shouldShowKeepThinkingReminder(keepThinkingSummary(), {
+        thinkingHistory: { ...ELIGIBLE_STATE, mode: "keep" },
+      }),
+    ).toBe(false)
+    expect(
+      shouldShowKeepThinkingReminder(keepThinkingSummary(), {
+        thinkingHistory: { ...ELIGIBLE_STATE, modelAllowsKeep: false },
+      }),
+    ).toBe(false)
+    expect(
+      shouldShowKeepThinkingReminder(keepThinkingSummary(), {
+        thinkingHistory: { ...ELIGIBLE_STATE, fallbackLatched: true },
+      }),
+    ).toBe(false)
+  })
 })
 
 describe("parseCacheSummaryPayload", () => {
@@ -99,6 +268,25 @@ describe("parseCacheSummaryPayload", () => {
     expect(parseCacheSummaryPayload({ ...summary(), misses: "one" })).toBeNull()
     expect(parseCacheSummaryPayload({ ...summary(), topCategory: "other" })).toBeNull()
     expect(parseCacheSummaryPayload({ ...summary(), items: undefined })).toBeNull()
+  })
+
+  test("validates optional strategy and modelSupportsKeepThinking fields", () => {
+    const keepPayload = keepThinkingSummary({
+      strategy: "keep_thinking_history",
+      modelSupportsKeepThinking: true,
+    })
+    expect(parseCacheSummaryPayload(keepPayload)).toEqual(keepPayload)
+
+    const inspectedPayload = keepThinkingSummary({
+      strategy: "inspected_by_owner",
+      modelSupportsKeepThinking: false,
+    })
+    expect(parseCacheSummaryPayload(inspectedPayload)).toEqual(inspectedPayload)
+
+    expect(parseCacheSummaryPayload({ ...summary(), strategy: "unknown_strategy" })).toBeNull()
+    expect(parseCacheSummaryPayload({ ...summary(), strategy: 123 })).toBeNull()
+    expect(parseCacheSummaryPayload({ ...summary(), modelSupportsKeepThinking: "yes" })).toBeNull()
+    expect(parseCacheSummaryPayload({ ...summary(), modelSupportsKeepThinking: 1 })).toBeNull()
   })
 })
 
@@ -129,6 +317,42 @@ describe("attachCacheSummaryRows", () => {
     bus.emit(CACHE_DID_SUMMARY, undefined)
     await flush()
     expect(out).toHaveLength(0)
+    dispose()
+    bus.dispose()
+  })
+
+  test("reads thinkingHistoryStatus dynamically for each summary event", async () => {
+    const bus = new EventBus(() => {})
+    const out: string[] = []
+    let status: ThinkingHistoryHintState | undefined = { ...ELIGIBLE_STATE }
+    const dispose = attachCacheSummaryRows(bus, (t) => out.push(t), {
+      ownSessionId: "s1",
+      thinkingHistoryStatus: () => status,
+    })
+
+    // 1. Eligible -> shows reminder.
+    bus.emit(CACHE_DID_SUMMARY, keepThinkingSummary())
+    await flush()
+    expect(stripAnsi(out[0] ?? "")).toContain("--thinking-history keep")
+
+    // 2. Mode switches to keep -> reminder disappears.
+    status = { ...ELIGIBLE_STATE, mode: "keep" }
+    bus.emit(CACHE_DID_SUMMARY, keepThinkingSummary())
+    await flush()
+    expect(stripAnsi(out[1] ?? "")).not.toContain("--thinking-history keep")
+
+    // 3. Model switches to one that does not allow keep -> reminder disappears.
+    status = { ...ELIGIBLE_STATE, modelAllowsKeep: false }
+    bus.emit(CACHE_DID_SUMMARY, keepThinkingSummary())
+    await flush()
+    expect(stripAnsi(out[2] ?? "")).not.toContain("--thinking-history keep")
+
+    // 4. Fallback latched -> reminder disappears.
+    status = { ...ELIGIBLE_STATE, fallbackLatched: true }
+    bus.emit(CACHE_DID_SUMMARY, keepThinkingSummary())
+    await flush()
+    expect(stripAnsi(out[3] ?? "")).not.toContain("--thinking-history keep")
+
     dispose()
     bus.dispose()
   })

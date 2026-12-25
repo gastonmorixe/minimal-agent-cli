@@ -7,6 +7,10 @@
  * summary is `loud` (a fixable miss with a real cost); every other summary is
  * a quiet dim row (`◇`). Full per-miss diagnostics stay in the log.
  *
+ * A hint block (`╰`) goes below the row when repeated misses come from the
+ * removal of old thinking and `keep` can stop them (todo 010). See
+ * {@link shouldShowKeepThinkingReminder}.
+ *
  * @module ui/status/cache-summary-row
  */
 
@@ -23,6 +27,31 @@ const bold = (open: string, s: string): string =>
   `${ANSI_CODES.BOLD}${open}${s}${ANSI_CODES.FG_RESET}${ANSI_CODES.BOLD_CLOSE}`
 
 const CATEGORIES = new Set(["fixable", "expected", "external", "unknown"])
+const STRATEGIES = new Set(["keep_thinking_history", "inspected_by_owner"])
+
+/** Thinking-history state used to decide whether to show the keep-thinking reminder. */
+export interface ThinkingHistoryHintState {
+  readonly mode: "strip" | "keep"
+  readonly modelAllowsKeep: boolean
+  readonly fallbackLatched: boolean
+}
+
+/** Reminder text shown when repeated thinking-strip misses occur in strip mode. */
+export const KEEP_THINKING_HINT_TEXT =
+  'hint: to keep thinking history, set --thinking-history keep, MINIMAL_AGENT_THINKING_HISTORY=keep, or "thinkingHistory": "keep" in config.jsonc'
+
+const KEEP_THINKING_HINT_CHUNKS: readonly string[] = [
+  "hint:",
+  "to",
+  "keep",
+  "thinking",
+  "history,",
+  "set",
+  "--thinking-history keep,",
+  "MINIMAL_AGENT_THINKING_HISTORY=keep,",
+  "or",
+  '"thinkingHistory": "keep" in config.jsonc',
+]
 
 /**
  * Check an untrusted bus payload for a v1 {@link CacheSummaryPayload}.
@@ -39,6 +68,15 @@ export function parseCacheSummaryPayload(raw: unknown): CacheSummaryPayload | nu
   if (typeof p.topCategory !== "string" || !CATEGORIES.has(p.topCategory)) return null
   if (!Array.isArray(p.items)) return null
   if (p.at !== undefined && typeof p.at !== "number") return null
+  if (p.strategy !== undefined && (typeof p.strategy !== "string" || !STRATEGIES.has(p.strategy))) {
+    return null
+  }
+  if (
+    p.modelSupportsKeepThinking !== undefined &&
+    typeof p.modelSupportsKeepThinking !== "boolean"
+  ) {
+    return null
+  }
   return p as unknown as CacheSummaryPayload
 }
 
@@ -54,9 +92,63 @@ export interface CacheSummaryRowOptions {
    * Omitted: no label.
    */
   readonly ownSessionId?: string
+  /** Current thinking-history state of this session. Omitted: no reminder. */
+  readonly thinkingHistory?: ThinkingHistoryHintState
 }
 
-/** Render one summary as one row (no trailing newline). Pure. */
+/**
+ * Decide whether to append the opt-in keep-thinking reminder below a cache
+ * summary row. Pure.
+ */
+export function shouldShowKeepThinkingReminder(
+  p: CacheSummaryPayload,
+  opts: CacheSummaryRowOptions = {},
+): boolean {
+  if (p.strategy !== "keep_thinking_history") return false
+  const sid = typeof p.sessionId === "string" ? p.sessionId : ""
+  if (opts.ownSessionId && sid && sid !== opts.ownSessionId) return false
+  if (p.modelSupportsKeepThinking === false) return false
+  const th = opts.thinkingHistory
+  return (
+    th !== undefined &&
+    th.modelAllowsKeep === true &&
+    th.mode === "strip" &&
+    th.fallbackLatched === false
+  )
+}
+
+/** Wrap the reminder text to fit inside `width` cells. */
+function wrapKeepThinkingHint(width: number): string[] {
+  const tokens: string[] = []
+  for (const chunk of KEEP_THINKING_HINT_CHUNKS) {
+    if (displayWidth(chunk) <= width) {
+      tokens.push(chunk)
+    } else {
+      for (const word of chunk.split(" ")) {
+        tokens.push(displayWidth(word) > width ? truncateDisplayWidth(word, width, "…") : word)
+      }
+    }
+  }
+  const lines: string[] = []
+  let current = ""
+  for (const token of tokens) {
+    if (current.length === 0) {
+      current = token
+      continue
+    }
+    const candidate = `${current} ${token}`
+    if (displayWidth(candidate) <= width) {
+      current = candidate
+    } else {
+      lines.push(current)
+      current = token
+    }
+  }
+  if (current.length > 0) lines.push(current)
+  return lines
+}
+
+/** Render one summary row, with an optional reminder block below it (no trailing newline). Pure. */
 export function formatCacheSummaryRow(
   p: CacheSummaryPayload,
   opts: CacheSummaryRowOptions = {},
@@ -73,15 +165,33 @@ export function formatCacheSummaryRow(
   const head = `  ${paint(color, glyph)} ${bold(color, "cache")} `
   const tail = ` ${dim(`· ${formatScrollbackTs(p.at ?? opts.now ?? Date.now())}`)}`
   let body = parts.join(" · ")
+  let line1: string
   if (opts.columns !== undefined && opts.columns > 0) {
     const max = opts.columns - 1
     const room = max - displayWidth(head) - displayWidth(tail)
     if (room < 2) {
-      return truncateDisplayWidth(`${head}${tail.trimStart()}`, Math.max(1, max), "…")
+      line1 = truncateDisplayWidth(`${head}${tail.trimStart()}`, Math.max(1, max), "…")
+    } else {
+      if (displayWidth(body) > room) body = truncateDisplayWidth(body, room, "…")
+      line1 = `${head}${p.loud ? body : dim(body)}${tail}`
     }
-    if (displayWidth(body) > room) body = truncateDisplayWidth(body, room, "…")
+  } else {
+    line1 = `${head}${p.loud ? body : dim(body)}${tail}`
   }
-  return `${head}${p.loud ? body : dim(body)}${tail}`
+
+  if (!shouldShowKeepThinkingReminder(p, opts)) return line1
+
+  const firstPrefix = `  ${paint(color, "╰")} `
+  const contPrefix = "    "
+  if (opts.columns !== undefined && opts.columns > 0) {
+    const max = opts.columns - 1
+    const room = max - 4
+    if (room < 2) return line1
+    const wrapped = wrapKeepThinkingHint(room)
+    const hintLines = wrapped.map((line, i) => `${i === 0 ? firstPrefix : contPrefix}${dim(line)}`)
+    return [line1, ...hintLines].join("\n")
+  }
+  return `${line1}\n${firstPrefix}${dim(KEEP_THINKING_HINT_TEXT)}`
 }
 
 /** Options of {@link attachCacheSummaryRows}. */
@@ -92,6 +202,8 @@ export interface AttachCacheSummaryRowsOptions {
   readonly now?: () => number
   /** The session id of this TUI. See {@link CacheSummaryRowOptions.ownSessionId}. */
   readonly ownSessionId?: string
+  /** Current thinking-history state at the time of each row. */
+  readonly thinkingHistoryStatus?: () => ThinkingHistoryHintState | undefined
 }
 
 /**
@@ -110,11 +222,13 @@ export function attachCacheSummaryRows(
     if (p === null) return
     const now = opts.now?.()
     const columns = opts.columns?.()
+    const thinkingHistory = opts.thinkingHistoryStatus?.()
     write(
       `${formatCacheSummaryRow(p, {
         ...(now !== undefined ? { now } : {}),
         ...(columns !== undefined ? { columns } : {}),
         ...(opts.ownSessionId ? { ownSessionId: opts.ownSessionId } : {}),
+        ...(thinkingHistory !== undefined ? { thinkingHistory } : {}),
       })}\n`,
     )
   })

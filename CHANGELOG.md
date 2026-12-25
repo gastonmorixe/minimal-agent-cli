@@ -6,7 +6,7 @@ status: living
 scope: cli
 working-dir: "."
 created-at: "2026-08-07T13:45:26-0400"
-updated-at: "2026-12-24T17:00:35-0500"
+updated-at: "2026-12-25T15:10:59-0500"
 format: "Keep a Changelog (pragmatic, date-stamped)"
 ---
 
@@ -35,6 +35,11 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Added
 
+- 2026-12-25: **The TUI tells you about `--thinking-history keep`.** When the removal of
+  old thinking causes 3 or more cache misses that can be fixed, the cache summary row
+  shows a hint below it. The hint gives the flag, the environment variable and the
+  config key. It shows only when the model supports `keep`, the mode is `strip`, and no
+  fallback is active. The default stays `strip`.
 - 2026-12-24: **`--provider` works with the delta proxy.** With
   `--proxy-speedup-endpoint`, the CLI now keeps the provider, its stored
   credential (also with `--credential-name`), its headers and its model catalog,
