@@ -72,6 +72,11 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Fixed
 
+- 2026-12-25: **A compile on a Mac with no WindowServer now names the cause.**
+  Before, the self-test of the computer-use helper hung for 60 s and the build
+  gave only a timeout. Now it stops at once. A dev build tells you to set
+  `MA_COMPILE_NO_HELPER=1`. A release still fails, because it must embed a
+  tested helper.
 - 2026-12-24: **A restored draft no longer doubles after a failed turn.** When
   a request failed and you resumed the session, the input could hold the same
   text two times, and two times more after each new failure. The next prompt

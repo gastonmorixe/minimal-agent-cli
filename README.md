@@ -679,7 +679,9 @@ targets need nothing new. So `compile:release:all` builds all 7 targets only
 on a Mac: on Linux, or on a Mac with no swiftc, the release stops at the
 first darwin target. A dev build with no toolchain prints a warning and
 embeds no helper. `MA_COMPILE_NO_HELPER=1` skips the helper in a dev build
-(no swiftc run). A release ignores it. The build info of a binary with a
+(no swiftc run). A release ignores it. On a Mac with no WindowServer the
+helper cannot be tested, so the build stops and names this cause: use that
+variable for a dev build, and a Mac with a desktop session for a release. The build info of a binary with a
 helper gets `helperSelftest`: `passed`, or `skipped: <reason>` when the build
 host cannot run the helper arch (for example darwin-x64 on arm64 with no
 Rosetta).
