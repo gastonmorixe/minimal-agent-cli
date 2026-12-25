@@ -24,6 +24,7 @@ import {
   helperOutDir,
   helperSources,
   NO_HELPER_ENV,
+  NO_WINDOW_SERVER_EXIT,
   noHelperRequested,
   type Runner,
   selftestSummary,
@@ -476,6 +477,31 @@ describe("buildComputerUseHelper", () => {
       )
     })
   }
+
+  test("a selftest with no window server fails dev and release, and names the cause", async () => {
+    sources(["main.swift"])
+    const base = fakeDeps().deps
+    // Also when the output looks like a pass.
+    for (const out of ["selftest: stopped, no window server", "selftest: 79/79 passed"]) {
+      const run: Runner = async (cmd, ms) =>
+        cmd[1] === "--selftest" ? { exitCode: NO_WINDOW_SERVER_EXIT, out } : base.run(cmd, ms)
+      const message = async (mode: "dev" | "release"): Promise<string> => {
+        const err = await buildComputerUseHelper(
+          { ...req("darwin-arm64", mode), noHelper: mode === "release" },
+          { ...base, run },
+        ).catch((e: unknown) => e)
+        expect(err).toBeInstanceOf(HelperBuildError)
+        return (err as Error).message
+      }
+      const dev = await message("dev")
+      expect(dev).toContain("--selftest failed (this Mac runs with no WindowServer")
+      expect(dev).toContain("Set MA_COMPILE_NO_HELPER=1 to make a dev build without the helper")
+      const release = await message("release")
+      expect(release).toContain("A release must embed a tested helper")
+      // A release ignores this variable, so the message must not name it.
+      expect(release).not.toContain(NO_HELPER_ENV)
+    }
+  })
 
   test("a selftest with a failed check fails the build", async () => {
     sources(["main.swift"])

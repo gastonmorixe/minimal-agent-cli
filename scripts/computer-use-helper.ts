@@ -46,6 +46,12 @@ const ROSETTA_RUNTIME = "/Library/Apple/usr/libexec/oah/libRosettaRuntime"
 const SWIFTC_TIMEOUT_MS = 600_000
 const TOOL_TIMEOUT_MS = 60_000
 
+/**
+ * The exit code of `--selftest` when macOS runs with no WindowServer
+ * (`WindowServer.exitCode` in the plugin). It fails the build in all modes.
+ */
+export const NO_WINDOW_SERVER_EXIT = 69
+
 /** A helper build failure. `compile.ts` prints it and writes no binary. */
 export class HelperBuildError extends Error {}
 
@@ -339,7 +345,13 @@ export async function buildComputerUseHelper(
   const out = join(dir, MODULE_NAME)
   rmSync(out, { force: true })
   mkdirSync(dir, { recursive: true })
-  const step = async (label: string, cmd: string[], timeoutMs: number): Promise<string> => {
+  // `causes` gives the text for an exit code with a known cause.
+  const step = async (
+    label: string,
+    cmd: string[],
+    timeoutMs: number,
+    causes: Readonly<Record<number, string>> = {},
+  ): Promise<string> => {
     let r: Awaited<ReturnType<Runner>>
     try {
       r = await deps.run(cmd, timeoutMs)
@@ -350,7 +362,10 @@ export async function buildComputerUseHelper(
       r = { exitCode: 127, out: `cannot start ${cmd[0] ?? "?"}: ${why}` }
     }
     if (r.exitCode !== 0) {
-      const why = r.exitCode === null ? `no exit within ${timeoutMs / 1000}s` : `exit ${r.exitCode}`
+      const why =
+        r.exitCode === null
+          ? `no exit within ${timeoutMs / 1000}s`
+          : (causes[r.exitCode] ?? `exit ${r.exitCode}`)
       const tail = r.out.trim().split("\n").slice(-20).join("\n")
       throw new HelperBuildError(`computer-use helper for ${id}: ${label} failed (${why})\n${tail}`)
     }
@@ -374,7 +389,13 @@ export async function buildComputerUseHelper(
     const host = `${deps.host.platform}-${deps.host.arch}`
     return { ...built, selftest: `skipped: ${arch} cannot run on this ${host} host` }
   }
-  const text = await step("--selftest", [out, "--selftest"], TOOL_TIMEOUT_MS)
+  const text = await step("--selftest", [out, "--selftest"], TOOL_TIMEOUT_MS, {
+    [NO_WINDOW_SERVER_EXIT]:
+      "this Mac runs with no WindowServer, so the helper cannot be tested here. " +
+      (req.mode === "release"
+        ? "A release must embed a tested helper: build it on a Mac with a desktop session"
+        : `Set ${NO_HELPER_ENV}=1 to make a dev build without the helper`),
+  })
   const m = SELFTEST_RE.exec(text)
   if (m === null || m[1] !== m[2]) {
     fail(`computer-use helper for ${id}: --selftest printed no "selftest: N/N passed" line`)
