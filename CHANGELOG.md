@@ -6,7 +6,7 @@ status: living
 scope: cli
 working-dir: "."
 created-at: "2026-08-07T13:45:26-0400"
-updated-at: "2026-12-25T15:10:59-0500"
+updated-at: "2026-12-25T19:55:53-0500"
 format: "Keep a Changelog (pragmatic, date-stamped)"
 ---
 
@@ -77,6 +77,11 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Fixed
 
+- 2026-12-25: **Print mode shows when a quota wait ends (todo 029).** The line now
+  has the date, the time and the time left, the same text as the terminal UI:
+  `waiting for quota reset at Fri 25 Dec 11:30 (5d 12h)`. Before, it did not say
+  if the wait was one minute or five days. A wait with no known reset time prints
+  the line as before.
 - 2026-12-25: **A compile on a Mac with no WindowServer now names the cause.**
   Before, the self-test of the computer-use helper hung for 60 s and the build
   gave only a timeout. Now it stops at once. A dev build tells you to set

@@ -2,7 +2,8 @@
  * Non-interactive output-mode helpers for the CLI `--print` / `--json` paths.
  *
  * A pure, host-free module: no `process.stdout` writes, no host imports, no
- * side effects. Every function maps inputs to a string (or a value), so the
+ * side effects. Every function maps inputs to a string (or a value; a quota
+ * wait also reads the clock for the time left), so the
  * host adapter (CLI `--print` / `--json`, a test harness, a future SDK
  * consumer) decides where bytes actually go. This keeps the decision of
  * "what to render" in the functional core and the decision of "where to
@@ -30,6 +31,7 @@ import type { AgentEvent, StatusEvent } from "@minimal-agent/core/sdk/events"
 import { serializeEvent } from "@minimal-agent/core/sdk/events"
 import { errorEventText } from "./startup/core-text.ts"
 import { turnNoticePlainText } from "./startup/turn-notice-text.ts"
+import { formatQuotaReset } from "./ui/status/format.ts"
 
 // ---------------------------------------------------------------------------
 // Output mode
@@ -219,8 +221,15 @@ function renderStatusLine(event: StatusEvent): string {
       const secs = ((event.nextDelayMs ?? 0) / 1000).toFixed(1)
       return `· retrying, attempt ${event.attempt ?? "?"} in ${secs}s${cause}`
     }
-    case "waiting_for_quota":
-      return `· waiting for quota reset${cause}`
+    case "waiting_for_quota": {
+      // The same text as the terminal UI: date, time and the time left.
+      const { resetAt } = event
+      const at =
+        resetAt !== undefined && Number.isFinite(resetAt)
+          ? ` at ${formatQuotaReset(resetAt, Date.now())}`
+          : ""
+      return `· waiting for quota reset${at}${cause}`
+    }
     case "waiting_for_host":
       return `· paused, waiting for host${cause}`
     default: {

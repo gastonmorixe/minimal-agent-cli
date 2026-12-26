@@ -8,6 +8,7 @@
  */
 
 import { describe, expect, test } from "bun:test"
+import { join } from "node:path"
 
 import type { AgentEvent } from "@minimal-agent/core/sdk/events"
 import {
@@ -138,6 +139,27 @@ describe("renderHumanProgressLine", () => {
     } as const
     expect(renderHumanProgressLine(wait)).toBe("· waiting for quota reset (rate_limit_error)")
     expect(renderHumanProgressLine({ ...wait, heartbeat: true })).toBe("")
+  })
+
+  test("a quota wait shows the date, the time and the time left", () => {
+    // A child process has the fixed time zone: Bun keeps a change of
+    // `process.env.TZ` for the test files that run later.
+    const script = `
+import { renderHumanProgressLine } from ${JSON.stringify(join(import.meta.dir, "print-mode.ts"))}
+const now = Date.UTC(2026, 11, 20, 4, 30)
+Date.now = () => now
+for (const ms of [60_000, 475_200_000]) {
+  const wait = { type: "status", phase: "waiting_for_quota", cause: "rate_limit_error" }
+  console.log(renderHumanProgressLine({ ...wait, resetAt: now + ms }))
+}`
+    const child = Bun.spawnSync([process.execPath, "-e", script], {
+      env: { ...process.env, TZ: "America/New_York" },
+      stderr: "inherit",
+    })
+    expect(child.stdout.toString().trim().split("\n")).toEqual([
+      "· waiting for quota reset at Sat 19 Dec 23:31 (1m 0s) (rate_limit_error)",
+      "· waiting for quota reset at Fri 25 Dec 11:30 (5d 12h) (rate_limit_error)",
+    ])
   })
 
   test("tool_result shows ok/error status", () => {
