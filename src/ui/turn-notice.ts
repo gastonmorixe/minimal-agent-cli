@@ -79,6 +79,16 @@ export function renderTurnNotice(notice: TurnNotice): string {
       return `\n  ${c.boldYellow("!")} ${c.yellow(
         `Provider closed the stream without a terminal event ${notice.cap} times in a row mid-output — stopping. Partial output above is preserved.`,
       )}`
+    case "tool_calls_not_run_continuing":
+      return `\n  ${c.boldYellow("!")} ${c.yellow(
+        `The server refused the tool calls of this reply (${notice.reason}). No tool ran. Continuing automatically (${notice.attempt}/${notice.cap}).`,
+      )}`
+    case "tool_calls_not_run_stopped": {
+      const again = notice.attempts > 0 ? " again" : ""
+      return `\n  ${c.boldYellow("!")} ${c.yellow(
+        `The server refused the tool calls of this reply${again} (${notice.reason}). No tool ran, and the agent stopped. The work is possibly not complete. Send a message to continue.`,
+      )}`
+    }
     case "ask_denied":
       return `\n  ${c.boldYellow("!")} ${c.yellow(
         `No host can answer "${notice.title}" (${notice.code}) in this run — denied the ask and sent the request unchanged`,

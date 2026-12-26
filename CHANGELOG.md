@@ -35,6 +35,13 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Added
 
+- 2026-12-25: **The agent does not stop at once when an MTPLX server refused its tool
+  call.** The turn continues by itself one time, and a yellow line tells you so. If the
+  server refuses again in the same turn, the agent stops, and a second line gives the
+  reason code and says that the work is possibly not complete. Only the reason
+  `undeclared_parameter` does this. `--output-format json` and `stream-json` give the two
+  notices as `tool_calls_not_run_continuing` and `tool_calls_not_run_stopped`. The text
+  output of `--prompt` shows no notices, as before.
 - 2026-12-25: **The TUI tells you about `--thinking-history keep`.** When the removal of
   old thinking causes 3 or more cache misses that can be fixed, the cache summary row
   shows a hint below it. The hint gives the flag, the environment variable and the

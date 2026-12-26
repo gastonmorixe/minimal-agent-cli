@@ -103,6 +103,23 @@ describe("renderTurnNotice (TUI treatment per kind)", () => {
     ).toContain("1 times in a row")
   })
 
+  it("renders the refused tool call notices", () => {
+    const reason = "undeclared_parameter"
+    const next = renderTurnNotice({
+      kind: "tool_calls_not_run_continuing",
+      severity: "warn",
+      reason,
+      attempt: 1,
+      cap: 1,
+    })
+    expect(next).toContain("(undeclared_parameter). No tool ran. Continuing automatically (1/1).")
+    const stopped = (attempts: number) =>
+      renderTurnNotice({ kind: "tool_calls_not_run_stopped", severity: "warn", reason, attempts })
+    expect(stopped(1)).toContain("of this reply again (undeclared_parameter)")
+    expect(stopped(1)).toContain("the agent stopped")
+    expect(stopped(0)).not.toContain("again")
+  })
+
   it("renders a dim marker for model_adopted, with and without an effort reset", () => {
     const plain = renderTurnNotice({
       kind: "model_adopted",

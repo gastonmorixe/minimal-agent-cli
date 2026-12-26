@@ -60,3 +60,34 @@ describe("turnNoticePlainText model_adopted", () => {
     )
   })
 })
+
+describe("turnNoticePlainText refused tool calls", () => {
+  const reason = "undeclared_parameter"
+
+  it("says that the turn continues", () => {
+    expect(
+      turnNoticePlainText({
+        kind: "tool_calls_not_run_continuing",
+        severity: "warn",
+        reason,
+        attempt: 1,
+        cap: 1,
+      }),
+    ).toBe(
+      "[tool call] The server refused the tool calls of this reply (undeclared_parameter). No tool ran. Continuing automatically (1/1).",
+    )
+  })
+
+  it("says that the agent stopped", () => {
+    expect(
+      turnNoticePlainText({
+        kind: "tool_calls_not_run_stopped",
+        severity: "warn",
+        reason,
+        attempts: 1,
+      }),
+    ).toBe(
+      "[tool call] The server refused the tool calls of this reply again (undeclared_parameter). No tool ran, and the agent stopped. The work is possibly not complete. Send a message to continue.",
+    )
+  })
+})
