@@ -366,13 +366,15 @@ export function formatTimeLeft(ms: number): string {
 /**
  * Format a quota reset as a local date and time plus the time left, for
  * example `Sat 20 Dec 18:38 (5d 11h)`. A multi-day wait in seconds only
- * (`sleeping 475200.0s`) tells the user nothing.
+ * (`sleeping 475200.0s`) tells the user nothing. A value outside the range of
+ * `Date` gives `an unknown time`.
  *
  * @param resetAtMs - The reset time, epoch ms.
  * @param nowMs - The current time, epoch ms.
  */
 export function formatQuotaReset(resetAtMs: number, nowMs: number): string {
   const d = new Date(resetAtMs)
+  if (Number.isNaN(d.getTime())) return "an unknown time"
   const hh = String(d.getHours()).padStart(2, "0")
   const mm = String(d.getMinutes()).padStart(2, "0")
   const date = `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${hh}:${mm}`

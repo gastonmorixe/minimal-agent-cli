@@ -81,7 +81,8 @@ terminal client is being moved out of `minimal-agent-core` into this repo
   has the date, the time and the time left, the same text as the terminal UI:
   `waiting for quota reset at Fri 25 Dec 11:30 (5d 12h)`. Before, it did not say
   if the wait was one minute or five days. A wait with no known reset time prints
-  the line as before.
+  the line as before. A reset time that is not a valid date now shows
+  `an unknown time`, also in the terminal UI, and not `NaN`.
 - 2026-12-25: **A compile on a Mac with no WindowServer now names the cause.**
   Before, the self-test of the computer-use helper hung for 60 s and the build
   gave only a timeout. Now it stops at once. A dev build tells you to set

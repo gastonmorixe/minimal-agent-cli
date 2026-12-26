@@ -61,6 +61,11 @@ describe("formatQuotaReset", () => {
     )
   })
 
+  it("gives no NaN for a reset time outside the Date range", () => {
+    expect(formatQuotaReset(9e15, T0)).toBe("an unknown time")
+    expect(formatQuotaReset(Number.NaN, T0)).toBe("an unknown time")
+  })
+
   it("formatTimeLeft clamps a past or bad span to 0s", () => {
     expect(formatTimeLeft(-5)).toBe("0s")
     expect(formatTimeLeft(Number.NaN)).toBe("0s")
