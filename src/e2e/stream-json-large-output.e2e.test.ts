@@ -10,8 +10,9 @@
  *
  * The payload goes in through a file. MINIMAL_AGENT_TEST_RESPONSE_FILE names
  * it. Linux caps one env string at 128 KiB (MAX_ARG_STRLEN), so an env value
- * fails at spawn with E2BIG. The largest case uses U+0001 control bytes,
- * which JSON writes as 6 bytes each, to make a big stdout from a small payload.
+ * fails at spawn with E2BIG. The largest case uses U+0001 and U+0002
+ * control bytes, which JSON writes as 6 bytes each, to make a big stdout from
+ * a small payload.
  *
  * @module e2e/stream-json-large-output.e2e.test
  */
@@ -148,12 +149,27 @@ function measure(exitCode: number, stdout: string): RunReport {
   }
 }
 
+/**
+ * A text of `size` characters from two characters, with no loop in it. The
+ * output guard of core stops a reply that repeats one unit without end, so
+ * `"a".repeat(size)` never gets to stdout. This is the Thue-Morse sequence: it
+ * has no unit that comes three times in a row, at any size.
+ */
+function textWithNoLoop(size: number, zero: string, one: string): string {
+  const odd = new Uint8Array(size)
+  for (let i = 1; i < size; i++) odd[i] = (odd[i >> 1] ?? 0) ^ (i & 1)
+  return Array.from(odd, (bit) => (bit === 1 ? one : zero)).join("")
+}
+
 const CASES: Array<{ name: string; payload: string }> = [
-  { name: "70 KB ascii", payload: "a".repeat(70 * 1024) },
+  { name: "70 KB ascii", payload: textWithNoLoop(70 * 1024, "a", "b") },
   // About 1.8 MB of stdout (text twice).
-  { name: "900 KB ascii", payload: "a".repeat(900 * 1000) },
-  // JSON writes \x01 as \u0001, so about 8.4 MB of stdout.
-  { name: "700 KB \\x01 (about 8 MB stdout)", payload: "\x01".repeat(700 * 1000) },
+  { name: "900 KB ascii", payload: textWithNoLoop(900 * 1000, "a", "b") },
+  // JSON writes \x01 as \u0001 and \x02 as \u0002, so about 8.4 MB of stdout.
+  {
+    name: "700 KB \\x01 and \\x02 (about 8 MB stdout)",
+    payload: textWithNoLoop(700 * 1000, "\x01", "\x02"),
+  },
 ]
 
 describe.skipIf(!HAVE_PROVIDER)("stream-json large output on a slow reader", () => {
