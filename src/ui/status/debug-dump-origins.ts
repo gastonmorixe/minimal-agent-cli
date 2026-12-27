@@ -15,7 +15,7 @@
 
 import { NO_SIDEBAND, type SidebandApi, type SidebandNode } from "@minimal-agent/core/host/sideband"
 import { BUILTIN_TOOL_NAMES } from "@minimal-agent/core/host/tool-catalog"
-import type { DumpAnnotation, DumpBlockRef } from "../../logging/request-dump-model.ts"
+import type { DumpAnnotation, DumpBlockRef, DumpLine } from "../../logging/request-dump-model.ts"
 
 /** A core system prompt slot (mirror of core `SystemSlotId`). */
 export type SystemSlotId =
@@ -428,7 +428,7 @@ export function blockRef(
 }
 
 /**
- * The reference of one `tool_result` annotation. The label is the prompt-text
+ * The reference of one inline or tool result annotation. The label is the prompt-text
  * name of the kind (`sb.name`). An unknown kind keeps its kind name.
  *
  * @param a - The annotation of the dump model.
@@ -444,11 +444,47 @@ export function annotationRef(a: DumpAnnotation, sb: DumpSideband = NO_SIDEBAND)
   }
 }
 
-/** The attachment kinds of `sb`: to-model kinds that are not system sections. */
+/**
+ * Read inline nodes from a user block, not from each line in isolation.
+ * The codec gives offsets in wire order. Keep the original part line numbers,
+ * including when several nodes start on the same line.
+ */
+export function inlineAnnotations(
+  lines: readonly DumpLine[],
+  sb: DumpSideband,
+  clipped: boolean,
+): DumpAnnotation[] {
+  if (lines.length === 0 || sb === NO_SIDEBAND) return []
+  const query = { direction: "to-model", placement: "inline" } as const
+  const text = lines.map((l) => l.text).join("\n")
+  // The line cap can hide the end of the last node. Supply possible ends
+  // only to the parser, never to the displayed text.
+  const ends = clipped
+    ? sb
+        .kinds(query)
+        .map((k) => closePartOf(sb, k.kind) ?? "")
+        .join("")
+    : ""
+  const nodes = safe(() => sb.find(text + ends, query)) ?? []
+  const out: DumpAnnotation[] = []
+  let row = 0
+  let start = 0
+  for (const n of nodes) {
+    if (n.span.start >= text.length) break
+    while (row + 1 < lines.length && start + lines[row].text.length < n.span.start) {
+      start += lines[row].text.length + 1
+      row++
+    }
+    out.push({ kind: n.kind, attrs: n.attrs, line: lines[row].line, shown: true, source: "text" })
+  }
+  return out
+}
+
+/** Inline nodes have their own references, not a whole-block attachment label. */
 function attachmentKinds(sb: DumpSideband): string[] {
   return sb
     .kinds({ direction: "to-model" })
-    .filter((k) => k.placement !== "system")
+    .filter((k) => k.placement !== "system" && k.placement !== "inline")
     .map((k) => k.kind)
 }
 

@@ -40,6 +40,7 @@ import {
   type DumpOriginSource,
   type DumpSideband,
   dumpSideband,
+  inlineAnnotations,
   type OriginRef,
   systemRefs,
   toolRef,
@@ -453,7 +454,11 @@ function renderMessage(
     if (b.blockType === "tool_use" && b.toolUseId !== undefined && b.toolName !== undefined) {
       toolNames.set(b.toolUseId, b.toolName)
     }
-    out.push(...annotatedLines(own, b.annotations ?? [], digits, wrapWidth, sb))
+    const annotations =
+      b.blockType === "text" && part.name === "user"
+        ? inlineAnnotations(own, sb, part.elided?.some((e) => e.block === b.block) ?? false)
+        : (b.annotations ?? [])
+    out.push(...annotatedLines(own, annotations, digits, wrapWidth, sb))
   }
   out.push(
     ...gutterLines(
