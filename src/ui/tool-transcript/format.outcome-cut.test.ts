@@ -36,6 +36,49 @@ const bashOpts = (bodyEnd?: number) => ({
   ...(bodyEnd === undefined ? {} : { bodyEnd }),
 })
 
+describeCodec("Task input errors", () => {
+  const opts = { tool: "Task", sideband: testSideband }
+  const message = "Task 99 was not found."
+  const hint = testSideband.render("tool-input-hint", {
+    attrs: { field: "id", reason: "not-found" },
+    body: message,
+  })
+
+  it("shows the hint text with a live body cut or a trailing annotation cut", () => {
+    const content = `${hint}${ANNOTATIONS["mode-active"]}`
+    const expected = formatToolPreview(message, true, undefined, opts)
+    for (const cut of [{ bodyEnd: hint.length }, { bodyEnd: 0 }, {}]) {
+      expect(formatToolPreview(content, true, undefined, { ...opts, ...cut })).toEqual(expected)
+    }
+  })
+
+  it("does not read past a cut inside a hint or expose nested annotations", () => {
+    const cut = formatToolPreview(hint, true, undefined, { ...opts, bodyEnd: 4 }).join("\n")
+    expect(cut).not.toContain(message)
+    expect(cut).not.toContain(hint.slice(0, 4))
+    const nested = hint.replace(message, message + ANNOTATIONS["mode-active"])
+    const rendered = formatToolPreview(nested, true, undefined, opts).join("\n")
+    expect(rendered).toContain(message)
+    expect(rendered).not.toContain("ma::agent")
+  })
+
+  it("keeps the message when a stored Task error ends inside the closing tag", () => {
+    const partial = hint.slice(0, -10)
+    expect(formatToolPreview(partial, true, undefined, opts)).toEqual(
+      formatToolPreview(message, true, undefined, opts),
+    )
+  })
+
+  it("preserves error text around a hint and leaves unrelated text alone", () => {
+    const content = `Error: ${hint}\nTry again with <id>.`
+    expect(formatToolPreview(content, true, undefined, opts)).toEqual(
+      formatToolPreview(`Error: ${message}\nTry again with <id>.`, true, undefined, opts),
+    )
+    const literal = "Unknown <tool-input-hint> in task title"
+    expect(formatToolPreview(literal, true, undefined, opts).join("\n")).toContain(literal)
+  })
+})
+
 describe("formatToolPreview: bodyEnd parity with the regex cut", () => {
   it("0 annotations: bodyEnd = content.length gives the same rows", () => {
     expect(formatToolPreview(BODY, false, undefined, bashOpts(BODY.length))).toEqual(

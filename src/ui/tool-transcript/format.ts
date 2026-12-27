@@ -1391,6 +1391,30 @@ export function formatToolPreview(
   const text = opts?.bodyEnd === undefined ? unwrapToolResultEnvelope(content, sideband) : content
   const noticeIdx = validBodyEnd(text, opts?.bodyEnd) ?? findAnnotationStart(text, sideband)
   let body = noticeIdx >= 0 ? text.slice(0, noticeIdx) : text
+  if (isError && tool === "Task") {
+    // Live results can include the hint in the body. Replay can classify
+    // the same hint as the first trailing annotation. Keep its message in
+    // both cases, without restoring any other text beyond the cut.
+    let start = 0
+    let visible = ""
+    for (const node of sideband.find(text, { kinds: ["tool-input-hint"] })) {
+      const boundary = Math.max(body.length, start)
+      if (node.span.start > boundary && text.slice(boundary, node.span.start).trim()) break
+      visible += text.slice(start, node.span.start)
+      // A cut inside the node is authoritative. Never read past it.
+      if (node.span.start < body.length && node.span.end > body.length) {
+        start = body.length
+        break
+      }
+      visible += sideband.strip(node.body ?? "")
+      start = node.span.end
+    }
+    body = visible + body.slice(start)
+    if (start === 0 && sideband.leadingKind(body) === "tool-input-hint") {
+      // A truncated record can lack the closing tag. Task escapes tag starts in the hint.
+      body = sideband.strip(sideband.strip(body), { lenient: true, keepBody: true }).trim()
+    }
+  }
 
   // 2. Per-line width clamp (display-width-aware so wide chars / emoji /
   //    CJK don't blow past the budget). The clamp is the effective body

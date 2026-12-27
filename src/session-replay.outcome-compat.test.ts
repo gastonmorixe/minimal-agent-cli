@@ -170,6 +170,34 @@ describe("T7: tool_result records with and without outcome replay the same in th
   })
 })
 
+itCodec("replays a Task error without the hint wrapper or mode stamp", async () => {
+  const hint = testSideband.render("tool-input-hint", {
+    attrs: { field: "id", reason: "not-found" },
+    body: "Task 99 was not found.",
+  })
+  const stamp = testSideband.render("mode-active", { attrs: { id: "plan", since: "1" } })
+  const result: ToolResultBlock = {
+    type: "tool_result",
+    tool_use_id: "task",
+    content: `Error: ${hint}\n\n${stamp}`,
+    is_error: true,
+  }
+  let out = ""
+  await replayToScrollback(
+    [
+      {
+        role: "assistant",
+        content: [{ type: "tool_use", id: "task", name: "Task", input: { id: "99" } }],
+      },
+      { role: "user", content: [result] },
+    ],
+    { write: (s: string) => (out += s) },
+    { toolPresentation: new Map(), sideband: testSideband },
+  )
+  expect(stripAnsi(out)).toContain("Error: Task 99 was not found.")
+  expect(out).not.toContain("ma::agent")
+})
+
 describe("M3-5: the Read highlight cut reads the stored outcome", () => {
   const CODE = "1\tconst a = 1\n2\tconst b = 2"
   const FOOTER = "\n\n[truncated: at 64 KB...]"
