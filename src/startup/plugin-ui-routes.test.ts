@@ -17,13 +17,18 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path"
 
 import { cleanSpawnEnv } from "../e2e/clean-spawn-env.ts"
-import { siblingPluginPresent } from "../test-utils/sibling-repo.ts"
+import { siblingPluginOrSkip } from "../test-utils/sibling-repo.ts"
 import { tempHomeSpawnEnv } from "../test-utils/temp-home-env.ts"
 
-// The json route uses the anthropic-messages surface of this provider.
-const HAVE_PROVIDER = siblingPluginPresent("ma-llm-opencode-go-plugin")
-
 const CLI_ROOT = join(import.meta.dir, "..", "..")
+// The json route uses the anthropic-messages surface of this provider. The
+// child gets no MINIMAL_AGENT_PLUGIN_SIBLINGS (`cleanSpawnEnv` drops it), so
+// it reads only the checkout next to this repo. The guard checks that dir.
+const HAVE_PROVIDER = siblingPluginOrSkip("ma-llm-opencode-go-plugin", {
+  label: "plugin-ui-routes (S35)",
+  root: join(CLI_ROOT, "..", "minimal-agent-plugins"),
+})
+
 const TMP_ROOT = join(CLI_ROOT, "tmp")
 mkdirSync(TMP_ROOT, { recursive: true })
 const DIR = mkdtempSync(join(TMP_ROOT, "plugin-ui-routes-"))

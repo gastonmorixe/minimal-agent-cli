@@ -19,9 +19,24 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
+import { siblingPluginOrSkip } from "../test-utils/sibling-repo.ts"
 import { askForProjectPlugins, trustedPluginRoots, trustProjectOf } from "./project-plugin-trust.ts"
+
+// The spawn tests use the opencode-go provider. It is only in the sibling
+// checkout minimal-agent-plugins. The child CLI gets no
+// MINIMAL_AGENT_PLUGIN_SIBLINGS and no MA_PLUGINS_DIR, so it reads only the
+// checkout next to this repo. So the guard checks that checkout, and not the
+// dir that MA_PLUGINS_DIR of the test process names. A missing provider prints
+// one SKIP line, or fails the file when MA_REQUIRE_PLUGINS=1.
+const PROVIDER_DIR = "ma-llm-opencode-go-plugin"
+const CHILD_CHECKOUT = resolve(import.meta.dir, "..", "..", "..", "minimal-agent-plugins")
+const HAVE_PROVIDER = siblingPluginOrSkip(PROVIDER_DIR, {
+  label: 'project-plugin-trust "the real CLI"',
+  root: CHILD_CHECKOUT,
+  file: "provider.json",
+})
 
 const DIR = realpathSync(mkdtempSync(join(tmpdir(), "cli-project-trust-")))
 const HOME = join(DIR, "home", ".minimal-agent")
@@ -169,7 +184,7 @@ describe("askForProjectPlugins", () => {
   })
 })
 
-describe("the real CLI", () => {
+describe.skipIf(!HAVE_PROVIDER)("the real CLI", () => {
   /** Start the CLI in the project. It has no credentials and no network use. */
   async function cli(args: string[], env: Record<string, string> = {}) {
     rmSync(MARK, { force: true })
