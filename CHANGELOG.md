@@ -19,6 +19,23 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ## [Unreleased]
 
+### Security
+
+- 2026-12-28: **The session index no longer gets the text of your prompts.** The
+  CLI saves its command line in the session index (`index.jsonl`). The text of
+  `--prompt` and `-p`, and a prompt with no flag, is now only its length, for
+  example `[12 chars]`. This includes the tasks of sub-agents. Each other argument
+  is cut at 256 characters. Old lines of the index do not change, and the session
+  files still hold the prompts.
+
+### Fixed
+
+- 2026-12-28: **ESC and Ctrl+C stop a turn from its start.** Before, a key had no
+  effect while the turn start hooks ran, so a slow hook made the reply impossible
+  to stop. After a stop, the editor gets the text that you typed, not a text that
+  a hook changed. Known limit: an ESC that arrives in the same read as Enter does
+  not stop the reply.
+
 ### Changed
 
 - 2026-12-28: **A one-shot run refuses the skill tools that change data.** A run

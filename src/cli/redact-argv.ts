@@ -1,16 +1,30 @@
 /**
- * The argv that a session record can hold.
+ * The argv that the session index can hold.
  *
- * The session meta record saves the process argv. Some flag values are
- * secrets (a key) or can hold one (the userinfo, query or fragment of a URL),
- * so they must be cut before the save.
+ * Each line of the session index (`index.jsonl`) saves the process argv. Some
+ * flag values are secrets (a key) or can hold one (the userinfo, query or
+ * fragment of a URL), so they must be cut before the save. A prompt can hold
+ * anything, so only its length is saved. Each other long token is cut.
  *
  * @module cli/redact-argv
  */
 
 import { redactDeltaUpstreamUrl } from "@minimal-agent/core/plugin-api/llm/delta-proxy"
 
+import { normalizeArgs } from "./cli-args.ts"
+import { FLAGS_NO_VALUE, FLAGS_WITH_VALUES } from "./extract-prompt.ts"
+import { builtinArity } from "./registry/arity.ts"
+
 const REDACTED = "[REDACTED]"
+
+/** The number of characters of a token to keep. A longer token is cut. */
+export const MAX_SAVED_ARG_CHARS = 256
+
+/** The flag of a prompt. `-p` is its short form. */
+const PROMPT_FLAG = "--prompt"
+
+/** The lineage backfill of core reads this path, so it is never cut. */
+const UNCUT_FLAG = "--startup-profile"
 
 /** Flags whose value is a secret. */
 const KEY_FLAGS: ReadonlySet<string> = new Set(["--api-key", "--proxy-speedup-key"])
@@ -54,15 +68,75 @@ function redactFlagToken(token: string): string | undefined {
   return isSecretFlag(flag) ? `${flag}=${redactValue(flag, token.slice(eq + 1))}` : undefined
 }
 
+/** The long form of a flag token (`-p` gives `--prompt`). Other tokens stay the same. */
+function longForm(token: string): string {
+  return builtinArity().shortToLong[token] ?? token
+}
+
+/** The form of a prompt to save: its length, not its text. */
+function promptLength(text: string): string {
+  return `[${text.length} chars]`
+}
+
+/** Cut a long token, and say how many characters are not in it. */
+function cap(token: string): string {
+  const extra = token.length - MAX_SAVED_ARG_CHARS
+  return extra > 0 ? `${token.slice(0, MAX_SAVED_ARG_CHARS)}[+${extra} chars]` : token
+}
+
 /**
- * Copy `argv` with each key value replaced by `[REDACTED]`, and with the
- * secret parts of each URL flag value cut. Both forms are covered:
- * `--flag value` and `--flag=value`.
+ * The bare positionals of a run, which the CLI reads as a prompt. The parser
+ * itself finds them, so a subcommand and its operand (`resume last`) are not in
+ * the set. The args after `--host-mode <id>` belong to the host mode.
+ */
+function positionalPrompts(argv: readonly string[]): ReadonlySet<string> {
+  const args = normalizeArgs(argv.slice(2))
+  const out = new Set<string>()
+  for (let i = 0; i < args.length && args[i] !== "--host-mode"; i++) {
+    const token = args[i] ?? ""
+    if (FLAGS_WITH_VALUES.has(token)) i++
+    else if (!FLAGS_NO_VALUE.has(token) && !token.startsWith("--")) out.add(token)
+  }
+  return out
+}
+
+/**
+ * Copy the full process argv (runtime and script first) for the session index:
+ *
+ * - A key value becomes `[REDACTED]`, and the secret parts of a URL flag value
+ *   are cut.
+ * - The text of a prompt becomes its length (`[12 chars]`): the value of
+ *   `--prompt` and `-p`, and a prompt with no flag.
+ * - Each other token is cut at {@link MAX_SAVED_ARG_CHARS} characters. The
+ *   `--startup-profile` path stays whole.
+ *
+ * Both forms are covered: `--flag value` and `--flag=value`. A flag token never
+ * changes, because the lineage backfill of core looks for `--session-id` and
+ * `--prompt`.
  */
 export function redactArgv(argv: readonly string[]): string[] {
+  const prompts = positionalPrompts(argv)
+  const hostMode = argv.indexOf("--host-mode")
   return argv.map((token, i) => {
-    const previous = argv[i - 1]
-    if (previous !== undefined && isSecretFlag(previous)) return redactValue(previous, token)
-    return redactFlagToken(token) ?? token
+    const previous = longForm(argv[i - 1] ?? "")
+    if (previous === PROMPT_FLAG) return promptLength(token)
+    if (KEY_FLAGS.has(previous)) return REDACTED
+
+    // Before the URL rule: after a URL flag with no value, this token can be
+    // `--prompt=text`, and the URL rule does not cut its text.
+    const eq = token.startsWith("-") ? token.indexOf("=") : -1
+    const flag = longForm(token.slice(0, Math.max(eq, 0)))
+    if (flag === PROMPT_FLAG) {
+      return `${token.slice(0, eq)}=${promptLength(token.slice(eq + 1))}`
+    }
+    if (isSecretFlag(previous)) return cap(redactValue(previous, token))
+    if (previous === UNCUT_FLAG) return token
+    if (flag === UNCUT_FLAG) return token
+
+    const beforeHostMode = hostMode === -1 || i < hostMode
+    if (i >= 2 && beforeHostMode && !FLAGS_WITH_VALUES.has(previous) && prompts.has(token)) {
+      return promptLength(token)
+    }
+    return cap(redactFlagToken(token) ?? token)
   })
 }

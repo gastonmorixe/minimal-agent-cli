@@ -12,7 +12,7 @@ Source of truth files:
 3. `src/startup/provider-boot.ts` (`resolveStartupProviderState`, `checkNativeProxySpeedup`, `publishGenericEndpointEnv`, credential-pin bypass)
 4. `src/startup/session-env.ts` (`publishSessionEnv` guard)
 5. `src/startup/startup-rows.ts` (the `proxy` banner row)
-6. `src/cli/redact-argv.ts` (cuts the keys and the URL secrets from the saved argv)
+6. `src/cli/redact-argv.ts` (cuts the keys, the URL secrets and the prompt text from the saved argv)
 7. `@minimal-agent/core/plugin-api/llm/delta-proxy` (the shared protocol and the `ProxySpeedupConfig` type)
 8. `src/cli/registry/subagent-inheritance.ts` and `ma-sub-agents-plugin/lib/spawn-plan.ts` (sub-agent inheritance and env scrubbing)
 
