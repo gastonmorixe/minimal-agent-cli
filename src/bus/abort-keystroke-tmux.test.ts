@@ -31,6 +31,7 @@
 
 import { describe, expect, it } from "bun:test"
 import { spawnSync } from "node:child_process"
+import { waitForScreen } from "../test-utils/wait-for.ts"
 
 function haveTmux(): boolean {
   return spawnSync("tmux", ["-V"]).status === 0
@@ -58,13 +59,89 @@ function pasteBytes(session: string, bytes: string): void {
   expect(paste.status).toBe(0)
 }
 
-function captureAfter(session: string, ms: number): string {
-  Bun.sleepSync(ms)
+/** The last pane text of each session, for the error when the pane is gone. */
+const lastScreens = new Map<string, string>()
+
+/**
+ * One capture of the pane text. Throws when the pane is gone (the driver
+ * ended, for example after a crash), with the last screen that it had.
+ */
+function capturePane(session: string): string {
   const cap = spawnSync("tmux", ["capture-pane", "-t", session, "-p"])
-  return cap.stdout?.toString() ?? ""
+  if (cap.status !== 0) {
+    const why = cap.stderr?.toString().trim() ?? ""
+    const last = lastScreens.get(session) ?? "(none)"
+    throw new Error(`tmux capture-pane failed for ${session}: ${why}\nlast screen:\n${last}`)
+  }
+  const screen = cap.stdout?.toString() ?? ""
+  lastScreens.set(session, screen)
+  return screen
 }
 
-const TMUX_TIMEOUT = 15000
+// Each key waits for a NAMED VISIBLE STATE. A fixed sleep was a guess about
+// the speed of the machine: on a loaded machine the key arrived before the
+// program was ready, and the failure looked like a product fault.
+//
+// The poll must not hide a lost key. So each key is sent ONE time, after its
+// state is on the screen, and no poll loop sends a key.
+
+/** Limit for state 1. It includes the cold start of `bun run` in the pane. */
+const READY_LIMIT_MS = 10000
+/** Limit for each state after a key: one turn start or one repaint. */
+const STATE_LIMIT_MS = 5000
+
+/**
+ * STATE 1, "REPL ready": the editor prompt row `❯` is at the start of a line.
+ * `EditorController.start()` paints that row AFTER it sets raw mode and adds
+ * its stdin listener (`editor-controller.ts`, `start()`), so the editor accepts
+ * keys when the row is visible. tmux removes the trailing space of `❯ `.
+ */
+function waitForReplReady(session: string): void {
+  waitForScreen(() => capturePane(session), /^❯/m, {
+    timeoutMs: READY_LIMIT_MS,
+    what: "REPL ready (editor prompt row `❯`)",
+  })
+}
+
+/**
+ * STATE 2, "reply active": the stream text `working on: <prompt>` is on the
+ * screen. The fake agent of the driver yields that line as the first chunk of
+ * the turn and then holds the turn open until the abort signal. So the turn
+ * start hooks are done, the turn streams, and the FSM is `working`. The abort
+ * key is sent only after this state.
+ */
+function waitForReplyActive(session: string, prompt: string): void {
+  waitForScreen(() => capturePane(session), `working on: ${prompt}`, {
+    timeoutMs: STATE_LIMIT_MS,
+    what: "reply active (stream text `working on: <prompt>`)",
+  })
+}
+
+/** RESULT state: `text` is on the screen after the abort key. No key is sent here. */
+function waitForResult(session: string, text: string | RegExp, what: string): void {
+  waitForScreen(() => capturePane(session), text, { timeoutMs: STATE_LIMIT_MS, what })
+}
+
+/**
+ * Fixed sleep, kept on purpose. The asserts after it include ABSENT text (no
+ * armed footer, no goodbye banner). No visible state says "nothing more will
+ * come", so a poll cannot replace this wait. It starts after the last positive
+ * result state. The old test made its one capture 800 ms after the key, so
+ * with 800 ms after the abort echo the absent-text asserts are never earlier
+ * than before.
+ */
+const SETTLE_MS = 800
+
+function captureSettled(session: string): string {
+  Bun.sleepSync(SETTLE_MS)
+  return capturePane(session)
+}
+
+// Above the sum of the poll limits of the longest test (kitty ESC): 10000
+// ready + 5000 active + 5000 echo + 800 settle + 5000 restored buffer + 5000
+// second reply = 30800. The old limit was 15000, below that sum. A normal run
+// needs about 2 s for each test.
+const TMUX_TIMEOUT = 35000
 
 desc("tmux smoke: abort-keystroke - kitty/xterm encodings route through FSM", () => {
   it(
@@ -86,12 +163,16 @@ desc("tmux smoke: abort-keystroke - kitty/xterm encodings route through FSM", ()
       expect(start.status).toBe(0)
 
       try {
-        // Wait for the REPL to come up.
-        Bun.sleepSync(800)
+        // State 1 (REPL ready), then type the prompt.
+        waitForReplReady(session)
         spawnSync("tmux", ["send-keys", "-t", session, "first prompt", "Enter"])
-        Bun.sleepSync(600)
+        // State 2 (reply active), then the abort key, ONE time.
+        waitForReplyActive(session, "first prompt")
         pasteBytes(session, "\x1b[99;5u")
-        const pane = captureAfter(session, 800)
+        // Result: the abort echo, then the armed footer. Both are asserted below.
+        waitForResult(session, "✘ ABORTED", "abort echo after kitty Ctrl+C")
+        waitForResult(session, "⌃C to quit", "armed footer after kitty Ctrl+C")
+        const pane = captureSettled(session)
 
         // Pre-fix this assertion FAILED - the path bypassed the FSM and the
         // REPL quit silently with no echo.
@@ -131,11 +212,15 @@ desc("tmux smoke: abort-keystroke - kitty/xterm encodings route through FSM", ()
       expect(start.status).toBe(0)
 
       try {
-        Bun.sleepSync(800)
+        // State 1 (REPL ready), then type the prompt.
+        waitForReplReady(session)
         spawnSync("tmux", ["send-keys", "-t", session, "first prompt", "Enter"])
-        Bun.sleepSync(600)
+        // State 2 (reply active), then the abort key, ONE time.
+        waitForReplyActive(session, "first prompt")
         pasteBytes(session, "\x1b[27u")
-        const pane1 = captureAfter(session, 800)
+        // Result: the abort echo.
+        waitForResult(session, "✘ ABORTED", "abort echo after kitty ESC")
+        const pane1 = captureSettled(session)
 
         // ESC abort echo present, buffer restored.
         expect(pane1).toContain("✘ ABORTED")
@@ -149,8 +234,14 @@ desc("tmux smoke: abort-keystroke - kitty/xterm encodings route through FSM", ()
 
         // Agent is still alive - submit a second prompt and verify it gets
         // processed.
+        // The keys below need the state "buffer restored": the editor row
+        // is `❯ first prompt` alone on a line. (The scrollback row starts
+        // with a time, and the echo row with `✘ ABORTED`.)
+        waitForResult(session, /^❯ first prompt$/m, "restored buffer in the editor row")
         spawnSync("tmux", ["send-keys", "-t", session, " - second", "Enter"])
-        const pane2 = captureAfter(session, 800)
+        // Result: the second turn streams. The assert below checks the same text.
+        waitForResult(session, "working on: first prompt - second", "second reply active")
+        const pane2 = capturePane(session)
         expect(pane2).toContain("working on: first prompt - second")
       } finally {
         killSession(session)
@@ -178,12 +269,16 @@ desc("tmux smoke: abort-keystroke - kitty/xterm encodings route through FSM", ()
       expect(start.status).toBe(0)
 
       try {
-        Bun.sleepSync(800)
+        // State 1 (REPL ready), then type the prompt.
+        waitForReplReady(session)
         spawnSync("tmux", ["send-keys", "-t", session, "bare esc test", "Enter"])
-        Bun.sleepSync(600)
+        // State 2 (reply active), then the abort key, ONE time.
+        waitForReplyActive(session, "bare esc test")
         // tmux send-keys `Escape` literally sends the bare \x1b byte.
         spawnSync("tmux", ["send-keys", "-t", session, "Escape"])
-        const pane = captureAfter(session, 800)
+        // Result: the abort echo.
+        waitForResult(session, "✘ ABORTED", "abort echo after bare ESC")
+        const pane = captureSettled(session)
 
         expect(pane).toContain("✘ ABORTED")
         expect(pane).toContain("bare esc test")
