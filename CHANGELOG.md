@@ -6,7 +6,7 @@ status: living
 scope: cli
 working-dir: "."
 created-at: "2026-08-07T13:45:26-0400"
-updated-at: "2026-12-25T19:55:53-0500"
+updated-at: "2026-12-27T23:00:55-0300"
 format: "Keep a Changelog (pragmatic, date-stamped)"
 ---
 
@@ -18,6 +18,8 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 (cutover lands at Program 3B).
 
 ## [Unreleased]
+
+## [0.1.3] - 2026-12-27
 
 ### Security
 
