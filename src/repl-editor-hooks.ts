@@ -48,6 +48,7 @@ export interface EditorHooksLoader {
     emitChain: <T>(
       channel: string,
       payload: T,
+      opts?: { signal?: AbortSignal },
     ) => Promise<{
       payload: T
       halted?: boolean
@@ -330,6 +331,7 @@ export async function applyTurnWillStart(
   loader: EditorHooksLoader | null | undefined,
   text: string,
   facts: TurnWillStartFacts = {},
+  signal?: AbortSignal,
 ): Promise<TurnWillStartOutcome> {
   if (!loader) return { text, halted: false, additionalContext: [] }
   try {
@@ -339,7 +341,9 @@ export async function applyTurnWillStart(
       ...(facts.agentMode ? { agentMode: facts.agentMode } : {}),
       ...(facts.source ? { source: facts.source } : {}),
     }
-    const result = await loader.hooks().emitChain<TurnWillStartPayload>("turn.willStart", payload)
+    const result = await loader
+      .hooks()
+      .emitChain<TurnWillStartPayload>("turn.willStart", payload, signal ? { signal } : undefined)
     let next = text
     if (
       result &&

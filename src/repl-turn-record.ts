@@ -1,0 +1,150 @@
+/**
+ * The record of one open turn of the live REPL, and what an abort puts back
+ * into the editor. Kept out of `repl-live-area.ts` (its `max-lines` budget).
+ *
+ * A turn opens when its prompt leaves the queue. It closes when the turn
+ * ends, halts or aborts. In between, ESC and Ctrl+C reach the turn through
+ * the abort bus, also while the `turn.willStart` hooks run.
+ *
+ * @module repl-turn-record
+ */
+
+import type { AbortBus, AbortReason } from "./bus/abort-bus.ts"
+import { formatRestoredMessages } from "./editor/queue-restore.ts"
+import type { ReplQueueItem } from "./repl-compact-wiring.ts"
+import { formatAbortedEcho } from "./ui/style/ansi.ts"
+
+/** One open turn. The abort listener of the turn writes `aborted` and `modeInterrupt`. */
+export interface TurnRecord {
+  readonly item: ReplQueueItem
+  readonly ctrl: AbortController
+  /** True when the abort bus aborted while this record was the open one. */
+  aborted: boolean
+  /** True when that abort was the programmatic Alt+M mode interrupt, not a user stop. */
+  modeInterrupt: boolean
+}
+
+/** What the records need: the global abort bus and the editor turn signals. */
+export interface TurnRecordDeps {
+  abortBus: AbortBus
+  editor: { notifyTurnStart?(): void; notifyTurnEnd?(): void }
+}
+
+/** The turn records of one live REPL. At most one turn is open. */
+export interface TurnRecords {
+  /** The open turn, or `null`. */
+  current(): TurnRecord | null
+  /** Open a turn for `item`: tell the editor, take a new abort controller. Throws when one is open. */
+  open(item: ReplQueueItem): TurnRecord
+  /**
+   * Close a turn. It does nothing for `null` and for a record that is not the
+   * open one (a stale record of an earlier turn).
+   *
+   * @returns True when this call closed the turn.
+   */
+  close(turn: TurnRecord | null): boolean
+}
+
+/**
+ * Make the turn records.
+ *
+ * @param deps - The abort bus and the editor.
+ * @returns The records. No turn is open at the start.
+ */
+export function createTurnRecords(deps: TurnRecordDeps): TurnRecords {
+  let open: TurnRecord | null = null
+  let detach: () => void = () => {}
+  return {
+    current: () => open,
+    open(item) {
+      if (open !== null) throw new Error("a turn is already open")
+      deps.editor.notifyTurnStart?.()
+      const turn: TurnRecord = {
+        item,
+        ctrl: deps.abortBus.beginTurn(),
+        aborted: false,
+        modeInterrupt: false,
+      }
+      const onAbort = (reason: AbortReason): void => {
+        if (open !== turn) return
+        turn.aborted = true
+        turn.modeInterrupt = reason.kind === "programmatic" && reason.tag === "mode-interrupt"
+      }
+      deps.abortBus.once("abort", onAbort)
+      detach = () => deps.abortBus.off("abort", onAbort)
+      open = turn
+      return turn
+    },
+    close(turn) {
+      if (turn === null || turn !== open) return false
+      open = null
+      detach()
+      detach = () => {}
+      deps.abortBus.endTurn()
+      deps.editor.notifyTurnEnd?.()
+      return true
+    },
+  }
+}
+
+/**
+ * True for a prompt that the user typed. A command item, an inject, an
+ * expanded command, a recovery retry and an `ownTurn` item are not typed.
+ * An item with no `source` (restored from disk, or the zero-text Alt+M item)
+ * counts as typed, as it did before.
+ */
+function isTyped(item: ReplQueueItem): boolean {
+  if (item.kind === "command" || item.ownTurn === true || item.injectSource !== undefined) {
+    return false
+  }
+  return item.source === undefined || item.source === "user" || item.source === "command"
+}
+
+/** The unsent draft of the editor, or "". A fake editor with no real buffer gives "". */
+function draftOf(editor: { buffer?: () => unknown }): string {
+  const buffer = editor.buffer?.() as { toString?: () => string } | undefined
+  if (!buffer || buffer.toString === Object.prototype.toString) return ""
+  return buffer.toString?.() ?? ""
+}
+
+/** What an abort needs: the queue, the editor, and what the echo of the aborted text needs. */
+export interface AbortDeps {
+  queue: ReplQueueItem[]
+  persistQueue: () => void
+  editor: { setBuffer?: (text: string) => void; buffer?: () => unknown }
+  compositor: { writeStream(chunk: string): void }
+  /** A raw typed text as the editor shows it (a paste ref is its chip label). */
+  displayText: (text: string) => string
+  /** The mode manager, if the agent has modes. */
+  modeManager: { active(): { label?: string; id?: string } | null } | null
+}
+
+/**
+ * Finish an aborted turn for the user. Print the echo of `item.text`, drop the
+ * orphan user turn (`rollback`, only when `agent.run` started), then put the
+ * typed text back into the editor. The aborted item comes first with its own
+ * text (`item.text`, as typed, not a text that a hook changed), then the typed
+ * prompts that wait in the queue, then the unsent draft that was in the editor.
+ * A command item, an inject and an `ownTurn` item stay in the queue, in order,
+ * and run next. A zero-text item (Alt+M) is dropped from the editor text.
+ *
+ * @param deps - The queue, the editor, the compositor and the mode manager.
+ * @param item - The aborted item.
+ * @param rollback - Drops the orphan user turn. Omit it before `agent.run`.
+ */
+export function abortTurn(deps: AbortDeps, item: ReplQueueItem, rollback?: () => void): void {
+  const { queue } = deps
+  const mode = deps.modeManager?.active()
+  const activeModeLabel = mode?.label ?? mode?.id ?? null
+  const echo = formatAbortedEcho(deps.displayText(item.text), { activeModeLabel })
+  deps.compositor.writeStream(`${echo}\n`)
+  rollback?.()
+  const typed = queue.filter(isTyped)
+  if (typed.length > 0) {
+    queue.splice(0, queue.length, ...queue.filter((q) => !isTyped(q)))
+  }
+  deps.persistQueue()
+  const texts = [...(isTyped(item) ? [item.text] : []), ...typed.map((q) => q.text)]
+  const buffer = [formatRestoredMessages(texts), draftOf(deps.editor)]
+  deps.editor.setBuffer?.(buffer.filter((t) => t.trim().length > 0).join("\n"))
+}

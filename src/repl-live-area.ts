@@ -22,7 +22,7 @@ import type { ResolvedLiveAreaSlot } from "@minimal-agent/core/plugin-api/types/
 import type { ModelInfo } from "@minimal-agent/core/sdk/transport-types"
 import type { TurnNotice } from "@minimal-agent/core/sdk/turn-notice"
 import { type AskUserFn, type AskUserHostEditor, createAskUserHost } from "./ask-user-host.ts"
-import { type AbortReason, abortBus } from "./bus/abort-bus.ts"
+import { abortBus } from "./bus/abort-bus.ts"
 import type { ProxyFlagForm } from "./cli/parse-argv.ts"
 import {
   type CompactStreamDeps,
@@ -50,6 +50,7 @@ import type {
 import { createCompactWiring, promptQueueItem, type ReplQueueItem } from "./repl-compact-wiring.ts"
 import { applyTurnWillStart, registerEditorPluginHooks } from "./repl-editor-hooks.ts"
 import { installPromptInject } from "./repl-prompt-inject.ts"
+import { abortTurn, createTurnRecords } from "./repl-turn-record.ts"
 import { contextNoticeText, errorText } from "./startup/core-text.ts"
 import { turnEventRenderer } from "./turn-event-render.ts"
 import type { StepLive } from "./turn-render-pump.ts"
@@ -67,7 +68,7 @@ import {
 } from "./ui/scrollback-submitted-at.ts"
 import type { Spinner } from "./ui/spinner/index.ts"
 import type { StatusSpinnerTheme } from "./ui/status/line-renderer.ts"
-import { c, faintThinkingChunk, formatAbortedEcho } from "./ui/style/ansi.ts"
+import { c, faintThinkingChunk } from "./ui/style/ansi.ts"
 import { modeLabelFgOpen, modePromptPrefix } from "./ui/style/mode-prompt.ts"
 import { isOuterFrameClose } from "./ui/tool-transcript/format.ts"
 import { formatTurnError } from "./ui/turn-error.ts"
@@ -462,6 +463,11 @@ export async function runReplLiveArea(
   // the next agent tool-loop boundary (see takeQueuedText below) AND
   // surfaced visually above the editor prompt via setDecorationLines.
   let running = false
+  // The open turn. It opens when a prompt leaves the queue, so ESC reaches
+  // the turn also while the `turn.willStart` hooks run (`repl-turn-record.ts`).
+  const turns = createTurnRecords({ abortBus, editor })
+  // True from the dequeue to the start of `agent.run`.
+  const turnOpening = (): boolean => turns.current() !== null && !running
 
   // Selected row in the submit-queue navigation overlay, or null when the
   // overlay is closed. Driven by `queueKeyHandler` (↑ opens it / moves the
@@ -531,6 +537,7 @@ export async function runReplLiveArea(
     editor,
     queue,
     turnRunning: () => running,
+    turnOpening,
     persistQueue,
     renderDecoration,
     wakeWaiter,
@@ -564,6 +571,8 @@ export async function runReplLiveArea(
   // Every queue mutation calls persistQueue() so the on-disk <sid>.queue
   // snapshot stays in lockstep (a dequeue clears it from persistence).
   const queueKeyHandler: QueueKeyHandler = (key, ctx) => {
+    // The queue is stable while a turn opens: no hidden navigation then.
+    if (turnOpening()) return { handled: false }
     if (key === "ArrowUp") {
       if (queueNavIndex === null) {
         // Opening gesture: only from an empty prompt with the cursor at
@@ -701,7 +710,7 @@ export async function runReplLiveArea(
 
   /** The normal "queue this text as a user prompt" path. */
   const enqueuePrompt: EnqueuePrompt = (text, commitLines, submittedAt, source = "user", inj) => {
-    queue.push(promptQueueItem(text, commitLines, submittedAt, inj))
+    queue.push(promptQueueItem(text, commitLines, submittedAt, inj, source))
     // Persist BEFORE any other side effect so a crash between push and
     // the next instruction still recovers the submit on next resume.
     persistQueue()
@@ -916,8 +925,12 @@ export async function runReplLiveArea(
   }
   process.stdout.on("resize", onTerminalResize)
 
+  // The struck-through echo of an aborted prompt. It shows what the user typed.
+  const abortDeps = { queue, persistQueue, editor, compositor, displayText, modeManager }
   try {
     while (!cancelled) {
+      // A turn is never open here: a path that leaves it open is a fault.
+      turns.close(turns.current())
       // While a compact job runs, start nothing: wait for a wake or the job end.
       if (queue.length === 0 || compact.gate.active()) {
         await compact.idle(
@@ -942,14 +955,36 @@ export async function runReplLiveArea(
       // Acceptable: the pre-store behavior lost every queued item on
       // every exit. See queue-store.ts module doc for the full rationale.
       persistQueue()
+      // Open the turn now, in the same tick as the dequeue, so ESC can stop it
+      // while the hooks run. A routed slash line that comes in this time waits
+      // in the queue (`turnOpening`).
+      const turn = turns.open(item)
       // Model-facing rewrite (e.g. intercom at-mentions → peer XML).
       // Scrollback still uses item.commitLines (human form).
-      const will = await applyTurnWillStart(loader ?? null, item.text, {
-        agentMode: modeManager?.activeId() ?? null,
-        source: item.injectSource,
-      })
+      const will = await applyTurnWillStart(
+        loader ?? null,
+        item.text,
+        { agentMode: modeManager?.activeId() ?? null, source: item.injectSource },
+        turn.ctrl.signal,
+      )
+      // Read the turn state BEFORE any field of `will`. On an abort the chain
+      // runner returns a VALUE (`halted: false`), it does not throw, and the
+      // hook that ran may go on in the background. Drop that result. The record
+      // is compared by identity, so a late result never reaches a next turn.
+      // Known limit: a chain that completed and a signal that aborted in the
+      // same moment look the same here. Accepted for first-party keyboard use.
+      if (turns.current() !== turn) continue
+      // An abort and a halt close the turn before its run: no queue overlay row stays.
+      if (turn.ctrl.signal.aborted || will.halted) queueNavIndex = null
+      if (turn.ctrl.signal.aborted) {
+        turns.close(turn)
+        abortTurn(abortDeps, item)
+        renderDecoration()
+        continue
+      }
       const text = will.text
       if (will.halted) {
+        turns.close(turn)
         flushQueueItemToScrollback(item)
         renderDecoration()
         continue
@@ -1256,19 +1291,8 @@ export async function runReplLiveArea(
       // Also tell the abort-quit FSM the turn has started — this transitions
       // it from idle/armed → working, and dismisses any armed footer that
       // may still be visible from a prior idle-confirm window.
-      editor.notifyTurnStart?.()
-      const ctrl = abortBus.beginTurn()
-      let aborted = false
-      // Whether the abort was a programmatic mode-interrupt (Alt+M) rather
-      // than a genuine user "stop". Computed inside the listener where the
-      // reason is concretely typed : avoids union flow-narrowing issues on
-      // a closure-captured `let`.
-      let abortWasModeInterrupt = false
-      const onBusAbort = (reason: AbortReason): void => {
-        aborted = true
-        abortWasModeInterrupt = reason.kind === "programmatic" && reason.tag === "mode-interrupt"
-      }
-      abortBus.once("abort", onBusAbort)
+      // (The turn opened at the dequeue: `turns.open(item)` above. Its record
+      // holds the abort flag and the Alt+M mode-interrupt reason.)
       // Per-text-block formatter boundary. See the `spawnMainFormatter`
       // doc-cluster and the `block_stopped` event (itemType `text`):
       // ends the current main formatter (awaited : drains mdstream's
@@ -1299,7 +1323,7 @@ export async function runReplLiveArea(
       }
       try {
         const gen = agent.run(text, {
-          signal: ctrl.signal,
+          signal: turn.ctrl.signal,
           onTranscriptLine,
           onEvent: turnEventRenderer({
             thinkingStart,
@@ -1329,13 +1353,11 @@ export async function runReplLiveArea(
         // Always end the turn FIRST so the bus is in a clean state for the
         // next iteration even if endThinkingFormatter / formatter.end()
         // throw. `off` keeps the listener count stable across turns.
-        abortBus.off("abort", onBusAbort)
-        abortBus.endTurn()
-        // Tell the abort-quit FSM the turn settled. In the natural case
-        // this transitions working → idle. If a Ctrl+C abort already
-        // pushed us into armed:post-abort, the FSM stays armed (its
-        // turn-end transition while armed is a no-op).
-        editor.notifyTurnEnd?.()
+        // `close` also ends the bus turn and tells the abort-quit FSM the turn
+        // settled. In the natural case this transitions working → idle. If a
+        // Ctrl+C abort already pushed us into armed:post-abort, the FSM stays
+        // armed (its turn-end transition while armed is a no-op).
+        turns.close(turn)
         running = false
         // Close any open queue-nav overlay : the next turn's queue (if
         // any) starts in the plain display, never with a stale selection.
@@ -1377,7 +1399,7 @@ export async function runReplLiveArea(
       // the editor so the user can edit and resubmit, and rollback the
       // orphan user turn.
       const isAbortError =
-        aborted || (turnError instanceof Error && (turnError as Error).name === "AbortError")
+        turn.aborted || (turnError instanceof Error && (turnError as Error).name === "AbortError")
       if (isAbortError) {
         // Clear the stale `api.retry` / `api.stream-stalled` banner left by
         // the aborted attempt. An aborted retry never reaches its
@@ -1392,7 +1414,7 @@ export async function runReplLiveArea(
         // old plan (the "model can't tell it was aborted" gap from the
         // abort recording). Alt+M mode-interrupt is excluded: that abort is
         // an internal delivery mechanism, not a user "stop".
-        if (!abortWasModeInterrupt) agent.notePreviousTurnAborted?.()
+        if (!turn.modeInterrupt) agent.notePreviousTurnAborted?.()
         // Make sure the abort echo starts on its own line. We separate
         // whenever ANY response text was written this turn, not only when
         // `lastChunkEndedWithNewline` is false: the trailing-newline flag can
@@ -1411,24 +1433,9 @@ export async function runReplLiveArea(
         // is the live editor showing the same text, available for edit and
         // re-submission. No separate "prompt restored to editor" line is
         // needed : the editor's own redraw is the proof.
-        const activeMode = modeManager?.active()
-        const modeLabel = activeMode?.label ?? activeMode?.id ?? null
-        // Display form: a paste ref shows as its chip label, never the raw tag.
-        compositor.writeStream(
-          `${formatAbortedEcho(displayText(text), { activeModeLabel: modeLabel })}\n`,
-        )
-        if (agent.rollbackPendingTurn) agent.rollbackPendingTurn()
-        // Dequeue EVERYTHING back to the prompt: the in-flight text first,
-        // then any messages still queued behind it, so an abort never
-        // silently drops queued submits. Numbered when there's more than
-        // one (see formatRestoredMessages); a lone item restores verbatim,
-        // so the no-queue case is byte-identical to the old setBuffer(text).
-        // splice(0) empties the queue and persistQueue() clears the on-disk
-        // snapshot in the same tick.
-        const queuedTexts = queue.splice(0).map((q) => q.text)
-        persistQueue()
-        const restored = formatRestoredMessages([text, ...queuedTexts])
-        if (typeof editor.setBuffer === "function") editor.setBuffer(restored)
+        // Put the typed text back (`abortTurn`). A queued command or inject stays
+        // in the queue and runs next.
+        abortTurn(abortDeps, item, () => agent.rollbackPendingTurn?.())
       } else if (turnError) {
         const msg = errorText(turnError)
         // The provider hint (duck-typed `hint` on the error) rides its own
@@ -1476,6 +1483,7 @@ export async function runReplLiveArea(
     // they're being torn down below.
     resizeDisposed = true
     process.stdout.off("resize", onTerminalResize)
+    turns.close(turns.current())
     disposePromptInject?.()
     disposeCommandRun?.()
     disposeNotification?.()

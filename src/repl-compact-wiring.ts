@@ -17,6 +17,7 @@
 
 import type { StatusBus } from "@minimal-agent/core/host/status-bus"
 import { parseCommandLine } from "@minimal-agent/core/host-kit/command-registry"
+import type { PromptSource } from "@minimal-agent/core/plugin-api/types/plugin"
 import type { AbortBus } from "./bus/abort-bus.ts"
 import { type CompactStreamDeps, startCompactFallback } from "./commands/compact-submit.ts"
 import type { EnqueuePrompt, InjectMeta } from "./commands/dispatch-submit.ts"
@@ -33,6 +34,8 @@ export interface ReplQueueItem {
   injectSource?: string
   /** True when the inject must run in its own turn. Then a mid-turn drain stops before it. */
   ownTurn?: true
+  /** Where the text came from. Only the typed prompts go back to the editor on an abort. */
+  source?: PromptSource
 }
 
 /**
@@ -43,6 +46,7 @@ export interface ReplQueueItem {
  * @param commitLines - The scrollback lines of the submit.
  * @param submittedAt - The submit time. The default is now.
  * @param inject - The plugin fields of a `prompt.inject` emit, if any.
+ * @param source - Where the text came from, if known.
  * @returns The queue item. It has `injectSource` only for a non-empty source,
  *   and `ownTurn` only when it is `true`.
  */
@@ -51,11 +55,13 @@ export function promptQueueItem(
   commitLines: string[],
   submittedAt?: Date,
   inject?: InjectMeta,
+  source?: PromptSource,
 ): ReplQueueItem {
   return {
     text,
     commitLines,
     submittedAt: (submittedAt ?? new Date()).toISOString(),
+    ...(source ? { source } : {}),
     ...(inject?.injectSource ? { injectSource: inject.injectSource } : {}),
     ...(inject?.ownTurn === true ? { ownTurn: true as const } : {}),
   }
@@ -73,6 +79,8 @@ export interface CompactWiringDeps {
   editor: { notifyTurnStart?(): void; notifyTurnEnd?(): void }
   queue: ReplQueueItem[]
   turnRunning: () => boolean
+  /** True while a turn is open but its run did not start (the turn start hooks run). */
+  turnOpening?: () => boolean
   persistQueue: () => void
   renderDecoration: () => void
   wakeWaiter: () => void
@@ -214,7 +222,8 @@ export function createCompactWiring(deps: CompactWiringDeps): CompactWiring {
         refuseInject(text, source)
         return true
       }
-      if (gate.active()) {
+      // A slash line in the turn start window waits for the turn to close.
+      if (gate.active() || deps.turnOpening?.() === true) {
         const at = (submittedAt ?? new Date()).toISOString()
         queue.push({ text, commitLines, submittedAt: at, kind: "command" })
         deps.persistQueue()
