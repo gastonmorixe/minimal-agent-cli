@@ -133,6 +133,9 @@ describe.skipIf(!HAVE_PLUGINS)("a changing skill tool in a one-shot run (e2e)", 
   it("is refused by default, and the script does not run", async () => {
     const result = await run()
     expect(result).toContain("is not permitted in ASK mode")
+    // The real request body offers the tool and does not have the field.
+    expect(JSON.stringify(seen[0])).toContain("NotesAdd")
+    expect(JSON.stringify(seen)).not.toContain("readOnly")
     expect(result).toContain("Do not get the same effect with Bash")
     expect(existsSync(MARKER)).toBe(false)
   }, 60_000)
