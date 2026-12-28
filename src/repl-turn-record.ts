@@ -146,5 +146,5 @@ export function abortTurn(deps: AbortDeps, item: ReplQueueItem, rollback?: () =>
   deps.persistQueue()
   const texts = [...(isTyped(item) ? [item.text] : []), ...typed.map((q) => q.text)]
   const buffer = [formatRestoredMessages(texts), draftOf(deps.editor)]
-  deps.editor.setBuffer?.(buffer.filter((t) => t.trim().length > 0).join("\n"))
+  deps.editor.setBuffer?.(buffer.filter((t) => t.length > 0).join("\n"))
 }

@@ -48,6 +48,8 @@ export type EnqueuePrompt = (
   source?: PromptSource,
   /** The plugin fields of a `prompt.inject` emit. */
   inject?: InjectMeta,
+  /** Insert at this queue index. The default is the end. */
+  at?: number,
 ) => void
 
 /** Origin of a submitted line: typed in the editor, or a `prompt.inject` emit. */

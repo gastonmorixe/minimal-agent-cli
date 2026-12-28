@@ -91,7 +91,12 @@ export interface CompactWiringDeps {
   flushLine: (item: ReplQueueItem) => void
   enqueuePrompt: EnqueuePrompt
   /** Dispatch a registry command line and apply its result. */
-  dispatch: (text: string, commitLines: string[], submittedAt?: Date) => Promise<void>
+  dispatch: (
+    text: string,
+    commitLines: string[],
+    submittedAt?: Date,
+    enqueue?: EnqueuePrompt,
+  ) => Promise<void>
 }
 
 /** The slash route of a line, or null for a plain prompt. */
@@ -184,6 +189,7 @@ export function createCompactWiring(deps: CompactWiringDeps): CompactWiring {
     text: string,
     commitLines: string[],
     submittedAt?: Date,
+    enqueue: EnqueuePrompt = deps.enqueuePrompt,
   ): Promise<void> => {
     const at = submittedAt ?? new Date()
     const echo = () => deps.flushLine({ text, commitLines, submittedAt: at.toISOString() })
@@ -202,14 +208,14 @@ export function createCompactWiring(deps: CompactWiringDeps): CompactWiring {
     if (kind === "continue-fallback") {
       echo()
       agent.noteSessionResumed?.()
-      deps.enqueuePrompt("", [], submittedAt, "continue")
+      enqueue("", [], submittedAt, "continue")
       return
     }
     if (parseCommandLine(text)?.name === "compact") {
-      await gate.run(() => deps.dispatch(text, commitLines, submittedAt))
+      await gate.run(() => deps.dispatch(text, commitLines, submittedAt, enqueue))
       return
     }
-    await deps.dispatch(text, commitLines, submittedAt)
+    await deps.dispatch(text, commitLines, submittedAt, enqueue)
   }
 
   return {
@@ -235,8 +241,13 @@ export function createCompactWiring(deps: CompactWiringDeps): CompactWiring {
     },
     async runQueued(item) {
       const at = item.submittedAt ? new Date(item.submittedAt) : undefined
+      // The output of this command takes the place of the command, in order.
+      // Only this dispatch gets this function, so another submit goes to the end.
+      let place = 0
+      const enqueue: EnqueuePrompt = (t, l, s, src, inj) =>
+        deps.enqueuePrompt(t, l, s, src, inj, place++)
       try {
-        await run(route(item.text) ?? "registry", item.text, item.commitLines, at)
+        await run(route(item.text) ?? "registry", item.text, item.commitLines, at, enqueue)
       } catch {
         // A failed command must not stop the turn loop.
       }

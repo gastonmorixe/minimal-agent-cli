@@ -378,9 +378,7 @@ export async function runReplLiveArea(
   const queueStore = opts.sessionId
     ? new QueueStore(opts.sessionId, { ...(opts.sessionsDir ? { dir: opts.sessionsDir } : {}) })
     : null
-  const persistQueue = (): void => {
-    queueStore?.save(queue)
-  }
+  const persistQueue = (): void => queueStore?.save(queue)
   // Restore any items left behind by a prior crash/exit on this sid.
   // Items will surface visually the first time the main loop sets
   // `running = true` (renderDecoration is a no-op at idle). Synthetic
@@ -545,7 +543,7 @@ export async function runReplLiveArea(
     compactStream: () => compactRenderDeps,
     flushLine: (item) => flushQueueItemToScrollback(item),
     enqueuePrompt: (...args) => enqueuePrompt(...args),
-    dispatch: (text, lines, at) => dispatchCommandAndApply(text, lines, at),
+    dispatch: (text, lines, at, enq) => dispatchCommandAndApply(text, lines, at, enq),
   })
   compact.markRestored()
   // SIGTERM and SIGHUP wait for a running compact (`editor/signal-exit.ts`).
@@ -709,8 +707,8 @@ export async function runReplLiveArea(
   })
 
   /** The normal "queue this text as a user prompt" path. */
-  const enqueuePrompt: EnqueuePrompt = (text, commitLines, submittedAt, source = "user", inj) => {
-    queue.push(promptQueueItem(text, commitLines, submittedAt, inj, source))
+  const enqueuePrompt: EnqueuePrompt = (text, lines, submittedAt, source = "user", inj, at) => {
+    queue.splice(at ?? queue.length, 0, promptQueueItem(text, lines, submittedAt, inj, source))
     // Persist BEFORE any other side effect so a crash between push and
     // the next instruction still recovers the submit on next resume.
     persistQueue()
@@ -723,8 +721,8 @@ export async function runReplLiveArea(
     // agent will process.
     // `source` (core `PromptSource`; title-plugin SPEC §6.1) tells typed from synthetic text.
     const from = inj?.injectSource
-    const payload = promptSubmittedPayload(text, opts.sessionId, queue.length - 1, source, from)
-    loader?.bus().emit("prompt.submitted", payload)
+    const msg = promptSubmittedPayload(text, opts.sessionId, at ?? queue.length - 1, source, from)
+    loader?.bus().emit("prompt.submitted", msg)
   }
 
   /**
@@ -739,13 +737,14 @@ export async function runReplLiveArea(
     text: string,
     commitLines: string[],
     submittedAt?: Date,
+    enqueue: EnqueuePrompt = enqueuePrompt,
   ): Promise<void> =>
     dispatchCommandSubmit(
       {
         loader,
         writeNoticeLines,
         liveCols,
-        enqueuePrompt,
+        enqueuePrompt: enqueue,
         flushCommandLine: (line: string, lines: string[], at: Date) =>
           flushQueueItemToScrollback({
             text: line,

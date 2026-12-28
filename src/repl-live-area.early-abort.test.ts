@@ -7,13 +7,13 @@
  * @module repl-live-area.early-abort.test
  */
 
-import { afterEach, describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it, spyOn } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { EventEmitter } from "node:events"
 import { rmSync } from "node:fs"
 import { join } from "node:path"
 import { EventBus } from "@minimal-agent/core/host/event-bus"
-import { queueFilePath } from "@minimal-agent/core/host/queue-store"
+import { QueueStore, queueFilePath } from "@minimal-agent/core/host/queue-store"
 import { StatusBus } from "@minimal-agent/core/host/status-bus"
 import { PluginLoader } from "@minimal-agent/core/host-kit/plugin-loader"
 import type { ResolvedCommand } from "@minimal-agent/core/plugin-api/types/plugin"
@@ -103,6 +103,25 @@ function probeCommand(order: string[]): ResolvedCommand {
   }
 }
 
+/** A host command that expands to a prompt. Its dispatch waits for `gate`. */
+function expandCommand(order: string[], gate: Promise<void>): ResolvedCommand {
+  return {
+    pluginId: "host",
+    packageDir: "",
+    entryAbsolute: "",
+    spec: {
+      name: "expand",
+      summary: "test expand",
+      handler: { type: "module", path: "", export: "default" },
+    },
+    invoke: async () => {
+      order.push("cmd:expand")
+      await gate
+      return { kind: "expand", prompt: "EXPANDED" }
+    },
+  }
+}
+
 async function realLoader(sid: string): Promise<PluginLoader> {
   const missing = join(process.cwd(), "tmp", `no-plugins-${randomUUID()}`)
   return await PluginLoader.load({
@@ -165,6 +184,8 @@ interface Run {
 interface StartOpts extends ChainOpts {
   /** Use the real hook bus of the loader, not the fake chain. */
   real?: boolean
+  /** The `/expand` command waits for `openExpand()` before it gives its prompt. */
+  holdExpand?: boolean
   /** The body of the fake `agent.run`. */
   run?: (text: string, signal: AbortSignal | undefined) => Promise<void>
 }
@@ -179,6 +200,13 @@ async function start(o: StartOpts = {}) {
   const compacts: Array<() => void> = []
   const loader = o.real ? await realLoader(sid) : await slowLoader(sid, calls, o)
   loader.registerHostCommand(probeCommand(order))
+  let openExpand: () => void = () => {}
+  const expandGate = o.holdExpand
+    ? new Promise<void>((resolve) => {
+        openExpand = resolve
+      })
+    : Promise.resolve()
+  loader.registerHostCommand(expandCommand(order, expandGate))
   const agent: ReplAgentLike & { rollbackPendingTurn?: () => boolean } = {
     pluginLoader: () => loader,
     rollbackPendingTurn: () => false,
@@ -245,6 +273,8 @@ async function start(o: StartOpts = {}) {
       await repl
     },
     releaseCompact: () => compacts.shift()?.(),
+    openExpand: () => openExpand(),
+    sid,
   }
 }
 
@@ -369,6 +399,29 @@ describe("ESC during a slow turn.willStart hook", () => {
     await t.stop()
   })
 
+  it("a draft of three spaces stays after a pre-run abort, behind the typed text", async () => {
+    const t = await start()
+    t.submit("x")
+    await until(() => t.calls.length === 1)
+    t.stdin.send("   ")
+    t.stdin.send(ESC)
+    await settle()
+    expect(t.buffer()).toBe("x\n   ")
+    await t.stop()
+  })
+
+  it("a draft of three spaces stays alone when the aborted item is not typed text", async () => {
+    const t = await start()
+    t.loader.bus().emit("prompt.inject", { text: "inj", source: "cron:1" })
+    await until(() => t.calls.length === 1)
+    t.stdin.send("   ")
+    t.stdin.send(ESC)
+    await settle()
+    expect(t.runs).toEqual([])
+    expect(t.buffer()).toBe("   ")
+    await t.stop()
+  })
+
   it("a mixed queue after an abort: typed prompts go to the editor, the others keep their place", async () => {
     const t = await start()
     t.submit("x")
@@ -461,6 +514,70 @@ describe("ESC during a slow turn.willStart hook", () => {
     expect(t.runs).toEqual([])
     expect(t.buffer()).toBe("x")
     await t.stop()
+  })
+})
+
+describe("a queued command keeps its place when its result goes to the queue", () => {
+  /** Put a slow hook, a queued `/expand`, an inject and then ESC in this order. */
+  async function setup() {
+    const t = await start({ holdExpand: true })
+    t.submit("x")
+    await until(() => t.calls.length === 1)
+    t.submit("/expand")
+    t.loader.bus().emit("prompt.inject", { text: "inj", source: "cron:1" })
+    await settle()
+    expect(t.order).toEqual([])
+    t.stdin.send(ESC)
+    await until(() => t.order.length === 1)
+    return t
+  }
+
+  /** Release the fake chain call number `n` and wait for its turn to run. */
+  async function finishCall(t: Awaited<ReturnType<typeof start>>, n: number) {
+    await until(() => t.calls.length === n + 1)
+    t.calls[n]?.release()
+    await until(() => t.runs.length === n)
+  }
+
+  it("the output of the queued command runs before the inject that came after it", async () => {
+    const t = await setup()
+    t.openExpand()
+    await finishCall(t, 1)
+    await finishCall(t, 2)
+    expect(t.calls.map((c) => c.text)).toEqual(["x", "EXPANDED", "inj"])
+    expect(t.runs.map((r) => r.text)).toEqual(["EXPANDED", "inj"])
+    await t.stop()
+  })
+
+  it("a prompt that the user submits during the dispatch goes to the end, the output to the front", async () => {
+    const t = await setup()
+    // The dispatch is in its await now. The editor holds "x", the aborted text.
+    t.editor.setBuffer?.("")
+    t.submit("later")
+    await settle()
+    t.openExpand()
+    await finishCall(t, 1)
+    await finishCall(t, 2)
+    await finishCall(t, 3)
+    expect(t.calls.map((c) => c.text)).toEqual(["x", "EXPANDED", "inj", "later"])
+    await t.stop()
+  })
+
+  it("the queue is saved with the output of the command at the front", async () => {
+    const saves: string[][] = []
+    const spy = spyOn(QueueStore.prototype, "save").mockImplementation((queue) => {
+      saves.push(queue.map((q) => q.text))
+    })
+    try {
+      const t = await setup()
+      t.openExpand()
+      await finishCall(t, 1)
+      expect(saves).toContainEqual(["EXPANDED", "inj"])
+      await finishCall(t, 2)
+      await t.stop()
+    } finally {
+      spy.mockRestore()
+    }
   })
 })
 
