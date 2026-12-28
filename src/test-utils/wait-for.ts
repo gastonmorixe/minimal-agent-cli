@@ -11,7 +11,11 @@
 
 /** Options of {@link waitFor} and {@link waitForSync}. */
 export interface WaitForOptions {
-  /** The limit in ms. It has no default: each caller states its limit. */
+  /**
+   * The limit in ms. It has no default: each caller states its limit. It
+   * limits the polling: the helper reads the clock between two probe calls.
+   * It does not stop a probe call that hangs.
+   */
   timeoutMs: number
   /** The time between two probe calls in ms. The default is 50. */
   intervalMs?: number

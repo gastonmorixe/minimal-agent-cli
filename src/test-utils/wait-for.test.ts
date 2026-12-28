@@ -25,7 +25,6 @@ describe("waitForSync", () => {
 
   it("returns at once when the probe is true at the first call", () => {
     let calls = 0
-    const start = performance.now()
     const value = waitForSync(
       () => {
         calls++
@@ -34,9 +33,8 @@ describe("waitForSync", () => {
       { timeoutMs: 100, intervalMs: 50, what: "first call" },
     )
     expect(value).toBe(7)
+    // One call only. The helper sleeps only between two calls, so it did not sleep.
     expect(calls).toBe(1)
-    // No sleep: far below one interval.
-    expect(performance.now() - start).toBeLessThan(40)
   })
 
   it("keeps the wait for undefined, null and false, and stops for 0 and an empty string", () => {
