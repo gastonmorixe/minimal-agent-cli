@@ -106,7 +106,10 @@ function positionalPrompts(argv: readonly string[]): ReadonlySet<string> {
  * - A key value becomes `[REDACTED]`, and the secret parts of a URL flag value
  *   are cut.
  * - The text of a prompt becomes its length (`[12 chars]`): the value of
- *   `--prompt` and `-p`, and a prompt with no flag.
+ *   `--prompt` and `-p`, a prompt with no flag, and a token that has a flag and
+ *   its text together. Known limit: after a flag with no value
+ *   (`--mode $EMPTY "text"`) the parser reads the text as the value of that
+ *   flag, so it is only cut.
  * - Each other token is cut at {@link MAX_SAVED_ARG_CHARS} characters. The
  *   `--startup-profile` path stays whole.
  *
@@ -133,10 +136,21 @@ export function redactArgv(argv: readonly string[]): string[] {
     if (previous === UNCUT_FLAG) return token
     if (flag === UNCUT_FLAG) return token
 
-    const beforeHostMode = hostMode === -1 || i < hostMode
-    if (i >= 2 && beforeHostMode && !FLAGS_WITH_VALUES.has(previous) && prompts.has(token)) {
-      return promptLength(token)
+    const secret = redactFlagToken(token)
+    if (secret !== undefined) return cap(secret)
+    // A flag and its text in one token (`"--prompt my text"`, a shell variable
+    // that was not split) is not a flag, so its text can be anything.
+    if (i >= 2 && /^-[^\s=]*\s/.test(token)) return promptLength(token)
+
+    if (i >= 2 && (hostMode === -1 || i < hostMode)) {
+      if (!FLAGS_WITH_VALUES.has(previous) && prompts.has(token)) return promptLength(token)
+      // The parser splits each `--flag=value`. After a flag that takes no value,
+      // or one that it does not know, it reads the value as a prompt.
+      const value = token.slice(eq + 1)
+      if (eq !== -1 && !FLAGS_WITH_VALUES.has(flag) && prompts.has(value)) {
+        return `${token.slice(0, eq)}=${promptLength(value)}`
+      }
     }
-    return cap(redactFlagToken(token) ?? token)
+    return cap(token)
   })
 }

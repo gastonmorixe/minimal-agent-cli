@@ -126,6 +126,27 @@ describe("redactArgv", () => {
     }
   })
 
+  test("saves the length of a value that a flag does not take", () => {
+    for (const [args, saved] of [
+      [["--debug=my secret"], ["--debug=[9 chars]"]],
+      [["--unknown=my secret"], ["--unknown=[9 chars]"]],
+      [
+        ["--model=opus", "opus"],
+        ["--model=opus", "[4 chars]"],
+      ],
+      [
+        ["--api-key=sk", "sk"],
+        ["--api-key=[REDACTED]", "[2 chars]"],
+      ],
+      // One token with a flag and its text, from a shell variable that was not split.
+      [["--prompt my secret"], ["[18 chars]"]],
+      [["--api-key sk-secret"], ["[19 chars]"]],
+      [["-p my secret=1"], ["[14 chars]"]],
+    ] as const) {
+      expect(redactArgv(["bun", "ma", ...args])).toEqual(["bun", "ma", ...saved])
+    }
+  })
+
   test("saves the length of a prompt with no flag", () => {
     for (const [args, saved] of [
       [["my secret"], ["[9 chars]"]],

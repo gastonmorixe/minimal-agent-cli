@@ -6,7 +6,7 @@ status: living
 scope: cli
 working-dir: "."
 created-at: "2026-08-07T13:45:26-0400"
-updated-at: "2026-12-28T02:31:10-03:00"
+updated-at: "2026-12-28T02:31:10-0300"
 format: "Keep a Changelog (pragmatic, date-stamped)"
 ---
 
@@ -27,16 +27,16 @@ terminal client is being moved out of `minimal-agent-core` into this repo
   CLI saves its command line in the session index (`index.jsonl`). The text of
   `--prompt` and `-p`, and a prompt with no flag, is now only its length, for
   example `[12 chars]`. This includes the tasks of sub-agents. Each other argument
-  is cut at 256 characters. Old lines of the index do not change, and the session
-  files still hold the prompts.
+  is cut at 256 characters, but the `--startup-profile` path stays whole. Old lines
+  of the index do not change, and the session files still hold the prompts.
 
 ### Fixed
 
-- 2026-12-28: **ESC and Ctrl+C stop a turn from its start.** Before, a key had no
-  effect while the turn start hooks ran, so a slow hook made the reply impossible
-  to stop. After a stop, the editor gets the text that you typed, not a text that
-  a hook changed. Known limit: an ESC that arrives in the same read as Enter does
-  not stop the reply.
+- 2026-12-28: **ESC and Ctrl+C stop a turn from its start.** Before, a key that
+  came while a slow turn start hook ran was lost, and the request to the model
+  went out. A second key after the hook stopped the turn. After a stop, the editor
+  gets the text that you typed, not a text that a hook changed. Known limit: an ESC
+  that arrives in the same read as Enter does not stop the reply.
 
 ### Changed
 
