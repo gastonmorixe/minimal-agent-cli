@@ -19,6 +19,14 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ## [Unreleased]
 
+### Changed
+
+- 2026-12-28: **A one-shot run refuses the skill tools that change data.** A run
+  with `-p` or piped input starts in the `ask` mode, and that mode now refuses
+  each skill tool that declares `readOnly: false` or has no `readOnly` value. A
+  script that needs such a tool passes `--mode none`, or allows that one tool in
+  the config. The policy snapshot for plugins has the new field `writes`.
+
 ## [0.1.3] - 2026-12-27
 
 ### Security

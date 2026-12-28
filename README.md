@@ -142,7 +142,11 @@ Useful flags:
 - **Non-interactive output:** `-p <text>` with
   `--output-format <text|json|stream-json>`
 - **Tools:** `--tools <names>` to offer only these tools, `--no-tools` for none
-- **Mode:** `--mode <id|none>`
+- **Mode:** `--mode <id|none>`. A run with `-p` or piped input starts in
+  `ask`, and nothing can change the mode during that run. The `ask` mode refuses
+  `Edit`, `Write` and each skill tool that can change or send data. To let a
+  script use such a tool, pass `--mode none`, or allow that one tool in the
+  config: `plugins.ask-mode.modes.ask.permissions.allow: ["*", "<ToolName>"]`
 - **Dry run:** `--dry-run` prints the model request as JSON and does not send it
 - **Debug logging:** `--debug`
 - **Skip quota check:** `--skip-quota`

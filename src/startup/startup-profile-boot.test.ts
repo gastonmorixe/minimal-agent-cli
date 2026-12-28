@@ -156,9 +156,12 @@ describe("writeLeadStartupProfile", () => {
 describe("wireStartupProfile", () => {
   function fakeLoader() {
     const calls: { profile?: unknown; policy?: () => HostPolicySnapshot | undefined } = {}
+    const writes: string[] = []
     return {
       calls,
+      writes,
       loader: {
+        writeToolNames: () => [...writes],
         setStartupProfile: (v: unknown) => {
           calls.profile = v
         },
@@ -204,7 +207,12 @@ describe("wireStartupProfile", () => {
     expect(back.ok && back.value.thinkingHistory).toBe("keep")
     expect(written.subagentUnclampedTools).toBe(false)
     expect(back.ok && back.value.subagentUnclampedTools).toBe(false)
-    expect(f.calls.policy?.()).toEqual({ activeModeId: null, modes: [], tools: { kind: "none" } })
+    expect(f.calls.policy?.()).toEqual({
+      activeModeId: null,
+      modes: [],
+      tools: { kind: "none" },
+      writes: [],
+    })
   })
 
   it("writes and reads subagentUnclampedTools=true", () => {
@@ -244,19 +252,37 @@ describe("wireStartupProfile", () => {
     expect(warns.join("")).toContain("startup-profile")
     expect(f.calls.policy).toBeDefined()
   })
+
+  it("reads the @writes members at each call, so a tool that registers late is in the snapshot", () => {
+    const f = fakeLoader()
+    const modes = { policySnapshot: (writes: readonly string[]) => ({ writes }) }
+    wireStartupProfile(
+      f.loader as never,
+      modes as never,
+      () => {},
+      { ...values, env: { MINIMAL_AGENT_HOME: tempDir() } },
+      "sid-writes",
+    )
+    expect(f.calls.policy?.()?.writes).toEqual([])
+    f.writes.push("NotesAdd")
+    expect(f.calls.policy?.()?.writes).toEqual(["NotesAdd"])
+  })
 })
 
 describe("hostPolicySnapshot", () => {
   it("uses the ModeManager snapshot when there is one", () => {
     const snap: HostPolicySnapshot = { activeModeId: "ask", modes: [], tools: { kind: "all" } }
-    expect(hostPolicySnapshot({ policySnapshot: () => snap }, null)).toBe(snap)
+    expect(hostPolicySnapshot({ policySnapshot: () => snap }, null, [])).toBe(snap)
   })
   it("falls back to no mode and the CLI tool filter", () => {
-    expect(hostPolicySnapshot(null, { kind: "allow-list", tools: ["Read"] })).toEqual({
-      activeModeId: null,
-      modes: [],
-      tools: { kind: "list", names: ["Read"] },
-    })
+    expect(hostPolicySnapshot(null, { kind: "allow-list", tools: ["Read"] }, ["NotesAdd"])).toEqual(
+      {
+        activeModeId: null,
+        modes: [],
+        tools: { kind: "list", names: ["Read"] },
+        writes: ["NotesAdd"],
+      },
+    )
   })
 })
 

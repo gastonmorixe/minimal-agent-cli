@@ -137,13 +137,20 @@ export function publishStartupProfile(
  * The live policy snapshot for `ctx.queryHostPolicy`. With a ModeManager it
  * holds the live mode, every mode, and the tool policy. Without one (no
  * modes and no tool flag) there is no mode, and the tool policy is `filter`.
+ * `writes` is the members of the mode group `@writes` at the time of the call.
  */
 export function hostPolicySnapshot(
   modes: Pick<ModeManager, "policySnapshot"> | null,
   filter: ToolNamePolicy,
+  writes: readonly string[],
 ): HostPolicySnapshot {
   return (
-    modes?.policySnapshot() ?? { activeModeId: null, modes: [], tools: toolsFromNamePolicy(filter) }
+    modes?.policySnapshot(writes) ?? {
+      activeModeId: null,
+      modes: [],
+      tools: toolsFromNamePolicy(filter),
+      writes,
+    }
   )
 }
 
@@ -220,7 +227,10 @@ export function resolveBootPluginOverrides(
 }
 
 /** The loader setters this module calls. */
-export type StartupProfileLoader = Pick<PluginLoader, "setHostPolicySource" | "setStartupProfile">
+export type StartupProfileLoader = Pick<
+  PluginLoader,
+  "setHostPolicySource" | "setStartupProfile" | "writeToolNames"
+>
 
 /** The final boot values {@link wireStartupProfile} reads. */
 export interface StartupProfileBootValues {
@@ -268,7 +278,10 @@ export function wireStartupProfile(
     warn,
   )
   loader.setStartupProfile(written)
-  loader.setHostPolicySource(() => hostPolicySnapshot(modes, v.opts.cliToolFilter))
+  // Read at each call: a skill can register its tools after this point.
+  loader.setHostPolicySource(() =>
+    hostPolicySnapshot(modes, v.opts.cliToolFilter, loader.writeToolNames()),
+  )
   return written
 }
 
