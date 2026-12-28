@@ -81,8 +81,7 @@ describe("siblingPluginOrSkip", () => {
     } catch (error) {
       message = error instanceof Error ? error.message : String(error)
     }
-    expect(message.startsWith("[sibling-plugins]")).toBe(true)
-    expect(message).toContain("MA_REQUIRE_PLUGINS=1")
+    expect(message.startsWith("[sibling-plugins] MA_REQUIRE_PLUGINS=1")).toBe(true)
     expect(message).toContain(join(ROOT, ABSENT))
     expect(message).toContain(LABEL)
     expect(warn).not.toHaveBeenCalled()
