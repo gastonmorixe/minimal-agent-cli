@@ -11,6 +11,7 @@
 import type { CommandSpec, FlagSpec } from "@minimal-agent/core/plugin-api/types/cli-contract"
 
 import { DUMP_COMMAND } from "./dump.command.ts"
+import { INSPECT_COMMAND } from "./inspect.command.ts"
 import { SESSIONS_RESUME_COMMAND, SESSIONS_RESUME_SAME_COMMAND } from "./resume.command.ts"
 
 /** The list flags (`parseSessionsFlags` in `./sessions.ts`). */
@@ -104,6 +105,7 @@ export const SESSIONS_COMMAND: CommandSpec = {
   commands: [
     { name: "list", summary: "List saved sessions", usage: ["sessions list"] },
     DUMP_COMMAND,
+    INSPECT_COMMAND,
     SESSIONS_RESUME_COMMAND,
     SESSIONS_RESUME_SAME_COMMAND,
   ],

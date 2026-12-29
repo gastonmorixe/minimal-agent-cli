@@ -388,7 +388,13 @@ describe("command help model (M-9b, spec 8.5)", () => {
 
   test("commands: visible children with required args, hidden children left out", () => {
     const terms = (section(cmd(["sessions"]), "commands")?.rows ?? []).map((r) => r.term)
-    expect(terms).toEqual(["list", "dump <sid>", "resume <sid>", "resume-same <sid>"])
+    expect(terms).toEqual([
+      "list",
+      "dump <sid>",
+      "inspect <sid>",
+      "resume <sid>",
+      "resume-same <sid>",
+    ])
     const r = {
       ...reg,
       root: {

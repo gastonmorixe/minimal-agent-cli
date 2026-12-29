@@ -124,7 +124,7 @@ import { resumeTargetFlags } from "./startup/resume-target.ts"
 import { runHostMode } from "./startup/run-host-mode.ts"
 import { cliRunMode } from "./startup/run-mode.ts"
 import { runNonInteractivePrompt, selectStdioMode } from "./startup/run-non-interactive.ts"
-import { runStartupSubcommand } from "./startup/run-subcommand.ts"
+import { runEarlyCommand, runStartupSubcommand } from "./startup/run-subcommand.ts"
 import { publishSessionEnv } from "./startup/session-env.ts"
 import { bootSessionStores, resumeTargetOf } from "./startup/session-store-boot.ts"
 import { announceSessionWillStart, sessionStartSource } from "./startup/session-will-start.ts"
@@ -249,10 +249,9 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   const { env, cwd, exit, coordinator } = io
   applyPreferredDnsResultOrder()
 
-  // `update` (plan phase 7): before any config, provider, plugin, or session
-  // step. Undefined for any other argv, including `update --help`.
-  const updateCode = await (await import("./startup/update-dispatch.ts")).maybeRunUpdate(io)
-  if (updateCode !== undefined) return updateCode
+  // Both commands exit before stdin and provider startup. Help uses normal dispatch.
+  const earlyCode = await runEarlyCommand(io, dirname(import.meta.dirname))
+  if (earlyCode !== undefined) return earlyCode
 
   // All the side-effecting entry-point argument setup (smart-dash rejection,
   // `--help` dispatch, env flag propagation, config load, command planning,

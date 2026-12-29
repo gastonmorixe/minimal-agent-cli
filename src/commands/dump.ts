@@ -52,7 +52,12 @@ export class DumpCommandError extends Error {}
  * unsafe sid, is skipped. Throws a {@link DumpCommandError} when there is
  * no session for `last`, or when the prefix is ambiguous.
  */
-function resolveTarget(target: string, cwd: string, dir: string): string {
+export function resolveSavedTarget(
+  target: string,
+  cwd: string,
+  dir: string,
+  action = "dump",
+): string {
   const records = readParsedSessionIndex(dir).sessions.filter((rec) => {
     try {
       return existsSync(sessionFilePath(rec.sid, dir))
@@ -62,7 +67,7 @@ function resolveTarget(target: string, cwd: string, dir: string): string {
   })
   if (target === "last") {
     const sid = resolveLastSessionSid(records, cwd)
-    if (sid === null) throw new DumpCommandError("no saved sessions found to dump")
+    if (sid === null) throw new DumpCommandError(`no saved sessions found to ${action}`)
     return sid
   }
   const match = matchSidPrefix(target, records)
@@ -79,7 +84,7 @@ function resolveTarget(target: string, cwd: string, dir: string): string {
  */
 export async function runDumpCommand(input: DumpCommandInput): Promise<void> {
   const sessionsDir = input.sessionsDir ?? defaultSessionsDir()
-  const sid = resolveTarget(input.target, input.cwd, sessionsDir)
+  const sid = resolveSavedTarget(input.target, input.cwd, sessionsDir)
 
   const sessions = createSessionsReadApi({ dir: sessionsDir })
   const data = await sessions.records(sid)

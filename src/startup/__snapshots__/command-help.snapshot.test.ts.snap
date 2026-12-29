@@ -293,6 +293,7 @@ exports[`command help: sessions COLUMNS=80, NO_COLOR=1 1`] = `
   COMMANDS
     list               List saved sessions
     dump <sid>         Dump a full session history to stdout
+    inspect <sid>      Inspect the request context of a saved session
     resume <sid>       Resume a saved session
     resume-same <sid>  Resume in place, keeping the same session id
 
@@ -374,6 +375,7 @@ exports[`command help: sessions COLUMNS=120, NO_COLOR=1 1`] = `
   COMMANDS
     list               List saved sessions
     dump <sid>         Dump a full session history to stdout
+    inspect <sid>      Inspect the request context of a saved session
     resume <sid>       Resume a saved session
     resume-same <sid>  Resume in place, keeping the same session id
 
@@ -469,6 +471,56 @@ exports[`command help: sessions dump COLUMNS=120, NO_COLOR=1 1`] = `
   FLAGS
     --dump-format <md|xml>  Output format of the dump (default: md)
     --dump-paths            Also print the paths of the session files
+
+  GLOBAL FLAGS
+    See minimal-agent --help for all global flags.
+    -h, --help   Show help
+    -d, --debug  Enable debug logging
+"
+`;
+
+exports[`command help: sessions inspect COLUMNS=80, NO_COLOR=1 1`] = `
+"  minimal-agent sessions inspect
+    Inspect the request context of a saved session
+    By default, reconstruct the request up to but not including the last
+    recorded assistant response.
+    Print one TUI debug frame and exit. Use --verbose for expanded lines. No
+    request is sent.
+    System and tool details need a matching local network capture. Otherwise
+    only saved history is shown.
+
+  USAGE
+    minimal-agent sessions inspect <sid|last> [--next] [--debug] [--verbose]
+
+  ARGUMENTS
+    sid  Session id, or last for the newest session
+
+  FLAGS
+    --next  Preview the next request context from saved history without adding a
+            prompt
+
+  GLOBAL FLAGS
+    See minimal-agent --help for all global flags.
+    -h, --help   Show help
+    -d, --debug  Enable debug logging
+"
+`;
+
+exports[`command help: sessions inspect COLUMNS=120, NO_COLOR=1 1`] = `
+"  minimal-agent sessions inspect
+    Inspect the request context of a saved session
+    By default, reconstruct the request up to but not including the last recorded assistant response.
+    Print one TUI debug frame and exit. Use --verbose for expanded lines. No request is sent.
+    System and tool details need a matching local network capture. Otherwise only saved history is shown.
+
+  USAGE
+    minimal-agent sessions inspect <sid|last> [--next] [--debug] [--verbose]
+
+  ARGUMENTS
+    sid  Session id, or last for the newest session
+
+  FLAGS
+    --next  Preview the next request context from saved history without adding a prompt
 
   GLOBAL FLAGS
     See minimal-agent --help for all global flags.

@@ -46,6 +46,10 @@ describe("resolveCommandRoute: word form", () => {
       path: ["sessions", "dump"],
       args: ["last"],
     })
+    expect(route("sessions", "inspect", "last", "--next", "--debug", "--verbose")).toMatchObject({
+      path: ["sessions", "inspect"],
+      args: ["last"],
+    })
     expect(route("flags", "list")).toMatchObject({ path: ["flags", "list"] })
     expect(route("sessions", "auth")).toMatchObject({ path: ["sessions"], args: ["auth"] })
   })

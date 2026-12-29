@@ -72,6 +72,31 @@ function commandPluginRoots(repoRoot: string): PluginRoots {
   return trustedPluginRoots(all, process.env, home)
 }
 
+/** Dispatch before stdin, auth, plugin sync or provider discovery. */
+export async function runEarlyCommand(
+  io: import("./update-dispatch.ts").UpdateDispatchIo & { cwd: string },
+  repoRoot: string,
+): Promise<number | undefined> {
+  const { argv, cwd } = io
+  if (argv[0] === "update") return (await import("./update-dispatch.ts")).maybeRunUpdate(io)
+  if (!argv.includes("inspect")) return undefined
+  const { inspectArgs } = await import("./inspect-args.ts")
+  const inspect = inspectArgs(argv)
+  if (!inspect) return undefined
+  if ("error" in inspect) {
+    console.error(`error: ${inspect.error}`)
+    return 2
+  }
+  try {
+    const { runInspect } = await import("../commands/inspect.ts")
+    await runInspect(inspect, cwd, commandPluginRoots(repoRoot))
+    return 0
+  } catch (err) {
+    console.error(`error: ${failureText("could not inspect session", err)}`)
+    return 1
+  }
+}
+
 /**
  * Run the selected one-shot subcommand, if any.
  *

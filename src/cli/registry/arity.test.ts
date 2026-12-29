@@ -323,6 +323,7 @@ describe("V-18: derived arity tables equal the old hand tables plus the pinned g
           ...Object.keys(UPDATE_NO_VALUE),
           ...Object.keys(CACHE_FLAGS_NO_VALUE),
           ...Object.keys(LINEAGE_NO_VALUE),
+          "--next", // sessions inspect
           ...Object.keys(SUBAGENT_UNCLAMPED_TOOLS_NO_VALUE),
         ]),
       ),

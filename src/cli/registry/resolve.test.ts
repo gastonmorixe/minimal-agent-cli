@@ -105,6 +105,7 @@ describe("resolveHelpRequest", () => {
       ["help"],
       ["sessions"],
       ["sessions", "dump"],
+      ["sessions", "inspect"],
       ["auth-status", "plan"],
       ["provider"],
     ]

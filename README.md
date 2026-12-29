@@ -564,7 +564,20 @@ scrollback before it accepts new input.
 bun run src/index.ts sessions
 bun run src/index.ts resume last
 bun run src/index.ts sessions dump last --dump-format md
+bun run src/index.ts sessions inspect last --debug
+bun run src/index.ts sessions inspect last --next --debug --verbose
 ```
+
+`sessions inspect <sid|last>` prints one TUI request frame and exits. It does
+not read a prompt, send a request or change the session. The default is the
+compact debug view. `--verbose` expands the same frame with or without `--debug`.
+
+The default reconstructs the history just before the last recorded assistant
+response. `--next` shows the restored context without adding a user message.
+Neither view runs live hooks. A matching local Messages or Responses network
+capture can supply system text and tool definitions from the last round.
+Without it, the frame says `history only`. Missing sections and counts refer
+to the reconstruction, not the original wire request.
 
 ### Compacting context (/compact)
 
