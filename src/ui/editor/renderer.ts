@@ -14,17 +14,12 @@
  * @module ui/editor/renderer
  */
 
-import {
-  codePointWidth,
-  cursorRowOffset,
-  cursorVisualCol,
-  displayWidth,
-  wrapRows,
-} from "@minimal-agent/core/plugin-api/utils/term-width"
+import { codePointWidth, displayWidth } from "@minimal-agent/core/plugin-api/utils/term-width"
 import type { BufferStyleSpan } from "../../editor/types.ts"
 import type { EditorBuffer } from "../../input/editor-buffer.ts"
 import { CHIP_SGR, type ChipSpan } from "../../paste/chip-registry.ts"
 import { ansiStyle as c } from "../../terminal-kit/ansi.ts"
+import { cursorRowOffset, cursorVisualCol, wrapRows } from "../../terminal-kit/cursor.ts"
 import {
   colInChunks,
   cursorInChunks,
@@ -38,6 +33,17 @@ import {
 } from "./line-cells.ts"
 
 export { EDITOR_TAB_STOP }
+
+// A chip or a wide glyph can leave a gap at the right edge. In that case
+// total width alone cannot locate the cursor or count the painted rows.
+function needsChunkMap(text: string, spans: readonly ChipSpan[]): boolean {
+  if (spans.length) return true
+  if (!/\P{ASCII}/u.test(text)) return false
+  for (const ch of text) {
+    if (codePointWidth(ch.codePointAt(0)!) > 1) return true
+  }
+  return false
+}
 
 export interface EditorRendererOptions {
   prompt: string
@@ -247,8 +253,8 @@ export class EditorRenderer {
         lines.push((k === 0 ? prompt : "") + painted)
       }
 
-      if (logical === buf.row && spans.length > 0) {
-        // Chip layout: the cursor sits before the cell of the next unit.
+      if (logical === buf.row && needsChunkMap(lineText, spans)) {
+        // The cursor sits before the next painted unit, not in a wrap gap.
         const at = cursorInChunks(chunks, buf.col, promptW, cols)
         if (at.phantom) lines.push("")
         cursorRow = startPhysical + at.row
@@ -306,7 +312,7 @@ export class EditorRenderer {
     for (let i = 0; i < buf.lines.length; i++) {
       const promptW = i === 0 ? this.promptWidth : this.continuationPromptWidth
       const spans = this.showHidden ? NO_CHIP_SPANS : spansOf(buf, i)
-      if (spans.length > 0) {
+      if (needsChunkMap(buf.lines[i], spans)) {
         const chunks = wrapCells(lineCells(buf.lines[i], spans), columns, promptW)
         const atEnd = i === buf.row && buf.col === codePointCount(buf.lines[i])
         total += rowsOfChunks(chunks, promptW, columns, atEnd)
@@ -434,8 +440,8 @@ export function computeCursorVisualPos(
   if (cols <= 0) {
     return { visualRow: 0, visualCol: promptW, rowsInLine: 1 }
   }
-  if (spans.length > 0) {
-    // Chip layout: the same display-cell map as the renderer.
+  if (needsChunkMap(text, spans)) {
+    // Use the same display cells as the renderer for chips and wide glyphs.
     const chunks = wrapCells(lineCells(text, spans), cols, promptW)
     const at = cursorInChunks(chunks, col, promptW, cols)
     // A phantom row parks at the end of the last row, as below.
@@ -447,7 +453,7 @@ export function computeCursorVisualPos(
   const totalCells = promptW + colCells
   const lineWidth = promptW + editorLineWidth(text)
   // Use the same wrap math as the renderer. Both `cursorRowOffset` and
-  // `cursorVisualCol` (from term-width.ts) park the exact-fill cursor at
+  // `cursorVisualCol` (from terminal-kit/cursor.ts) park the exact-fill cursor at
   // the end of the current row; we follow the same convention so the
   // visual position we return matches what the user sees.
   const visualRow = totalCells <= 0 ? 0 : Math.floor(Math.max(0, totalCells - 1) / cols)
@@ -484,7 +490,7 @@ export function findColAtVisualPos(
   spans: readonly ChipSpan[] = NO_CHIP_SPANS,
 ): number {
   if (cols <= 0 || targetVisualRow < 0) return 0
-  if (spans.length > 0) {
+  if (needsChunkMap(text, spans)) {
     const chunks = wrapCells(lineCells(text, spans), cols, promptW)
     return colInChunks(chunks, targetVisualRow, targetVisualCol, promptW, codePointCount(text))
   }
@@ -623,7 +629,7 @@ export function visualRowsInLine(
   spans: readonly ChipSpan[] = NO_CHIP_SPANS,
 ): number {
   if (cols <= 0) return 1
-  if (spans.length > 0) return wrapCells(lineCells(text, spans), cols, promptW).length
+  if (needsChunkMap(text, spans)) return wrapCells(lineCells(text, spans), cols, promptW).length
   const width = promptW + editorLineWidth(text)
   return width <= 0 ? 1 : Math.max(1, Math.ceil(width / cols))
 }

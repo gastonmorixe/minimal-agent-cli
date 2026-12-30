@@ -18,9 +18,7 @@
  * - `nerdGlyphCells`: Nerd Font glyph width, 1, 2, or "auto" (`startup/live-repl.ts`).
  * - `scrollback.submittedAt`: the prompt timestamp style (`ui/scrollback-submitted-at.ts`).
  * - `diffWrapLines`: wrap cap for diff rows (`ui/tool-transcript/diff-rows.ts`, set in `main.ts`).
- *
- * `statusBar` is not here: the quota-status plugin reads it from the file
- * itself.
+ * - `statusBar`: footer segment order and custom script (`repl-live-area.ts`).
  *
  * @module config/terminal-config
  */
@@ -82,6 +80,11 @@ export interface TerminalConfig {
    * Override with `MINIMAL_AGENT_DIFF_WRAP_LINES`.
    */
   diffWrapLines?: number
+  /** Ordered footer segments or a command that owns the whole status row. */
+  statusBar?: {
+    segments?: readonly string[]
+    script?: string
+  }
   /** Scrollback settings for submitted user prompts. */
   scrollback?: {
     submittedAt?: SubmittedAtStyle
@@ -148,6 +151,16 @@ export function parseTerminalConfig(obj: Record<string, unknown>): TerminalConfi
     obj.diffWrapLines >= 1
   ) {
     out.diffWrapLines = obj.diffWrapLines
+  }
+  if (isRecord(obj.statusBar)) {
+    const { segments, script } = obj.statusBar
+    const order = Array.isArray(segments)
+      ? segments.filter((s): s is string => typeof s === "string")
+      : []
+    if (order.length > 0) out.statusBar = { segments: order }
+    if (typeof script === "string" && script.length > 0) {
+      out.statusBar = { ...out.statusBar, script }
+    }
   }
   if (isRecord(obj.scrollback)) {
     const submittedAt = normalizeSubmittedAtStyle(obj.scrollback.submittedAt)

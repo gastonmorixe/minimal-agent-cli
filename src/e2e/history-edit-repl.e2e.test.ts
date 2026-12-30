@@ -91,18 +91,24 @@ describe("history edit live-area command bridge", () => {
         },
       }),
     )
+    const replacement = "replacement\nRAWREF\nsecond\x1b[2J line"
     await Bun.write(
       join(pluginDir, "cmd.ts"),
       `export default async (ctx) => {
+      if (ctx.argv !== "commit 17") return { kind: "none" }
       const begun = await ctx.host.sessionsWrite.beginHistoryEdit({ targetUserId: ${JSON.stringify(target)} })
       if (!begun.ok) return { kind: "error", message: begun.message }
       const committed = await ctx.host.sessionsWrite.commitHistoryEdit({ targetUserId: ${JSON.stringify(target)}, backupSid: begun.backupSid })
       if (!committed.ok) return { kind: "error", message: committed.message }
-      return { kind: "expand", prompt: "replacement" }
+      return { kind: "expand", prompt: ${JSON.stringify(replacement)} }
     }`,
     )
 
     const bus = new EventBus()
+    const acknowledgements: unknown[] = []
+    bus.on("history.edit.expanded", ({ payload }) => {
+      acknowledgements.push(payload)
+    })
     const loader = await PluginLoader.load({
       bus,
       sessionId: sid,
@@ -129,7 +135,14 @@ describe("history edit live-area command bridge", () => {
     const stdin = new Input()
     const output = new Output()
     const compositor = new Compositor({ output: output as any })
+    const stream: string[] = []
+    const write = compositor.writeStream.bind(compositor)
+    compositor.writeStream = (text) => {
+      stream.push(text)
+      return write(text)
+    }
     const editor = new EditorController({
+      spanSource: (line) => (line === "RAWREF" ? [{ start: 0, end: 6, label: "[paste]" }] : []),
       exitFn: () => {},
       prompt: "❯ ",
       continuationPrompt: "  ",
@@ -148,20 +161,27 @@ describe("history edit live-area command bridge", () => {
       sessionsDir: sessions,
     })
     await wait(30)
-    bus.emit("command.run", { line: "/history-edit commit" })
+    // Back to edit sends no command. Only explicit confirmation sends the token.
+    bus.emit("command.run", { line: "/history-edit commit 17" })
     await wait(100)
+    stdin.send("\x03")
+    stdin.send("\x03")
+    await repl
 
     expect(replaced).toHaveLength(1)
     expect(JSON.stringify(replaced[0])).toContain("keep")
     expect(JSON.stringify(replaced[0])).not.toContain("replace me")
     expect(JSON.stringify(replaced[0])).not.toContain("dropped future")
-    expect(runs.map((run) => run.text)).toEqual(["replacement"])
+    expect(runs.map((run) => run.text)).toEqual([replacement])
     expect(runs[0]?.history).toEqual(replaced[0] as unknown[])
-    await wait(30)
     expect(loadQueue(sid, sessions)).toEqual([])
     expect(output.text()).toContain(`--resume ${sid}-backup-01`)
-    stdin.send("\x03")
-    stdin.send("\x03")
-    await repl
+    const transcript = stream.join("")
+    expect(transcript).toMatch(/Conversation rewound.*replacement\n  \[paste\]\n  second line.*ok/s)
+    expect(transcript.match(/replacement/g)).toHaveLength(1)
+    expect(transcript).not.toContain("/history-edit")
+    expect(transcript).not.toContain("RAWREF")
+    expect(transcript).not.toContain("\x1b[2J")
+    expect(acknowledgements).toEqual([{ prompt: replacement, token: 17 }])
   })
 })

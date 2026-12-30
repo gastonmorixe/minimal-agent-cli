@@ -13,12 +13,17 @@ import {
   isHookContextEntry,
   type TurnWillStartPayload,
 } from "@minimal-agent/core/sdk/lifecycle"
+import { readPickerView } from "./editor/picker-payload.ts"
 import { FOOTER_LAYER_OVERLAY, FOOTER_PRIORITY_OVERLAY } from "./editor-controller.ts"
-import { Picker, type PickerItem } from "./ui/picker.ts"
+import { Picker } from "./ui/picker.ts"
+import type { PickerView } from "./ui/picker-view.ts"
 
 /** Minimal editor surface the hooks touch. */
 export interface EditorHooksEditor {
   setBuffer?: (text: string) => void
+  setPickerView?: (view: PickerView | null) => void
+  isOverlayOwned?: () => boolean
+  setCompletionSuppressed?: (suppressed: boolean) => void
   setFooterLines?: (lines: string[]) => void
   setFooterLayer?: (id: string, lines: string[], opts?: { priority?: number }) => void
   clearFooterLayer?: (id: string) => void
@@ -70,8 +75,32 @@ export function registerEditorPluginHooks(
     | null = null,
 ): void {
   if (!loader) return
-  let pickerOwner: string | null = null
   let promptOwner: string | null = null
+  let overlayOwner: string | null = null
+  let picker: { kind: "modal" | "completion"; owner: string } | null = null
+  let footer: { source?: string; lines: string[] } | null = null
+  const displayText = (text: string) => editor.buffer?.().displayText(text) ?? text
+
+  // Old sinks share one overlay layer. New sinks keep that layer under the picker.
+  function paintLines(lines: string[]): void {
+    if (!lines.length && editor.clearFooterLayer) editor.clearFooterLayer(FOOTER_LAYER_OVERLAY)
+    else if (editor.setFooterLayer) {
+      editor.setFooterLayer(FOOTER_LAYER_OVERLAY, lines, { priority: FOOTER_PRIORITY_OVERLAY })
+    } else editor.setFooterLines?.(lines)
+  }
+
+  function clearPicker(): void {
+    if (!picker) return
+    picker = null
+    if (editor.setPickerView) editor.setPickerView(null)
+    else paintLines(footer?.lines ?? [])
+  }
+
+  function dropFooter(): void {
+    if (!footer) return
+    footer = null
+    if (!picker || editor.setPickerView) paintLines([])
+  }
 
   loader.hooks().on(
     "editor.buffer.set",
@@ -84,40 +113,35 @@ export function registerEditorPluginHooks(
     { caller: "agent", priority: 5000, label: "agent:editor.buffer.set" },
   )
 
-  // CRITICAL: route to the dedicated overlay footer layer, NOT the default
-  // layer. Default is owned by FooterAggregator (quota row). Overlay sits
-  // above it; ARMED (Ctrl+C confirm) still wins over both.
+  // Keep writes synchronous. A deferred footer update could repaint a retired menu.
+  let suppressCompletions = false
   loader.hooks().on(
     "editor.footer.set",
     (payload: unknown) => {
       if (!payload || typeof payload !== "object") return
-      const p = payload as { lines?: unknown }
-      if (!Array.isArray(p.lines)) return
-      if (!p.lines.every((l) => typeof l === "string")) return
-      const lines = p.lines as string[]
-      // Dynamic import keeps the agent free of editor-controller module
-      // references when no plugins ever emit on this channel.
-      import("./editor-controller.ts")
-        .then(({ FOOTER_LAYER_OVERLAY, FOOTER_PRIORITY_OVERLAY }) => {
-          if (lines.length === 0) {
-            if (typeof editor.clearFooterLayer === "function") {
-              editor.clearFooterLayer(FOOTER_LAYER_OVERLAY)
-            }
-            return
-          }
-          if (typeof editor.setFooterLayer === "function") {
-            editor.setFooterLayer(FOOTER_LAYER_OVERLAY, lines, {
-              priority: FOOTER_PRIORITY_OVERLAY,
-            })
-          } else if (typeof editor.setFooterLines === "function") {
-            editor.setFooterLines(lines)
-          }
-        })
-        .catch(() => {
-          if (typeof editor.setFooterLines === "function") {
-            editor.setFooterLines(lines)
-          }
-        })
+      const { lines, source, completion } = payload as Record<string, unknown>
+      if (!Array.isArray(lines) || !lines.every((line) => typeof line === "string")) return
+      if (source !== undefined && (typeof source !== "string" || !source.trim())) return
+      if (picker?.kind === "modal") return
+      if (completion !== undefined) {
+        if (!source || !lines.length || suppressCompletions) return
+        if (editor.isOverlayOwned?.() ?? overlayOwner !== null) return
+        const view = readPickerView(completion, "completion", displayText)
+        if (!view) return
+        picker = { kind: "completion", owner: source }
+        if (footer?.source === source) dropFooter()
+        if (editor.setPickerView) editor.setPickerView(view)
+        else paintLines(lines)
+        return
+      }
+      if (!lines.length) {
+        if (footer?.source === source) dropFooter()
+        if (picker?.owner === source) clearPicker()
+        return
+      }
+      if (picker?.owner === source) clearPicker()
+      footer = { source, lines: [...lines] }
+      if (!picker || editor.setPickerView) paintLines(footer.lines)
     },
     { caller: "agent", priority: 5000, label: "agent:editor.footer.set" },
   )
@@ -157,16 +181,20 @@ export function registerEditorPluginHooks(
     "editor.prompt.set",
     (payload: unknown) => {
       if (!payload || typeof payload !== "object") return
-      const p = payload as { owner?: unknown; prompt?: unknown; continuationPrompt?: unknown }
+      const p = payload as Record<string, unknown>
       if (
         typeof p.owner !== "string" ||
         typeof p.prompt !== "string" ||
         (p.continuationPrompt !== undefined && typeof p.continuationPrompt !== "string") ||
+        (p.suppressCompletions !== undefined && typeof p.suppressCompletions !== "boolean") ||
         !editor.isOverlayOwner?.(p.owner)
       ) {
         return
       }
       promptOwner = p.owner
+      suppressCompletions = p.suppressCompletions === true
+      if (suppressCompletions && picker?.kind === "completion") clearPicker()
+      editor.setCompletionSuppressed?.(suppressCompletions)
       const prompt = {
         prompt: p.prompt,
         ...(p.continuationPrompt === undefined ? {} : { continuationPrompt: p.continuationPrompt }),
@@ -183,6 +211,8 @@ export function registerEditorPluginHooks(
       const owner = (payload as { owner?: unknown }).owner
       if (typeof owner !== "string" || owner !== promptOwner) return
       promptOwner = null
+      suppressCompletions = false
+      editor.setCompletionSuppressed?.(false)
       onPromptOverride?.(null)
       const base = basePrompt?.()
       if (base) editor.setPrompt?.(base.prompt, base.continuationPrompt)
@@ -194,55 +224,23 @@ export function registerEditorPluginHooks(
     "editor.picker.set",
     (payload: unknown) => {
       if (!payload || typeof payload !== "object") return
-      const p = payload as {
-        owner?: unknown
-        title?: unknown
-        rows?: unknown
-        selected?: unknown
-        footer?: unknown
-      }
-      if (
-        typeof p.owner !== "string" ||
-        p.owner.length === 0 ||
-        !editor.isOverlayOwner?.(p.owner) ||
-        !Array.isArray(p.rows)
-      ) {
+      const { owner } = payload as { owner?: unknown }
+      if (typeof owner !== "string" || !owner || !editor.isOverlayOwner?.(owner)) return
+      const view = readPickerView(payload, "modal", displayText)
+      if (!view) return
+      dropFooter()
+      picker = { kind: "modal", owner }
+      if (editor.setPickerView) {
+        editor.setPickerView(view)
         return
       }
-      if (p.title !== undefined && typeof p.title !== "string") return
-      if (p.footer !== undefined && typeof p.footer !== "string") return
-      if (typeof p.selected !== "number" || !Number.isInteger(p.selected)) return
-      const items: PickerItem<string>[] = []
-      for (const row of p.rows) {
-        if (!row || typeof row !== "object") return
-        const r = row as { id?: unknown; label?: unknown; hint?: unknown; disabled?: unknown }
-        if (typeof r.id !== "string" || typeof r.label !== "string") return
-        if (r.hint !== undefined && typeof r.hint !== "string") return
-        if (r.disabled !== undefined && typeof r.disabled !== "boolean") return
-        items.push({
-          value: r.id,
-          // Display only: a paste ref in a prompt row (the history-edit
-          // picker) shows as its chip label. The row id stays the same.
-          label: editor.buffer?.().displayText(r.label) ?? r.label,
-          ...(r.hint === undefined ? {} : { hint: r.hint }),
-          ...(r.disabled === undefined ? {} : { disabled: r.disabled }),
-        })
-      }
-      pickerOwner = p.owner
-      const picker = new Picker({
-        items,
-        initial: p.selected,
-        ...(p.title === undefined ? {} : { title: p.title }),
-        ...(p.footer === undefined ? {} : { footer: p.footer }),
+      const legacy = new Picker({
+        items: view.rows.map(({ id, ...row }) => ({ value: id, ...row })),
+        initial: view.selected,
+        title: view.title,
+        footer: view.footer,
       })
-      // Picker width is finalized by the compositor at paint time. The footer
-      // layer accepts rendered rows, and plugins re-emit on selection changes.
-      const lines = picker.render(process.stdout.columns ?? 80)
-      if (editor.setFooterLayer) {
-        editor.setFooterLayer(FOOTER_LAYER_OVERLAY, lines, { priority: FOOTER_PRIORITY_OVERLAY })
-      } else {
-        editor.setFooterLines?.(lines)
-      }
+      paintLines(legacy.render(process.stdout.columns ?? 80))
     },
     { caller: "agent", priority: 5000, label: "agent:editor.picker.set" },
   )
@@ -251,13 +249,7 @@ export function registerEditorPluginHooks(
     (payload: unknown) => {
       if (!payload || typeof payload !== "object") return
       const owner = (payload as { owner?: unknown }).owner
-      if (typeof owner !== "string" || owner.length === 0 || owner !== pickerOwner) return
-      pickerOwner = null
-      if (editor.clearFooterLayer) {
-        editor.clearFooterLayer(FOOTER_LAYER_OVERLAY)
-      } else {
-        editor.setFooterLines?.([])
-      }
+      if (picker?.kind === "modal" && owner === picker.owner) clearPicker()
     },
     { caller: "agent", priority: 5000, label: "agent:editor.picker.clear" },
   )
@@ -270,6 +262,11 @@ export function registerEditorPluginHooks(
       if (!payload || typeof payload !== "object") return
       const owner = (payload as { owner?: unknown }).owner
       if (typeof owner !== "string" || owner.length === 0) return
+      if (overlayOwner !== owner) {
+        dropFooter()
+        if (picker?.kind === "completion" || picker?.owner !== owner) clearPicker()
+      }
+      overlayOwner = owner
       editor.openOverlay?.(owner)
     },
     { caller: "agent", priority: 5000, label: "agent:editor.overlay.open" },
@@ -280,6 +277,8 @@ export function registerEditorPluginHooks(
       if (!payload || typeof payload !== "object") return
       const owner = (payload as { owner?: unknown }).owner
       if (typeof owner !== "string" || owner.length === 0) return
+      if (picker?.kind === "modal" && picker.owner === owner) clearPicker()
+      if (overlayOwner === owner) overlayOwner = null
       editor.closeOverlay?.(owner)
     },
     { caller: "agent", priority: 5000, label: "agent:editor.overlay.close" },

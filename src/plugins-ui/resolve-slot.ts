@@ -75,6 +75,16 @@ function killSlot(proc: { kill(sig?: number | string): void }): void {
   }
 }
 
+/** CLI-only opt-in. The scheduler validates the returned parts. */
+export type FooterSlot = ResolvedLiveAreaSlot & {
+  readonly invokeFooterParts?: (ctx: LiveAreaHandlerContext) => Promise<unknown>
+}
+
+type SlotModule = {
+  default?: LiveAreaHandler
+  footerPartsV1?: FooterSlot["invokeFooterParts"]
+}
+
 /**
  * Resolve a single {@link ManifestLiveAreaSlot} to invocable form.
  *
@@ -92,7 +102,7 @@ export async function resolveLiveAreaSlot(
   pluginId: string,
   packageDir: string,
   logger: (msg: string) => void,
-): Promise<ResolvedLiveAreaSlot | null> {
+): Promise<FooterSlot | null> {
   const definition: ManifestLiveAreaSlot = {
     ...slot,
     position: slot.position ?? "footer",
@@ -113,9 +123,9 @@ export async function resolveLiveAreaSlot(
       logger(`${packageDir}: live-area slot handler module not found: ${abs}`)
       return null
     }
-    let mod: { default?: LiveAreaHandler }
+    let mod: SlotModule
     try {
-      mod = (await importPackageModule(pkg, slot.handler.path)) as { default?: LiveAreaHandler }
+      mod = (await importPackageModule(pkg, slot.handler.path)) as SlotModule
     } catch (e) {
       logger(
         `${packageDir}: failed to import live-area slot handler ${abs}: ${
@@ -129,11 +139,15 @@ export async function resolveLiveAreaSlot(
       logger(`${packageDir}: live-area slot handler ${abs} has no default export function`)
       return null
     }
+    const parts = definition.position === "footer" ? mod.footerPartsV1 : undefined
     return {
       definition,
       pluginId,
       packageDir,
       entryAbsolute: abs,
+      ...(typeof parts === "function"
+        ? { invokeFooterParts: async (ctx: LiveAreaHandlerContext) => parts(ctx) }
+        : {}),
       invoke: async (ctx: LiveAreaHandlerContext) => {
         const out = await fn(ctx)
         if (out == null) return null

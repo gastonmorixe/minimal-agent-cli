@@ -9,10 +9,59 @@
  * @module repl-turn-record
  */
 
+import { parseCommandLine } from "@minimal-agent/core/host-kit/command-registry"
+import type { AgentCore } from "@minimal-agent/core/sdk/agent-core"
+import type { Message } from "@minimal-agent/core/sdk/messages"
 import type { AbortBus, AbortReason } from "./bus/abort-bus.ts"
 import { formatRestoredMessages } from "./editor/queue-restore.ts"
 import type { ReplQueueItem } from "./repl-compact-wiring.ts"
 import { formatAbortedEcho } from "./ui/style/ansi.ts"
+
+/**
+ * Keep a history cut and a live turn mutually exclusive. The provider calls
+ * afterCommit only on success, so the command owns release on every path.
+ */
+export class HistoryEditGuard {
+  private committing = false
+  private prepared: { core: AgentCore; messages: Message[] } | null = null
+
+  /** Block dequeue until the edit queues its replacement or reports failure. */
+  active(): boolean {
+    return this.committing
+  }
+
+  /** Only the matching dispatch may release the guard. */
+  async dispatch(text: string, run: () => Promise<void>, wake: () => void): Promise<void> {
+    const command = parseCommandLine(text)
+    if (command?.name !== "history-edit" || !/^commit(?:\s|$)/.test(command.argv)) return run()
+    if (this.committing) return
+    this.committing = true
+    try {
+      await run()
+    } finally {
+      this.prepared = null
+      this.committing = false
+      wake()
+    }
+  }
+
+  /** Check at the last host boundary before the provider changes the file. */
+  prepare(busy: boolean, core: AgentCore | undefined, messages: Message[]): void {
+    if (busy) throw new Error("Wait for the current turn to finish before rewinding.")
+    if (!this.committing || this.prepared) throw new Error("No pending history edit to prepare.")
+    if (!core)
+      throw new Error("history edit reset is unavailable without an active persisted session")
+    this.prepared = { core, messages }
+  }
+
+  /** Replace memory only after the durable cut. */
+  apply(): boolean {
+    if (!this.prepared) return false
+    this.prepared.core.replaceMessages(this.prepared.messages)
+    this.prepared = null
+    return true
+  }
+}
 
 /** One open turn. The abort listener of the turn writes `aborted` and `modeInterrupt`. */
 export interface TurnRecord {
@@ -88,15 +137,15 @@ export function createTurnRecords(deps: TurnRecordDeps): TurnRecords {
 }
 
 /**
- * True for a prompt that the user typed. A command item, an inject, an
- * expanded command, a recovery retry and an `ownTurn` item are not typed.
- * An item with no `source` (restored from disk, or the zero-text Alt+M item)
- * counts as typed, as it did before.
+ * True for user input. Only the accepted history edit has host-rendered
+ * lines on an expansion. Other command expansions must stay out of the draft.
+ * Items with no source keep the original queue restore behavior.
  */
 function isTyped(item: ReplQueueItem): boolean {
   if (item.kind === "command" || item.ownTurn === true || item.injectSource !== undefined) {
     return false
   }
+  if (item.source === "expand") return item.commitLines.length > 0
   return item.source === undefined || item.source === "user" || item.source === "command"
 }
 

@@ -41,6 +41,7 @@ import type { InputQueuePort } from "@minimal-agent/core/sdk/ports"
 import type { ModelInfo } from "@minimal-agent/core/sdk/transport-types"
 import type { TurnNotice } from "@minimal-agent/core/sdk/turn-notice"
 import type { ProxyFlagForm } from "./cli/parse-argv.ts"
+import { isExitCommand } from "./commands/exit.ts"
 import type { QueueKeyHandler } from "./editor/types.ts"
 import { RawInput } from "./input/input.ts"
 import { runReplLiveArea } from "./repl-live-area.ts"
@@ -557,6 +558,7 @@ export async function runRepl(
     while (true) {
       let text = await input.read()
       if (text === null) break
+      if (isExitCommand(text) && (!(input instanceof RawInput) || input.isTTY)) break
 
       if (!text.trim()) continue
 

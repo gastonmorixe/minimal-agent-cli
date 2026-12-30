@@ -181,7 +181,11 @@ interface Run {
   signal: AbortSignal | undefined
 }
 
+type EditHandler = Parameters<PluginLoader["setHistoryEditCommitHandler"]>[0]
+
 interface StartOpts extends ChainOpts {
+  /** Stand in for the provider between preflight and the durable cut. */
+  commit?: (handler: EditHandler) => Promise<void>
   /** Use the real hook bus of the loader, not the fake chain. */
   real?: boolean
   /** The `/expand` command waits for `openExpand()` before it gives its prompt. */
@@ -207,8 +211,33 @@ async function start(o: StartOpts = {}) {
       })
     : Promise.resolve()
   loader.registerHostCommand(expandCommand(order, expandGate))
+  if (o.commit) {
+    const commit = o.commit
+    let handler: EditHandler
+    loader.setHistoryEditCommitHandler = (h) => {
+      handler = h
+    }
+    const cmd = probeCommand(order)
+    loader.registerHostCommand({
+      ...cmd,
+      spec: { ...cmd.spec, name: "history-edit" },
+      invoke: async () => {
+        try {
+          await commit(handler)
+          return { kind: "expand", prompt: "edited\nreplacement" }
+        } catch (err) {
+          return { kind: "error", message: String(err) }
+        } finally {
+          order.push("commit settled")
+        }
+      },
+    })
+  }
   const agent: ReplAgentLike & { rollbackPendingTurn?: () => boolean } = {
     pluginLoader: () => loader,
+    ...(o.commit
+      ? { agentCore: () => ({ replaceMessages: () => order.push("reset") }) as never }
+      : {}),
     rollbackPendingTurn: () => false,
     compact: () =>
       new Promise((resolve) => {
@@ -280,6 +309,109 @@ async function start(o: StartOpts = {}) {
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI escapes
 const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+
+describe("rewind and live turn ordering", () => {
+  const target = { targetUserId: "prompt", backupSid: "backup" }
+  const prepare = (h: EditHandler) => h.beforeCommit({ ...target, modelMessages: [] })
+  const finish = (h: EditHandler) => h.afterCommit({ ...target, droppedRecordCount: 1 })
+  const commit = async (h: EditHandler) => {
+    await prepare(h)
+    await finish(h)
+  }
+
+  it("rejects the cut before mutation while a reply streams and keeps the draft", async () => {
+    const stream = Promise.withResolvers<void>()
+    let cuts = 0
+    const t = await start({
+      rewrite: (text) => text,
+      run: () => stream.promise,
+      commit: async (h) => {
+        await prepare(h)
+        cuts++
+        await finish(h)
+      },
+    })
+    try {
+      t.submit("active")
+      await until(() => t.calls.length === 1)
+      t.calls[0]?.release()
+      await until(() => t.runs.length === 1)
+      t.editor.setBuffer("revised draft")
+      t.loader.bus().emit("command.run", { line: "/history-edit commit 17" })
+      await until(() => t.order.includes("commit settled"))
+      expect(cuts).toBe(0)
+      expect(t.order).not.toContain("reset")
+      expect(t.writes.join("")).toContain("Wait for the current turn")
+      expect(t.buffer()).toBe("revised draft")
+    } finally {
+      stream.resolve()
+      await t.stop()
+    }
+  })
+
+  it("blocks dequeue during the cut and releases it even without afterCommit", async () => {
+    const cut = Promise.withResolvers<void>()
+    const prepared = Promise.withResolvers<void>()
+    const t = await start({
+      commit: async (h) => {
+        await prepare(h)
+        prepared.resolve()
+        await cut.promise
+        throw new Error("write failed")
+      },
+    })
+    try {
+      t.loader.bus().emit("command.run", { line: "/history-edit commit 17" })
+      await prepared.promise
+      t.submit("next")
+      await settle()
+      expect(t.calls).toHaveLength(0)
+      cut.resolve()
+      await until(() => t.calls.length === 1)
+      expect(t.calls[0]?.text).toBe("next")
+      expect(t.order).not.toContain("reset")
+    } finally {
+      cut.resolve()
+      await t.stop()
+    }
+  })
+
+  it("a missing preflight does not stall the next turn", async () => {
+    const t = await start({
+      commit: async () => {
+        throw new Error("no handler")
+      },
+    })
+    try {
+      t.loader.bus().emit("command.run", { line: "/history-edit commit 17" })
+      await until(() => t.order.includes("commit settled"))
+      t.submit("next")
+      await until(() => t.calls.length === 1)
+      expect(t.calls[0]?.text).toBe("next")
+    } finally {
+      await t.stop()
+    }
+  })
+
+  it.each([
+    ["/history-edit commit 17", "edited\nreplacement\ndraft"],
+    ["/expand", "draft"],
+  ])("ESC before run restores only user input for %s", async (line, expected) => {
+    const t = await start({ commit })
+    try {
+      t.loader.bus().emit("command.run", { line })
+      await until(() => t.calls.length === 1)
+      t.editor.setBuffer("draft")
+      t.stdin.send(ESC)
+      await until(() => t.echoes() === 1)
+      expect(t.runs).toEqual([])
+      expect(t.buffer()).toBe(expected)
+      expect(t.editor.fsmStateForTest().kind).toBe("idle")
+    } finally {
+      await t.stop()
+    }
+  })
+})
 
 describe("ESC during a slow turn.willStart hook", () => {
   it("ESC during a slow turn.willStart hook stops the turn before the model request", async () => {

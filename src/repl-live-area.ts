@@ -50,7 +50,7 @@ import type {
 import { createCompactWiring, promptQueueItem, type ReplQueueItem } from "./repl-compact-wiring.ts"
 import { applyTurnWillStart, registerEditorPluginHooks } from "./repl-editor-hooks.ts"
 import { installPromptInject } from "./repl-prompt-inject.ts"
-import { abortTurn, createTurnRecords } from "./repl-turn-record.ts"
+import { abortTurn, createTurnRecords, HistoryEditGuard } from "./repl-turn-record.ts"
 import { contextNoticeText, errorText } from "./startup/core-text.ts"
 import { turnEventRenderer } from "./turn-event-render.ts"
 import type { StepLive } from "./turn-render-pump.ts"
@@ -67,12 +67,14 @@ import {
   submittedAtEnabled,
 } from "./ui/scrollback-submitted-at.ts"
 import type { Spinner } from "./ui/spinner/index.ts"
+import { loadFooterLayout } from "./ui/status/footer-policy.ts"
 import type { StatusSpinnerTheme } from "./ui/status/line-renderer.ts"
 import { c, faintThinkingChunk } from "./ui/style/ansi.ts"
 import { modeLabelFgOpen, modePromptPrefix } from "./ui/style/mode-prompt.ts"
 import { isOuterFrameClose } from "./ui/tool-transcript/format.ts"
 import { formatTurnError } from "./ui/turn-error.ts"
 import { renderTurnNotice } from "./ui/turn-notice.ts"
+import { readViewport } from "./ui/viewport.ts"
 
 /**
  * Runs the interactive REPL on the compositor-based "live area" UI: a
@@ -464,6 +466,9 @@ export async function runReplLiveArea(
   // The open turn. It opens when a prompt leaves the queue, so ESC reaches
   // the turn also while the `turn.willStart` hooks run (`repl-turn-record.ts`).
   const turns = createTurnRecords({ abortBus, editor })
+  const historyEdit = new HistoryEditGuard()
+  // The abort bus closes before formatter shutdown and possible history rollback.
+  let turnOwnsHistory = false
   // True from the dequeue to the start of `agent.run`.
   const turnOpening = (): boolean => turns.current() !== null && !running
 
@@ -535,7 +540,7 @@ export async function runReplLiveArea(
     editor,
     queue,
     turnRunning: () => running,
-    turnOpening,
+    turnOpening: () => turnOpening() || historyEdit.active(),
     persistQueue,
     renderDecoration,
     wakeWaiter,
@@ -543,7 +548,8 @@ export async function runReplLiveArea(
     compactStream: () => compactRenderDeps,
     flushLine: (item) => flushQueueItemToScrollback(item),
     enqueuePrompt: (...args) => enqueuePrompt(...args),
-    dispatch: (text, lines, at, enq) => dispatchCommandAndApply(text, lines, at, enq),
+    dispatch: (text, lines, at, enq) =>
+      historyEdit.dispatch(text, () => dispatchCommandAndApply(text, lines, at, enq), wakeWaiter),
   })
   compact.markRestored()
   // SIGTERM and SIGHUP wait for a running compact (`editor/signal-exit.ts`).
@@ -670,25 +676,13 @@ export async function runReplLiveArea(
   // callback after its durable rewrite and before returning success to the
   // history-edit command, so the replacement prompt cannot reach agent.run
   // while the old in-memory history or queued future is still present.
-  let preparedHistoryEdit: {
-    core: import("@minimal-agent/core/sdk/agent-core").AgentCore
-    messages: import("@minimal-agent/core/sdk/messages").Message[]
-  } | null = null
   loader?.setHistoryEditCommitHandler({
     beforeCommit: async ({ modelMessages }) => {
-      const core = agent.agentCore?.()
-      if (!opts.sessionId || !core) {
-        throw new Error("history edit reset is unavailable without an active persisted session")
-      }
-      preparedHistoryEdit = { core, messages: modelMessages }
+      const busy = turnOwnsHistory || compact.gate.active()
+      historyEdit.prepare(busy, opts.sessionId ? agent.agentCore?.() : undefined, modelMessages)
     },
     afterCommit: async ({ backupSid, droppedRecordCount }) => {
-      const prepared = preparedHistoryEdit
-      preparedHistoryEdit = null
-      // The durable cut already happened. This phase must never report a
-      // false failure back to the provider or attempt any new disk I/O.
-      if (!prepared) return
-      prepared.core.replaceMessages(prepared.messages)
+      if (!historyEdit.apply()) return
       queue.splice(0)
       queueNavIndex = null
       try {
@@ -745,12 +739,10 @@ export async function runReplLiveArea(
         writeNoticeLines,
         liveCols,
         enqueuePrompt: enqueue,
-        flushCommandLine: (line: string, lines: string[], at: Date) =>
-          flushQueueItemToScrollback({
-            text: line,
-            commitLines: lines,
-            submittedAt: at.toISOString(),
-          }),
+        displayText,
+        resolvePrompt,
+        flushCommandLine: (text, commitLines, at) =>
+          flushQueueItemToScrollback({ text, commitLines, submittedAt: at.toISOString() }),
         compactStream: compactRenderDeps,
       },
       text,
@@ -839,19 +831,8 @@ export async function runReplLiveArea(
     })
   }
 
-  // Footer band: two producers share the editor's `setFooterLines` —
-  // (1) plugin-contributed slots driven by `LiveAreaScheduler` (the
-  // quota row), and (2) the `TuiDiagnosticSurface` (the last-warn /
-  // last-err summary). They merge through `FooterAggregator` so the
-  // editor receives a single combined `[diagnostic..., plugin...]`
-  // array on every change. Diagnostic lines come FIRST so a stale
-  // warning never gets shoved off-screen by a freshly-painted quota
-  // line.
-  //
-  // The plugin scheduler is gated on (a) at least one slot existing
-  // AND (b) the editor supporting `setFooterLines`. The diagnostic
-  // surface is unconditional — even a no-plugin run can encounter
-  // auth refresh storms or other diag-emitting code paths.
+  // The aggregator keeps diagnostics above the scheduled footer. The
+  // scheduler can show the host session even when no plugin supplies a slot.
   //
   // Setup runs AFTER `editor.on("submit"/"cancel", ...)` registration
   // so the dynamic imports here cannot orphan a fast-arriving submit
@@ -876,31 +857,20 @@ export async function runReplLiveArea(
     tuiDiagnosticSurface.bindSink(aggregator.diagnosticSink())
     tuiDiagnosticSurface.attach(getDiagnosticBus())
 
-    if (slotRows.length > 0) {
+    const footerLayout = loadFooterLayout(opts.sessionId, slotRows)
+    if (footerLayout || slotRows.length > 0) {
       const { LiveAreaScheduler } = await import("./ui/status/live-area-scheduler.ts")
-      liveAreaScheduler = new LiveAreaScheduler(
-        slotRows as ResolvedLiveAreaSlot[],
-        aggregator.pluginSink(),
-        {
-          // Loader's event bus drives `refreshOn` slot events
-          // (e.g. `quota.headersReceived` from `client.ts`).
-          bus: loader?.bus(),
-          frameClock, // shared: all clocks change in one paint
-          // Same frozen AgentContext the loader threads through every
-          // other plugin context. Live-area slots see `ctx.agent` with
-          // the SAME values as a TUI handler in the same session.
-          agent: loader?.agentContext(),
-          // Per-plugin capability host resolver, so a live-area slot's
-          // `ctx.host` carries exactly the namespaces THAT plugin declared
-          // (deny-by-default). Lets `quota-status` read the provider + token
-          // snapshot via `ctx.host.sessionInfo` without importing `src/`.
-          ...(loader ? { hostFor: (id: string) => loader.capabilityHostFor(id) } : {}),
-          // Singleton diagnostic bus picks up the scheduler's own
-          // timeout / failure / recovery events. Tests inject an
-          // isolated bus; production defaults to the singleton.
-          // (Left implicit so the default kicks in.)
-        },
-      )
+      liveAreaScheduler = new LiveAreaScheduler([...slotRows], aggregator.pluginSink(), {
+        bus: loader?.bus(),
+        frameClock,
+        footerLayout,
+        ...(opts.output && opts.output !== process.stdout
+          ? { readViewport: () => readViewport(opts.output) }
+          : {}),
+        agent: loader?.agentContext(),
+        // Give each slot only the capabilities its plugin declared.
+        ...(loader ? { hostFor: (id: string) => loader.capabilityHostFor(id) } : {}),
+      })
       liveAreaScheduler.start()
     }
   }
@@ -919,6 +889,8 @@ export async function runReplLiveArea(
   let resizeDisposed = false
   const onTerminalResize = (): void => {
     if (resizeDisposed) return
+    // Refit now, before queued bus listeners can refresh any slot.
+    liveAreaScheduler?.notifyResize()
     editor.notifyResize?.()
     renderDecoration()
   }
@@ -930,8 +902,9 @@ export async function runReplLiveArea(
     while (!cancelled) {
       // A turn is never open here: a path that leaves it open is a fault.
       turns.close(turns.current())
-      // While a compact job runs, start nothing: wait for a wake or the job end.
-      if (queue.length === 0 || compact.gate.active()) {
+      turnOwnsHistory = false
+      // Both compaction and rewind can replace history. Wait for the owner to wake us.
+      if (queue.length === 0 || compact.gate.active() || historyEdit.active()) {
         await compact.idle(
           new Promise<void>((resolve) => {
             resolveWaiter = resolve
@@ -957,6 +930,7 @@ export async function runReplLiveArea(
       // Open the turn now, in the same tick as the dequeue, so ESC can stop it
       // while the hooks run. A routed slash line that comes in this time waits
       // in the queue (`turnOpening`).
+      turnOwnsHistory = true
       const turn = turns.open(item)
       // Model-facing rewrite (e.g. intercom at-mentions → peer XML).
       // Scrollback still uses item.commitLines (human form).

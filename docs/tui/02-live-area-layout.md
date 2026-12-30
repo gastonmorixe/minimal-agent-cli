@@ -140,11 +140,23 @@ Examples of producers:
 
 | Producer | Layer | Why |
 |---|---|---|
-| Quota meter | `FOOTER_LAYER_DEFAULT` (0) | ambient, always-on |
+| Diagnostics, widgets and status bar | `FOOTER_LAYER_DEFAULT` (0) | ambient information |
 | Slash menu, plugin overlays | `FOOTER_LAYER_OVERLAY` (50) | obscures quota while open |
 | Armed-quit confirm modal | `FOOTER_LAYER_ARMED` (100) | critical, obscures even the overlay |
 
-The 1-row `footerSpacer` is a blank inserted between editor and footer when both are present, so the quota row doesn't visually butt against the prompt.
+The default footer drops its blank spacer when height is tight. The editor cursor row takes priority over the last footer row.
+
+### Status bar
+
+A footer module can keep its default text handler and also export `footerPartsV1(ctx)`. This CLI opt-in needs no manifest change. Return `null` or an array of `{ role, variants }`. Use `quota`, `context`, `model` or `extra` for the role. Supply complete single-line strings from most detailed to most compact.
+
+The CLI rejects a part if any variant is blank, too long or contains unsafe controls. It accepts numeric SGR styles, sanitizes selected text and resets styles before the status row. Other text widgets keep separate rows above it. The CLI sanitizes those rows too.
+
+At REPL startup the CLI reads `statusBar.segments` from `config.jsonc`. The default display order is `quota`, `context`, `model`, `sid`. Omit a segment to hide it. `extra` belongs to `quota`. The CLI supplies the short session ID and optional agent name before plugin results arrive, even without a quota slot. Structured slots skip the manifest placeholder. Resize refits cached parts without calling their handlers.
+
+When space is tight, the CLI reserves space for the short identity if enabled, then favors a model hint over graphs. This priority does not change the configured display order or the layout when all fields fit. It leaves a wrap cell and skips fields that cannot fit. At very small widths it can shorten the name or show only a marked ID prefix.
+
+Without a session ID, with `statusBar.script` or `MINIMAL_AGENT_QUOTA_OVERFLOW=wrap`, or with a legacy `quota-status` footer that already supplies identity, the CLI uses text handlers for all slots.
 
 ## Cursor math
 
@@ -160,24 +172,23 @@ finalCursor.row =
 
 `finalCursor.col` is just the editor's reported col (prompt width is already baked into the rendered line widths).
 
+## Host viewport and plugin layout
+
+The CLI injects `ctx.tui` into optional `ui.setup` modules and each live-area module call, including `footerPartsV1`. Setup can retain a reader for later renders. Do not cache the initial size. The CLI extension `ctx.tui.readViewport()` returns `columns` and `rows` in cells. It checks the injected output or live TTY first, then `COLUMNS` and `LINES` independently. An absent dimension means no known limit. The legacy `ctx.tui.columns` getter instead returns `80` when width is unknown.
+
+Prefer a declarative view. If a plugin needs dimensions, pass the host values to its renderer. Do not read process stream dimensions, `getWindowSize()`, `COLUMNS` or `LINES` directly. The plugins repo enforces `host-boundary/no-host-display-size` in `.oxlintrc.json` for `ma-*-plugin/**` and `ma-*-kit/**`. The override excludes test, spec and fixture files, test and fixture directories, `scripts` directories and `build.{js,ts,mjs,mts}`.
+
+### Shared picker
+
+Completions use `editor.footer.set` with `source` and `completion`. Only the active overlay owner can set a modal with `editor.picker.set`. Both use `PickerView`: the plugin supplies rows with stable IDs, a selected index, title and action hints. The CLI sanitizes display text, preserves IDs and refits the selection on resize. A completion cannot replace an active modal.
+
+Only modal rows can set `confirm: true`. The editor blocks `Enter` when the selected action or footer warning does not fit. Navigation still works. `src/editor-controller.picker.test.ts` checks that a narrow view and a short view both block `Enter`, then a larger view shows the warning and forwards `Enter`.
+
 ## Height budget and viewport scrolling
 
-```ts
-maxLiveHeight = () => Math.max(2, Math.floor((process.stdout.rows ?? 24) / 2))
-```
+`maxLiveHeight` sets the editor's working budget. `repaint()` subtracts decorations, status and footer space and keeps at least one editor row. The default footer and picker also fit the viewport before the compositor applies its final limit. See "Viewport fit" in chapter 01.
 
-This value limits the EDITOR rows, not the whole live area. `repaint()` subtracts the status, gap and footer rows from it and gives the editor at least 1 row. So a tall footer or decoration band can make the live area taller than `maxLiveHeight`, and taller than the viewport.
-
-The compositor applies the hard limit. It clips the frame to `rows - 2` before it paints, drops footer rows first, and shows `… +N more rows`. See "Viewport fit" in chapter 01.
-
-`repaint()` divides that budget:
-
-```ts
-const cap = Math.max(1, this.maxLiveHeight())
-const editorBudget = Math.max(1, cap - statusRows - statusGapRows - footerRows)
-```
-
-Then runs a two-pass window computation:
+The editor computes the window in two passes:
 
 - Pass 1: try to fit `[vTop..windowEnd]` around the cursor in `editorBudget` physical rows.
 - Pass 2: if `vTop > 0` and budget ≥ 2, reserve a row for the indicator and recompute with `editorBudget - 1`.

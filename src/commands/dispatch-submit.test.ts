@@ -19,7 +19,7 @@ interface Enqueued {
 
 function harness(result: CommandResult | null) {
   const enqueued: Enqueued[] = []
-  const emitted: Array<{ event: string; payload: { prompt: string } }> = []
+  const emitted: Array<{ event: string; payload: { prompt: string; token?: number } }> = []
   const notices: string[][] = []
   const deps: DispatchSubmitDeps = {
     loader: {
@@ -30,6 +30,8 @@ function harness(result: CommandResult | null) {
     liveCols: () => 80,
     enqueuePrompt: (text, commitLines, submittedAt, source) =>
       enqueued.push({ text, commitLines, submittedAt, source }),
+    displayText: (text) => text,
+    resolvePrompt: () => ({ prompt: "> ", continuationPrompt: "  " }),
     flushCommandLine: () => {},
     compactStream: {},
   }
@@ -54,11 +56,38 @@ describe("dispatchCommandAndApply source tags", () => {
     ])
   })
 
-  it("history-edit expand still announces the expanded prompt", async () => {
-    const h = harness({ kind: "expand", prompt: "EDITED" } as CommandResult)
-    await dispatchCommandAndApply(h.deps, "/history-edit", [])
-    expect(h.enqueued[0]?.source).toBe("expand")
+  it.each(["/history-edit", "/history-edit commit"])("%s echoes a legacy edit", async (line) => {
+    const h = harness({ kind: "expand", prompt: "EDITED" })
+    await dispatchCommandAndApply(h.deps, line, [])
+    expect(h.enqueued[0]?.commitLines).toEqual(["> EDITED"])
     expect(h.emitted).toEqual([{ event: "history.edit.expanded", payload: { prompt: "EDITED" } }])
+  })
+
+  it("queues the accepted edit once before acknowledging the review token", async () => {
+    const prompt = "first\nsecond"
+    const h = harness({ kind: "expand", prompt })
+    const enqueue = h.deps.enqueuePrompt
+    h.deps.enqueuePrompt = (...args) => {
+      expect(h.emitted).toHaveLength(0)
+      enqueue(...args)
+    }
+    await dispatchCommandAndApply(h.deps, "/history-edit commit 17", [])
+    expect(h.enqueued).toEqual([
+      {
+        text: prompt,
+        commitLines: ["> first", "  second"],
+        submittedAt: undefined,
+        source: "expand",
+      },
+    ])
+    expect(h.emitted).toEqual([{ event: "history.edit.expanded", payload: { prompt, token: 17 } }])
+  })
+
+  it("a rejected rewind has no replacement or acknowledgement", async () => {
+    const h = harness({ kind: "error", message: "stale" })
+    await dispatchCommandAndApply(h.deps, "/history-edit commit 17", [])
+    expect(h.enqueued).toEqual([])
+    expect(h.emitted).toEqual([])
   })
 
   it("the registered /continue command (expand to '') is queued with source 'continue'", async () => {

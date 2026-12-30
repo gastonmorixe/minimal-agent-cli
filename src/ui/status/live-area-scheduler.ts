@@ -1,7 +1,7 @@
 /**
  * Periodic scheduler that drives plugin-contributed live-area slots.
  *
- * Each {@link ResolvedLiveAreaSlot} is invoked once at start (`tick=0`).
+ * Each {@link FooterSlot} is invoked once at start (`tick=0`).
  * Then it runs on the shared frame clock (`../frame-clock.ts`), on a
  * wall-aligned grid of `periodMs = ceil(max(1000, refreshMs) / 1000) * 1000`:
  *
@@ -46,9 +46,9 @@ import type {
   AgentContext,
   LiveAreaHandlerContext,
   PluginLogger,
-  ResolvedLiveAreaSlot,
 } from "@minimal-agent/core/plugin-api/types/plugin"
 import { displayWidth, truncateDisplayWidth } from "@minimal-agent/core/plugin-api/utils/term-width"
+import type { FooterSlot } from "../../plugins-ui/resolve-slot.ts"
 import { getDecorationSuffix, setDecorationSuffix } from "../../terminal-kit/decoration-suffix.ts"
 import { getFooterTails, setFooterTail } from "../../terminal-kit/footer-tail.ts"
 import {
@@ -60,6 +60,21 @@ import {
   OFFSET_MS,
   reportFrameClockError,
 } from "../frame-clock.ts"
+import { SCROLLBACK_SGR_RESET, sanitizeScrollbackText } from "../sanitize-scrollback.ts"
+import { readViewport, type Viewport } from "../viewport.ts"
+import {
+  appendFooterSuffix,
+  type FooterLayout,
+  type FooterPart,
+  fitFooter,
+  parseFooterParts,
+} from "./footer-layout.ts"
+
+type SlotValue = string | readonly FooterPart[] | null
+
+function footerCells(columns: number): number {
+  return Math.max(1, columns - 1)
+}
 
 /**
  * The handler context with the frame time. `nowMs` is optional in the core
@@ -217,12 +232,17 @@ export interface LiveAreaSchedulerDeps {
    * importing `src/`. Omitted in tests that don't exercise the capability.
    */
   hostFor?: (pluginId: string) => PluginHost | undefined
+  /** Enable a host-owned bottom row, even without plugin data. */
+  footerLayout?: FooterLayout
+  /** Read the current output dimensions on each paint. Defaults to the CLI viewport. */
+  readViewport?: () => Viewport
 }
 
 interface SlotState {
-  slot: ResolvedLiveAreaSlot
+  slot: FooterSlot
+  parts: boolean
   tick: number
-  current: string | null
+  current: SlotValue
   inFlight: boolean
   abort: AbortController | null
   /** The grid period on the frame clock. See {@link slotPeriodMs}. */
@@ -232,7 +252,7 @@ interface SlotState {
   /** The frame time of the shown value. An older result is not shown. */
   shownT: number
   /** A result for the frame `T`, held until the commit of `T`. */
-  pending: { T: number; value: string | null } | null
+  pending: { T: number; value: SlotValue } | null
   /** A call came while the slot was in flight. One call runs at the settle. */
   dirty: boolean
   /** The frame whose prefetch an event call made the slot skip. */
@@ -281,23 +301,23 @@ export class LiveAreaScheduler {
   private readonly busDisposers: Array<() => void> = []
   private stopped = false
 
-  constructor(slots: ResolvedLiveAreaSlot[], sink: LiveAreaSink, deps: LiveAreaSchedulerDeps = {}) {
-    // Paint order: ascending `definition.order` (default 0). `sort` is
-    // stable, so equal orders keep plugin load order. This lets ambient
-    // status rows (intercom, quota) pin themselves to the bottom of the
-    // footer while widget panels (jobs, fleet, schedule) stack above.
+  private readonly footerLayout?: FooterLayout
+  private readonly readViewport: () => Viewport
+
+  constructor(slots: FooterSlot[], sink: LiveAreaSink, deps: LiveAreaSchedulerDeps = {}) {
+    this.footerLayout = deps.footerLayout
+    this.readViewport = deps.readViewport ?? readViewport
+    // Sort by paint order, then plugin load order.
     const ordered = slots
-      .map((slot, i) => ({ slot, i }))
+      .map((slot, i) => ({ slot, i, parts: Boolean(deps.footerLayout && slot.invokeFooterParts) }))
       .sort((a, b) => (a.slot.definition.order ?? 0) - (b.slot.definition.order ?? 0) || a.i - b.i)
-      .map((e) => e.slot)
-    this.slots = ordered.map((slot) => ({
+    this.slots = ordered.map(({ slot, parts }) => ({
       slot,
+      parts,
       tick: 0,
-      // Reserve the row from t=0 with the manifest-declared placeholder
-      // (if any) so the editor's live-area height never grows when the
-      // first invoke resolves. See ManifestLiveAreaSlot.placeholder
-      // and the bug-1 analysis in the WT-quota-live-area worktree.
-      current: slot.definition.placeholder ?? null,
+      // The host paints the bottom row immediately. Only legacy slots
+      // need a placeholder to reserve their row before the first result.
+      current: parts ? null : (slot.definition.placeholder ?? null),
       inFlight: false,
       abort: null,
       hadFailure: false,
@@ -450,9 +470,13 @@ export class LiveAreaScheduler {
    */
   private subscribeRefreshOn(): void {
     if (!this.bus) return
+    if (this.footerLayout) {
+      this.busDisposers.push(this.bus.on("terminal.resize", () => this.notifyResize()))
+    }
     for (const s of this.slots) {
       const events = s.slot.definition.refreshOn ?? []
       for (const evt of events) {
+        if (s.parts && evt === "terminal.resize") continue
         const dispose = this.bus.on(evt, () => {
           if (this.stopped) return
           if (s.inFlight) {
@@ -494,10 +518,17 @@ export class LiveAreaScheduler {
     if (this.ownClock) this.clock.stop()
   }
 
-  /** Snapshot of current values, indexed by slot id. Useful for tests. */
+  /** Refit the committed parts without calling their providers. */
+  notifyResize(): void {
+    if (this.footerLayout && !this.stopped) this.repaint()
+  }
+
+  /** Text rows only. Structured slots do not own a text row. */
   snapshot(): Map<string, string | null> {
     const m = new Map<string, string | null>()
-    for (const s of this.slots) m.set(s.slot.definition.id, s.current)
+    for (const s of this.slots) {
+      m.set(s.slot.definition.id, typeof s.current === "string" ? s.current : null)
+    }
     return m
   }
 
@@ -596,7 +627,7 @@ export class LiveAreaScheduler {
    * commit of `T`. A result that is older than the shown value is not shown.
    * `paint: false` when a new call follows at once: its result paints.
    */
-  private accept(s: SlotState, T: number, hold: boolean, value: string | null, paint: boolean) {
+  private accept(s: SlotState, T: number, hold: boolean, value: SlotValue, paint: boolean) {
     if (T >= s.shownT) {
       if (hold && T > s.lastCommitT) {
         if (!s.pending || s.pending.T <= T) s.pending = { T, value }
@@ -663,14 +694,8 @@ export class LiveAreaScheduler {
       // without clobbering each other. Two slots of the same plugin share
       // the key (last writer wins). See internal/terminal-render/footer-tail.
       setFooterTail: (text: string) => setFooterTail(s.slot.pluginId, text),
-      // Cells the slot must leave free: the live-area cols-1 wrap cell
-      // (always >= 1) plus anything the host appends after this line
-      // (decoration suffix + joined tails, gaps included). Width-aware
-      // slots (quota-status's bar ladder) subtract this so they shrink
-      // before the editor ellipsis-truncates the trailing identity.
-      // Computed per fire: a tail appearing mid-session re-renders with
-      // the new budget.
-      footerReservedWidth: this.reservedWidth(),
+      // Reserve the wrap cell and only additions on this slot's rows.
+      footerReservedWidth: this.reservedWidth(s, nowMs),
       // The frame time, epoch ms (a whole second). The handler renders all
       // its time text with it, not with `Date.now()`, so all clocks of the
       // live area show the same second. For a prefetch it is up to 400 ms
@@ -703,7 +728,7 @@ export class LiveAreaScheduler {
     // ourselves so the next tick / event can run.
     const slotLabel = s.slot.pluginId + "/" + s.slot.definition.id
     let settled = false
-    const handle = (next: string | null): void => {
+    const handle = (next: SlotValue): void => {
       if (settled) return
       settled = true
       this.clearT(timeoutHandle)
@@ -725,7 +750,7 @@ export class LiveAreaScheduler {
       // re-introduce the prompt-jump that the placeholder exists to
       // prevent. When no placeholder is configured this collapses to
       // the previous behavior (s.current = null → row disappears).
-      const resolved = next ?? s.slot.definition.placeholder ?? null
+      const resolved = s.parts ? next : (next ?? s.slot.definition.placeholder ?? null)
       // With one more call, the result paints only when its frame is newer
       // than the shown frame. Thus a storm of events (each settle is dirty)
       // still paints each new second, and an equal frame waits for the next
@@ -776,7 +801,9 @@ export class LiveAreaScheduler {
     }, timeoutMs)
 
     Promise.resolve()
-      .then(() => s.slot.invoke(ctx))
+      .then<SlotValue>(() =>
+        s.parts ? s.slot.invokeFooterParts!(ctx).then(parseFooterParts) : s.slot.invoke(ctx),
+      )
       .then(
         (out) => handle(out),
         (err) => {
@@ -793,31 +820,38 @@ export class LiveAreaScheduler {
       )
   }
 
-  /**
-   * Display-width cells the slot must leave free on a single-line footer.
-   * Mirrors {@link flushFooter}'s composition plus the live-area paint
-   * clamp (`cols - 1` in editor-controller / MA-481485):
-   *   - always 1 cell for the wrap-safety budget the host clamps to
-   *   - decoration suffix on the FIRST footer line (gap + width)
-   *   - joined tail block on the LAST (gap + width)
-   *
-   * A one-line status row (quota-status) can be both first AND last, so
-   * both append reservations count against it. Slots subtract this from
-   * terminal cols so bars shrink before the host ellipsis-truncates the
-   * trailing identity (sid/name) — see `footerReservedWidth`.
-   *
-   * Always \>= 1 (the wrap cell). Callers treat it as plain subtraction.
-   */
-  private reservedWidth(): number {
-    // Live-area paint clamps every footer row to cols-1. Count that cell
-    // here so width-aware slots shrink one step sooner instead of painting
-    // a full-cols line that the editor then clips with `…`.
-    let w = 1
+  /** Use the last known composition, including held results due in this frame. */
+  private reservedWidth(slot: SlotState, frame: number): number {
+    if (slot.parts || slot.slot.definition.position === "header") return 1
     const suffix = getDecorationSuffix()
-    if (suffix.length > 0) w += 2 + displayWidth(suffix)
-    const tails = getFooterTails()
-    if (tails.length > 0) w += 2 + displayWidth(tails)
-    return w
+    const tails = this.footerLayout ? "" : getFooterTails()
+    if (!suffix && !tails) return 1
+
+    let first: SlotState | undefined
+    let pinned: SlotState | undefined
+    let last: SlotState | undefined
+    let multiline = false
+    let candidates = 0
+    for (const s of this.slots) {
+      if (s.parts || s.slot.definition.position === "header") continue
+      candidates++
+      const line = s.pending && s.pending.T <= frame ? s.pending.value : s.current
+      if (typeof line !== "string" || !line) continue
+      first ??= s
+      if ((s.slot.definition.order ?? 0) > 0) pinned ??= s
+      last = s
+      if (s === slot) multiline = line.includes("\n")
+    }
+    // On a cold start only a sole footer is an unambiguous carrier.
+    if (!first && candidates === 1 && slot.tick === 1) {
+      first = last = slot
+      if ((slot.slot.definition.order ?? 0) > 0) pinned = slot
+    }
+    const badge = pinned ?? (this.footerLayout ? undefined : first)
+    const a = slot === badge ? displayWidth(suffix) : 0
+    const b = slot === last && tails ? 2 + displayWidth(tails) : 0
+    // The context provides a single width. Distinct rows do not pay twice.
+    return 1 + (multiline ? Math.max(a, b) : a + b)
   }
 
   /** Last value pushed to {@link sink.setDecorationLines}; used for dedup. */
@@ -828,29 +862,43 @@ export class LiveAreaScheduler {
   private repaint(): void {
     const header: string[] = []
     const footer: string[] = []
-    // Row that receives the decoration suffix: the first row of the
-    // bottom-pinned block (slots with `order > 0`, e.g. the intercom
-    // roster). Falls back to row 0 when no slot is pinned.
+    const parts: FooterPart[] = []
     let suffixRow = -1
     for (const s of this.slots) {
       const line = s.current
-      if (line == null || line.length === 0) continue
-      // A slot may return a MULTI-LINE value: one logical widget that paints
-      // several rows (e.g. a sub-agent fleet panel — a header row plus one row
-      // per running worker). Split on "\n" so each row becomes a distinct live
-      // area line the editor counts toward height. A single-line value yields
-      // exactly one element. The slot owns its own row budget (cap rows +
-      // "+N more").
-      const isHeader = (s.slot.definition.position ?? "footer") === "header"
+      if (!line) continue
+      if (typeof line !== "string") {
+        parts.push(...line)
+        continue
+      }
+      // Close styles and remove cursor commands before splitting a widget.
+      const text = this.footerLayout ? sanitizeScrollbackText(line) : line
+      if (!text) continue
+      const isHeader = s.slot.definition.position === "header"
       const target = isHeader ? header : footer
       if (!isHeader && suffixRow < 0 && (s.slot.definition.order ?? 0) > 0) {
         suffixRow = footer.length
       }
-      for (const row of line.split("\n")) target.push(row)
+      for (const row of text.split("\n")) target.push(row)
     }
 
     this.flushHeader(header)
-    this.flushFooter(footer, suffixRow < 0 ? 0 : suffixRow)
+    if (this.footerLayout) {
+      const cells = footerCells(this.readViewport().columns ?? 80)
+      const row = fitFooter(this.footerLayout, parts, cells, getFooterTails())
+      const suffix = getDecorationSuffix()
+      if (suffixRow >= 0) {
+        footer[suffixRow] = appendFooterSuffix(footer[suffixRow]!, suffix, cells)
+      }
+      if (row) {
+        // A preceding widget may lose its closing reset during clipping.
+        const text = suffixRow < 0 ? appendFooterSuffix(row, suffix, cells) : row
+        footer.push(SCROLLBACK_SGR_RESET + text)
+      }
+      this.pushFooter(footer)
+    } else {
+      this.flushFooter(footer, Math.max(0, suffixRow))
+    }
   }
 
   private flushHeader(header: string[]): void {
@@ -887,13 +935,11 @@ export class LiveAreaScheduler {
     const tails = getFooterTails()
     if (tails && modified.length > 0) {
       const last = modified.length - 1
-      const envCols = Number(process.env.COLUMNS)
-      const stdoutCols = typeof process.stdout?.columns === "number" ? process.stdout.columns : NaN
-      const cols = Number.isFinite(envCols) && envCols > 0 ? envCols : stdoutCols
-      if (!Number.isFinite(cols) || cols <= 0) {
+      const { columns } = this.readViewport()
+      if (columns === undefined) {
         modified[last] = `${modified[last]!}  ${tails}`
       } else {
-        const budget = cols > 1 ? cols - 1 : cols
+        const budget = footerCells(columns)
         const base = modified[last]!
         const baseW = displayWidth(base)
         const tailsW = displayWidth(tails)
@@ -908,6 +954,10 @@ export class LiveAreaScheduler {
         }
       }
     }
+    this.pushFooter(modified)
+  }
+
+  private pushFooter(modified: string[]): void {
     if (
       modified.length === this.lastFooter.length &&
       modified.every((l, i) => l === this.lastFooter[i])

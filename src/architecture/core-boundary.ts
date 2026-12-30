@@ -30,10 +30,15 @@ export interface CoreBoundaryViolation {
   readonly file: string
   readonly line: number
   readonly column: number
-  readonly rule: "computed-loader" | "core-source-import" | "legacy-transport-contract"
+  readonly rule:
+    | "computed-loader"
+    | "core-source-import"
+    | "legacy-transport-contract"
+    | "core-cursor-helper"
   readonly detail: string
 }
 
+const CORE_CURSOR_HELPERS = new Set(["wrapRows", "cursorRowOffset", "cursorVisualCol"])
 const LEGACY_CONTRACTS = new Set<string>(LEGACY_CORE_TRANSPORT_CONTRACTS)
 
 function isCorePackagePath(specifier: string): boolean {
@@ -144,6 +149,9 @@ function inspectSourceFile(sourceFile: SourceFile): CoreBoundaryViolation[] {
             )
           }
           for (const name of [...importedNames(node), ...requiredNames(node)]) {
+            if (CORE_CURSOR_HELPERS.has(name)) {
+              report(node, "core-cursor-helper", `import ${name} from the CLI terminal kit`)
+            }
             if (LEGACY_CONTRACTS.has(name)) {
               report(node, "legacy-transport-contract", `forbidden legacy contract: ${name}`)
             }

@@ -24,10 +24,12 @@ import {
   initialState as initialFsmState,
   type QuitReason,
 } from "./bus/abort-quit-fsm.ts"
+import { isExitCommand } from "./commands/exit.ts"
 import { BufferStyleLayers } from "./editor/buffer-style-layers.ts"
 import { FooterLayers } from "./editor/footer-layers.ts"
 import { EditorKeyDispatcher, type KeyDispatchHost } from "./editor/key-dispatch.ts"
 import { LiveBatch, statusBand, statusRowsEqual } from "./editor/live-batch.ts"
+import { editorLayout } from "./editor/live-layout.ts"
 import { exitOnSignal } from "./editor/signal-exit.ts"
 import {
   BUFFER_STYLE_SOURCE_DEFAULT,
@@ -61,6 +63,7 @@ import { type InputCaptureStack, inputCaptureStack } from "./input/input-capture
 import { asyncImageHook, interceptorHook, PasteHookRegistry } from "./paste/paste-hooks.ts"
 import { formatArmedFooter } from "./ui/chrome/armed-footer.ts"
 import { computeCursorVisualPos, EditorRenderer } from "./ui/editor/renderer.ts"
+import type { PickerView } from "./ui/picker-view.ts"
 import { c } from "./ui/style/ansi.ts"
 
 // Public surface lives in `src/editor/types.ts` and is re-exported here
@@ -126,7 +129,18 @@ export class EditorController extends EventEmitter {
   private readonly renderer: EditorRenderer
   private readonly compositor: CompositorLike
   private readonly stdin: NodeJS.ReadStream
-  private readonly output: Pick<NodeJS.WriteStream, "write">
+  private readonly output: Pick<NodeJS.WriteStream, "write"> & { columns?: number; rows?: number }
+  private suppressCompletions = false
+
+  /** Mark the active prompt's hook events so completions leave its draft alone. */
+  setCompletionSuppressed(suppressed: boolean): void {
+    this.suppressCompletions = suppressed
+  }
+
+  /** Update the current picker's model without taking ownership of the prompt. */
+  setPickerView(view: PickerView | null): void {
+    this.footerLayers.setPicker(view)
+  }
   private readonly maxLiveHeight: () => number
   private viewportTop = 0
   /**
@@ -258,7 +272,9 @@ export class EditorController extends EventEmitter {
    * `editor.buffer.changed` plugin channel is not — overlays like the
    * slash menu need per-edit precision.
    */
-  private lastEmittedBufferText: string | null = null
+  // The initial blank prompt is not an edit. A deferred empty event can
+  // otherwise close a completion opened by the first key.
+  private lastEmittedBufferText = ""
   private inputSeq = 0
   private readonly inputDebounceMs: number
   private onDataBound = (chunk: string | Buffer): void => {
@@ -316,24 +332,9 @@ export class EditorController extends EventEmitter {
       escapeHatch: this.escapeHatch,
       captureStack: this.inputCaptureStack,
       fsmKind: () => this.fsmState.kind,
-      feedFsm: (input) => {
-        this.feedFsm(input)
-      },
+      feedFsm: (input) => this.feedFsm(input),
       now: () => this.nowFn(),
-      forceQuitEscapeHatch: () => {
-        this.stopArmedTimers()
-        this.clearFooterLayer(FOOTER_LAYER_ARMED)
-        this.fsmState = { kind: "quitting", reason: "escape-hatch" }
-        this.emit("quit", "escape-hatch" as QuitReason)
-        this.emit("cancel", "escape-hatch" as QuitReason)
-        // Hard guarantee: rapid double-Ctrl+C ALWAYS quits.
-        // Cooperative cancellation (emit → REPL loop → cancelled check)
-        // can't break out of a hung transport (the inner gen.next() await
-        // never resolves). process.exit() tears through the event loop;
-        // the existing process.on("exit") handler in installCleanupHooksOnce
-        // still restores terminal settings first.
-        setImmediate(() => this.exitFn(0))
-      },
+      forceQuitEscapeHatch: () => this.applyEffects([{ kind: "quit", reason: "escape-hatch" }]),
       dispatchKeyHook: (key) => this.dispatchKeyHook(key),
       tryQueueNav: (key) => this.tryQueueNav(key),
       isOverlayOwned: () => this.overlayOwner !== null,
@@ -357,18 +358,14 @@ export class EditorController extends EventEmitter {
       setPasteStatus: (line) => this.footerLayers.setQuiet("paste-status", line ? [line] : [], 40),
       moveUpVisual: () => this.verticalNav.moveUp(),
       moveDownVisual: () => this.verticalNav.moveDown(),
-      toggleShowHidden: () => {
-        this.setShowHidden(!this.renderer.showsHidden)
-      },
-      submit: () => {
-        this.submit()
-      },
-      repaint: () => {
-        this.repaint()
-      },
+      toggleShowHidden: () => this.setShowHidden(!this.renderer.showsHidden),
+      submit: () => this.submit(),
+      repaint: () => this.repaint(),
       isStarted: () => this.started,
     }
   }
+
+  private navigatedDraft?: string
 
   /**
    * Build the `editor.key` payload, fire the broadcast-sync emit, and
@@ -384,8 +381,23 @@ export class EditorController extends EventEmitter {
    * @internal
    */
   private dispatchKeyHook(key: string): boolean {
+    if (key === "Enter") {
+      const pending = this.resizeDebounceTimer !== null
+      const modal = this.isOverlayOwned()
+      if (this.footerLayers.blocksEnter(this.output, modal, pending)) return true
+      // The slash menu turns Enter into a plugin event. Confirm only here, before that event.
+      // Picker paints are async. Ignore stale rows unless the user navigated this exact draft.
+      const text = this.buf.toString()
+      const selected = this.navigatedDraft === text ? this.footerLayers.selectedId : undefined
+      if (!modal && !this.suppressCompletions && isExitCommand(text, selected)) {
+        this.buf.clear()
+        this.applyEffects([{ kind: "abort-turn" }])
+        this.finishQuit("confirmed")
+        return true
+      }
+    }
     if (!this.hooks) return false
-    const cols = (this.output as { columns?: number }).columns
+    const cols = this.output.columns
     const line = this.buf.lines[this.buf.row] ?? ""
     const promptW = this.renderer.promptDisplayWidthForRow(this.buf.row)
     let visualRow = 0
@@ -398,6 +410,7 @@ export class EditorController extends EventEmitter {
     }
     const payload: EditorKeyPayload = {
       key,
+      ...(this.suppressCompletions && { suppressCompletions: true as const }),
       buffer: this.buf.toString(),
       cursor: {
         row: this.buf.row,
@@ -418,6 +431,9 @@ export class EditorController extends EventEmitter {
         `[editor-controller] editor.key emit threw: ${e instanceof Error ? e.message : String(e)}\n`,
       )
       return false
+    }
+    if (payload.result.halt && (key === "ArrowDown" || key === "ArrowUp")) {
+      this.navigatedDraft = payload.buffer
     }
     if (payload.result.buffer !== undefined) {
       this.setBuffer(payload.result.buffer)
@@ -491,28 +507,21 @@ export class EditorController extends EventEmitter {
           this.clearFooterLayer(FOOTER_LAYER_ARMED)
           break
         }
-        case "quit": {
-          this.stopArmedTimers()
-          // Same single-layer scope as `hide-armed`. The editor is
-          // about to tear down and the host prints the goodbye banner;
-          // clearing base content here would just be busywork.
-          this.clearFooterLayer(FOOTER_LAYER_ARMED)
-          // Emit AFTER footer cleanup so the REPL teardown path sees a
-          // clean editor state.
-          this.emit("quit", e.reason)
-          // For back-compat with consumers (the REPL exit loop) that
-          // listen on the legacy "cancel" event.
-          this.emit("cancel", e.reason)
-          // Hard guarantee: confirmed Ctrl+C×2 ALWAYS quits.
-          // Same rationale as forceQuitEscapeHatch above: cooperative
-          // cancellation can't break a hung transport. process.exit()
-          // tears through the event loop; the existing process.on("exit")
-          // handler in installCleanupHooksOnce still restores the terminal.
+        case "quit":
+          this.finishQuit(e.reason)
+          // Only Ctrl+C has a hard exit guarantee for a hung transport.
           setImmediate(() => this.exitFn(0))
           break
-        }
       }
     }
+  }
+
+  private finishQuit(reason: QuitReason): void {
+    this.fsmState = { kind: "quitting", reason }
+    this.stopArmedTimers()
+    this.clearFooterLayer(FOOTER_LAYER_ARMED)
+    this.emit("quit", reason)
+    this.emit("cancel", reason)
   }
 
   private startArmedTimers(expiresAt: number): void {
@@ -637,8 +646,10 @@ export class EditorController extends EventEmitter {
     const text = this.buf.toString()
     if (text === this.lastEmittedBufferText) return
     this.lastEmittedBufferText = text
+    this.navigatedDraft = undefined
     try {
       this.hooks.emitAsync("editor.buffer.changed", {
+        ...(this.suppressCompletions && { suppressCompletions: true }),
         text,
         cursor: { row: this.buf.row, col: this.buf.col },
       })
@@ -1032,14 +1043,7 @@ export class EditorController extends EventEmitter {
    */
   openOverlay(owner: string): void {
     if (this.overlayOwner === owner) return
-    this.overlayOwner = owner
-    // Drop whatever the user typed to trigger the command (`/config`). The
-    // overlay owns the screen now; the prompt is hidden, so leaving stale
-    // bytes in `buf` would only resurface on close.
-    this.buf.clear()
-    this.clearAllBufferStyleLayers()
-    this.viewportTop = 0
-    if (this.started) this.repaint()
+    this.changeOverlay(owner)
   }
 
   /**
@@ -1050,7 +1054,12 @@ export class EditorController extends EventEmitter {
    */
   closeOverlay(owner: string): void {
     if (this.overlayOwner === null || this.overlayOwner !== owner) return
-    this.overlayOwner = null
+    this.changeOverlay(null)
+  }
+
+  private changeOverlay(owner: string | null): void {
+    this.overlayOwner = owner
+    this.footerLayers.setPicker(null, true)
     this.buf.clear()
     this.clearAllBufferStyleLayers()
     this.viewportTop = 0
@@ -1281,7 +1290,7 @@ export class EditorController extends EventEmitter {
    * @internal Exposed for unit-test stability assertions.
    */
   composeFooter(): string[] {
-    return this.footerLayers.compose()
+    return this.footerLayers.compose(this.output, this.isOverlayOwned()).lines
   }
 
   // ----------------------------- internals -----------------------------
@@ -1372,25 +1381,13 @@ export class EditorController extends EventEmitter {
     // can disagree under PTY wrappers (asciinema / script(1)) and stack
     // ghost frames into scrollback on every repaint of a large paste.
     if (typeof cols === "number" && cols > 0) this.compositor.setDrawColumns?.(cols)
-    const decorationRows = this.decorationLines.length
-    // Do not reserve the status band at cold idle. Once a status has
-    // appeared, keep the band as blank rows when idle so status clear does
-    // not move the prompt.
-    const statusFilled = this.statusLines != null && this.statusLines.some((row) => row.length > 0)
-    const statusReserved = statusFilled || this.statusRowReserved
-    // Rows of the status band: the tool tree has many, other statuses one.
-    const statusBandRows = statusReserved ? Math.max(1, this.statusLines?.length ?? 0) : 0
-    // One blank row between the status band and the editor keeps busy
-    // state readable without moving the prompt again at end of turn.
-    const statusGapRows = statusReserved ? 1 : 0
-    const statusRows = statusBandRows + decorationRows
-    // A blank row between editor content and the footer when both are
-    // present, so footer lines (quota, ambient status, etc.) don't visually
-    // butt against the prompt's `❯ ` row.
-    // Compose ONCE per repaint and thread the result through height
-    // math (above) and layout assembly (below). The layer stack is
-    // the source of truth; we never read a stale field.
-    const composedFooterRaw = this.composeFooter()
+    // After the first status, keep the band reserved so the prompt stays still.
+    const statusReserved = this.statusRowReserved
+    const footer = this.footerLayers.compose(
+      this.output,
+      this.isOverlayOwned(),
+      this.suppressCompletions,
+    )
     // Live-area invariant (compositor drawLiveSeq / MA-481485): every painted
     // row must stay ≤ cols cells so logical row count == physical row count.
     // Status already clamps; footer (diagnostic ⚠ lines with long JSON) and
@@ -1408,34 +1405,22 @@ export class EditorController extends EventEmitter {
         ? line
         : truncateDisplayWidth(line, liveLineBudget)
     }
-    const composedFooter = composedFooterRaw.map(clampLiveLine)
+    const composedFooter = footer.lines.map(clampLiveLine)
     const decorationClamped = this.decorationLines.map(clampLiveLine)
-    const footerSpacerRows = composedFooter.length > 0 ? 1 : 0
-    const footerRows = composedFooter.length + footerSpacerRows
-    const cap = Math.max(1, this.maxLiveHeight())
-    const editorBudget = Math.max(1, cap - statusRows - statusGapRows - footerRows)
+    const footerRows = composedFooter.length + Number(composedFooter.length > 0)
+    const statusRows = statusReserved ? Math.max(1, this.statusLines?.length ?? 0) + 1 : 0
+    const cap = this.maxLiveHeight() - decorationClamped.length - statusRows
+    const editorBudget = Math.max(1, cap - footerRows)
 
-    // Modal-owned short-circuit: a command overlay (/config, /usage) owns the
-    // input line. Render ONLY the status band, decoration, and the overlay's
-    // footer paint — NO prompt row, NO editor content, NO cursor in a phantom
-    // prompt. The overlay's own UI lives entirely in `composedFooter` (it
-    // emitted it via `editor.footer.set`). Park the cursor at the top-left so
-    // the terminal doesn't blink it inside the hidden prompt.
+    // The modal owns the screen. Only spare rows can show tools or decorations.
     if (this.overlayOwner !== null) {
-      const rawStatusOwned = this.statusLines ?? [""]
-      // Budget cols-1 (when cols>1) as belt-and-suspenders against
-      // DECAWM wrap-pending after a full-width status cell. Typical
-      // terminals clear pending wrap on the EL that drawLiveSeq emits
-      // next, so this is defensive rather than the sole load-bearing
-      // fix (MA-481485). Primary fix is repaint suppression while
-      // resizeDebounceTimer is armed, plus compositor stream hold.
-      const ownedHead: string[] = statusReserved ? statusBand(rawStatusOwned, clampLiveLine) : []
-      const ownedGap: string[] = statusGapRows > 0 ? Array(statusGapRows).fill("") : []
-      const ownedFooter = composedFooter.length > 0 ? [...composedFooter] : []
-      const ownedLines = [...ownedHead, ...decorationClamped, ...ownedGap, ...ownedFooter]
-      const ownedTarget = ownedLines.length
-      if (ownedTarget !== this.compositor.liveHeight) {
-        this.compositor.setLiveHeight(Math.max(1, ownedTarget))
+      const head = statusReserved ? statusBand(this.statusLines ?? [""], clampLiveLine) : []
+      head.push(...decorationClamped)
+      if (statusReserved) head.push("")
+      const spare = Math.max(0, footer.budget - composedFooter.length)
+      const ownedLines = [...head.slice(0, spare), ...composedFooter]
+      if (ownedLines.length !== this.compositor.liveHeight) {
+        this.compositor.setLiveHeight(Math.max(1, ownedLines.length))
       }
       this.compositor.setLiveArea(ownedLines, { row: 0, col: 0 })
       return
@@ -1461,46 +1446,22 @@ export class EditorController extends EventEmitter {
         const next = this.measureWindowPhysicalRows(vTop, windowEnd + 1, cols)
         if (next > budget) break
         windowEnd += 1
-        physicalRows = next
       }
       // Try to extend upward too if there's room.
       while (vTop > 0) {
         const next = this.measureWindowPhysicalRows(vTop - 1, windowEnd, cols)
         if (next > budget) break
         vTop -= 1
-        physicalRows = next
       }
-      return { vTop, windowEnd, physicalRows }
+      return { vTop, windowEnd }
     }
 
-    // Pass 1: compute window with full editor budget (no indicator reservation).
-    let { vTop, windowEnd, physicalRows } = computeWindow(editorBudget, this.viewportTop)
-
-    // When the viewport is scrolled AND we have room (editorBudget ≥ 2), reserve
-    // a separate indicator row above the content rows.  This prevents the cursor
-    // from ever landing on the "↑ N more lines" line: redo the window calculation
-    // with a budget reduced by 1 so the cursor always maps to a content row.
-    // With editorBudget=1 there is no room for both indicator and content, so we
-    // fall back to the replacing behaviour (indicator overwrites the single row).
-    const needSeparateIndicator = vTop > 0 && editorBudget >= 2
-    if (needSeparateIndicator) {
-      const r = computeWindow(editorBudget - 1, this.viewportTop)
-      vTop = r.vTop
-      windowEnd = r.windowEnd
-      physicalRows = r.physicalRows
-    }
-
+    // An indicator needs its own row. Never replace the active input with it.
+    const full = computeWindow(editorBudget, this.viewportTop)
+    const { vTop, windowEnd } =
+      full.vTop > 0 && editorBudget >= 2 ? computeWindow(editorBudget - 1, this.viewportTop) : full
     this.viewportTop = vTop
-
     const editorWindow = Math.max(1, windowEnd - vTop)
-    // Re-check after pass 2 (in the unlikely case pass 2 brought vTop back to
-    // 0, no indicator is needed and we reclaim the reserved row).
-    const actualNeedSeparate = needSeparateIndicator && vTop > 0
-    const target =
-      physicalRows + statusRows + statusGapRows + footerRows + (actualNeedSeparate ? 1 : 0)
-    if (target !== this.compositor.liveHeight) {
-      this.compositor.setLiveHeight(target)
-    }
 
     const { lines, cursor } = this.renderer.render(this.buf, {
       firstRow: vTop,
@@ -1522,7 +1483,7 @@ export class EditorController extends EventEmitter {
     // `this.output.columns` on every repaint, so SIGWINCH → `notifyResize()`
     // → `repaint()` recomputes the dash run to fit the new width.
     let indicatorLine: string | null = null
-    if (vTop > 0) {
+    if (vTop > 0 && editorBudget >= 2) {
       const w = cols ?? 0
       const n = vTop
       const label = `^ ${n} more line${n === 1 ? "" : "s"}`
@@ -1547,47 +1508,24 @@ export class EditorController extends EventEmitter {
       }
     }
 
-    // See overlay path / clampLiveLine above: defensive cols-1 budget (MA-481485).
-    const statusBandLines = statusBand(this.statusLines ?? [""], clampLiveLine)
-
-    let finalLines: string[]
-    let finalCursor: { row: number; col: number }
-
-    // Layout (top → bottom):
-    //   [...statusLines]          ← 0 rows, 1 row, or the tool tree rows
-    //   [...decorationLines]      ← 0..N rows (queue display, etc.)
-    //   ["", ""]                  ← 0 or 2 rows (blank gap, only when status filled)
-    //   [indicatorLine?]          ← 0..1 row (scroll indicator, if needed)
-    //   [...lines]                ← editor content
-    //   [footerSpacer = ""]       ← 0 or 1 row (only when footer is present)
-    //   [...composedFooter]       ← 0..N rows (highest-priority non-empty layer
-    //                               wins composition: quota/diagnostic at
-    //                               priority 0, armed-quit at priority 100,
-    //                               etc. See `setFooterLayer` and
-    //                               `composeFooter` for the contract.)
-    // Cursor offset = (statusRows = statusFilled?1:0 + decorationRows)
-    //               + statusGapRows + indicatorOffset.
-    const decoration = decorationClamped
-    const head: string[] = statusReserved ? statusBandLines : []
-    const gap: string[] = statusGapRows > 0 ? Array(statusGapRows).fill("") : []
-    const footerWithSpacer = composedFooter.length > 0 ? ["", ...composedFooter] : []
-    const baseOffset = statusRows + statusGapRows
-    if (actualNeedSeparate && indicatorLine) {
-      // Separate indicator row above content.
-      finalLines = [...head, ...decoration, ...gap, indicatorLine, ...lines, ...footerWithSpacer]
-      finalCursor = { row: cursor.row + baseOffset + 1, col: cursor.col }
-    } else if (indicatorLine && lines.length > 0) {
-      // Fallback for editorBudget=1: indicator replaces the single content row.
-      lines[0] = indicatorLine
-      finalLines = [...head, ...decoration, ...gap, ...lines, ...footerWithSpacer]
-      finalCursor = { row: cursor.row + baseOffset, col: cursor.col }
-    } else {
-      // No indicator (viewport at top).
-      finalLines = [...head, ...decoration, ...gap, ...lines, ...footerWithSpacer]
-      finalCursor = { row: cursor.row + baseOffset, col: cursor.col }
+    const status = statusReserved ? statusBand(this.statusLines ?? [""], clampLiveLine) : []
+    const frame = editorLayout({
+      head: [...status, ...decorationClamped],
+      statusGap: statusReserved,
+      indicator: indicatorLine,
+      lines,
+      cursor,
+      footer: composedFooter,
+      defaultFooter: this.footerLayers.isDefault,
+      pinnedFooter: footer.pinned,
+      rows: footer.rows,
+      columns: cols,
+      hasInputBeforeCursor: this.buf.col > 0,
+    })
+    if (frame.lines.length !== this.compositor.liveHeight) {
+      this.compositor.setLiveHeight(frame.lines.length)
     }
-
-    this.compositor.setLiveArea(finalLines, finalCursor)
+    this.compositor.setLiveArea(frame.lines, frame.cursor)
   }
 
   private measureWindowPhysicalRows(

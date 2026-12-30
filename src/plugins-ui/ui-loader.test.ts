@@ -12,7 +12,21 @@ import { join } from "node:path"
 import { PluginLoader } from "@minimal-agent/core/host-kit/plugin-loader"
 import type { LiveAreaHandlerContext } from "@minimal-agent/core/plugin-api/types/plugin"
 
-import { loadPluginUi } from "./ui-loader.ts"
+import { loadPluginUi, terminalUiCapability } from "./ui-loader.ts"
+
+it("keeps the setup reader and legacy columns live across resizes", () => {
+  let size: { columns?: number; rows?: number } = {}
+  const tui = terminalUiCapability(() => size)
+  const read = tui.readViewport
+  expect(read()).toEqual({})
+  expect(tui.columns).toBe(80)
+  size = { columns: 53, rows: 17 }
+  expect(read()).toEqual(size)
+  expect(tui.columns).toBe(53)
+  size = { columns: 102, rows: 24 }
+  expect(read()).toEqual(size)
+  expect(tui.columns).toBe(102)
+})
 
 /** A handler body that reports whether its ctx has `tui`. */
 const TOOL_BODY = `export default async (ctx) => ({
@@ -112,6 +126,91 @@ describe("loadPluginUi (S35)", () => {
     const out = await slot.invoke(slotCtx(dir))
     expect(JSON.parse(out ?? "{}")).toEqual({ hasTui: true, capability: "ui.terminal" })
     expect(logs).toEqual([])
+  })
+
+  it("grants tui to footer parts without changing legacy invocation", async () => {
+    const dir = writePlugin("parts", {
+      headless: { tools: [TOOL_ENTRY] },
+      ui: {
+        liveAreaSlots: [
+          SLOT_ENTRY,
+          { ...SLOT_ENTRY, id: "top", position: "header" },
+          { id: "child", handler: { type: "subprocess", command: ["slot.ts"] } },
+          { id: "bad", handler: { type: "module", path: "./bad.ts" } },
+          { id: "missing", handler: { type: "module", path: "./missing.ts" } },
+        ],
+      },
+    })
+    writeFileSync(
+      join(dir, "slot.ts"),
+      `let calls = 0
+       export default async ctx => ctx.tui.capability + ++calls
+       export async function footerPartsV1(ctx) {
+         if (ctx.tick) throw new Error("parts failed")
+         return [{ text: ctx.tui.capability }]
+       }`,
+    )
+    writeFileSync(join(dir, "bad.ts"), `${SLOT_BODY}\nexport const footerPartsV1 = true`)
+    writeFileSync(join(dir, "missing.ts"), "export async function footerPartsV1() { return [] }")
+    const { ui, logs } = await boot()
+    expect(ui.slotIds).toEqual(["probe_slot", "top", "child", "bad"])
+    expect(logs.some((line) => line.includes("no default export function"))).toBe(true)
+    const [footer, ...others] = ui.liveAreaSlots
+    for (const other of others) expect(other).not.toHaveProperty("invokeFooterParts")
+    if (!footer?.invokeFooterParts) throw new Error("missing footer parts")
+    const ctx = slotCtx(dir)
+    expect(await footer.invokeFooterParts(ctx)).toEqual([{ text: "ui.terminal" }])
+    await expect(footer.invokeFooterParts({ ...ctx, tick: 1 })).rejects.toThrow("parts failed")
+    expect(await footer.invoke(ctx)).toBe("ui.terminal1")
+  })
+
+  it("imports embedded footer parts only when the UI runs", async () => {
+    const { clearEmbeddedPlugins, embeddedPluginPackages, registerEmbeddedPlugins } = await import(
+      "@minimal-agent/core/host-kit/embedded-plugins"
+    )
+    let imports = 0
+    const manifest = JSON.stringify({ ui: { liveAreaSlots: [SLOT_ENTRY] } })
+    registerEmbeddedPlugins(
+      {
+        buildId: "parts",
+        packages: {
+          "ma-parts-plugin": {
+            texts: { "manifest.json": manifest },
+            files: {},
+            modules: {
+              "slot.ts": async () => {
+                imports++
+                return {
+                  default: async () => "legacy",
+                  footerPartsV1: async (ctx: LiveAreaHandlerContext) => [ctx.tui?.capability],
+                }
+              },
+            },
+          },
+        },
+      },
+      { cacheRoot: join(root, "cache") },
+    )
+    try {
+      const [pkg] = embeddedPluginPackages()
+      if (!pkg) throw new Error("missing embedded package")
+      const logs: string[] = []
+      const options = {
+        packages: [{ id: "parts", packageDir: pkg.dir }],
+        logger: (msg: string) => logs.push(msg),
+      }
+      const discovery = await loadPluginUi({ ...options, importModules: false })
+      expect(discovery).toEqual({ slotIds: [SLOT_ENTRY.id], liveAreaSlots: [] })
+      expect(imports).toBe(0)
+      const ui = await loadPluginUi(options)
+      expect(logs).toEqual([])
+      expect(imports).toBe(1)
+      expect(await ui.liveAreaSlots[0]?.invokeFooterParts?.(slotCtx(pkg.dir))).toEqual([
+        "ui.terminal",
+      ])
+    } finally {
+      clearEmbeddedPlugins()
+    }
   })
 
   it("loads no ui part for a flat manifest (S41)", async () => {

@@ -12,6 +12,7 @@ import { defaultDiscoverTargets, defaultResolveTargetAuth } from "../startup/hos
 
 import { registerCompactHostCommand } from "./compact.ts"
 import { registerContinueHostCommand } from "./continue.ts"
+import { exitHostCommand } from "./exit.ts"
 import { registerTargetHostCommands, type TargetCore } from "./target-commands.ts"
 
 /** The agent surface the host commands need. */
@@ -25,6 +26,8 @@ export function registerHostCommands(
 ): void {
   registerCompactHostCommand(loader, agent)
   registerContinueHostCommand(loader, agent)
+  loader.registerHostCommand(exitHostCommand("exit"))
+  loader.registerHostCommand(exitHostCommand("quit"))
   registerTargetHostCommands(loader, {
     core: () => agent.agentCore(),
     discover: defaultDiscoverTargets,

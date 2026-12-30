@@ -23,15 +23,15 @@ import { pluginPackageFor } from "@minimal-agent/core/host-kit/embedded-plugins"
 
 import type {
   LiveAreaHandlerContext,
-  ResolvedLiveAreaSlot,
   TerminalUiCapability,
   UiSetupHandler,
 } from "@minimal-agent/core/plugin-api/types/plugin"
 import { TERMINAL_KIT } from "../terminal-kit/kit.ts"
 import { paletteEnvJson } from "../terminal-kit/palette.ts"
+import { readViewport, type Viewport } from "../ui/viewport.ts"
 
 import { type CliUiHost, cliUiExtensions } from "./cli-ui-extensions.ts"
-import { importPackageModule, resolveLiveAreaSlot } from "./resolve-slot.ts"
+import { type FooterSlot, importPackageModule, resolveLiveAreaSlot } from "./resolve-slot.ts"
 import { isObject, parseLiveAreaSlot, parseUiSetup, UiManifestError } from "./ui-manifest.ts"
 
 /**
@@ -71,16 +71,21 @@ export interface LoadPluginUiOptions extends CliUiHost {
 /** The loaded UI part of every plugin. */
 export interface PluginUi {
   /** Live-area slots, in plugin load order, then manifest order. Empty with no import. */
-  readonly liveAreaSlots: readonly ResolvedLiveAreaSlot[]
+  readonly liveAreaSlots: readonly FooterSlot[]
   /** The ids of the valid live-area slots. With no import, the declared ids. */
   readonly slotIds: readonly string[]
 }
 
-/** The `ui.terminal` capability: the live terminal width and the host palette. */
-export function terminalUiCapability(): TerminalUiCapability {
+/** The CLI adds a live reader. Older plugins can still read `columns` after setup. */
+export function terminalUiCapability(
+  read: () => Viewport = readViewport,
+): TerminalUiCapability & { readonly readViewport: () => Viewport } {
   return {
     capability: "ui.terminal",
-    columns: process.stdout.columns ?? 80,
+    readViewport: () => read(),
+    get columns() {
+      return read().columns ?? 80
+    },
     paletteJson: paletteEnvJson(),
     kit: TERMINAL_KIT,
   }
@@ -151,12 +156,13 @@ async function runUiSetup(
 }
 
 /** Wrap a slot so every call gets `ctx.tui` (the `ui.terminal` grant). */
-function grantTui(
-  slot: ResolvedLiveAreaSlot,
-  tui: () => TerminalUiCapability,
-): ResolvedLiveAreaSlot {
+function grantTui(slot: FooterSlot, tui: () => TerminalUiCapability): FooterSlot {
+  const parts = slot.invokeFooterParts
   return {
     ...slot,
+    ...(parts
+      ? { invokeFooterParts: (ctx: LiveAreaHandlerContext) => parts({ ...ctx, tui: tui() }) }
+      : {}),
     invoke: (ctx: LiveAreaHandlerContext) => slot.invoke({ ...ctx, tui: tui() }),
   }
 }
@@ -167,7 +173,7 @@ function grantTui(
  */
 export async function loadPluginUi(opts: LoadPluginUiOptions): Promise<PluginUi> {
   const tui = opts.tui ?? terminalUiCapability
-  const liveAreaSlots: ResolvedLiveAreaSlot[] = []
+  const liveAreaSlots: FooterSlot[] = []
   const slotIds: string[] = []
   for (const pkg of opts.packages) {
     const manifestPath = join(pkg.packageDir, "manifest.json")

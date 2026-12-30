@@ -344,6 +344,8 @@ export interface EditorKeyResult {
 export interface EditorKeyPayload {
   /** Canonical key name. Currently emitted: "ArrowUp", "ArrowDown", "Ctrl+R". */
   key: string
+  /** The active prompt owns its keys and text. Skip completion handlers. */
+  suppressCompletions?: true
   /** Current full buffer text (with `\n` line separators). */
   buffer: string
   /** Logical cursor position + wrap-aware visual context. */

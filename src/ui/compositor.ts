@@ -30,8 +30,9 @@
  * @module ui/compositor
  */
 
-import { cursorVisualCol, displayWidth } from "@minimal-agent/core/plugin-api/utils/term-width"
+import { displayWidth } from "@minimal-agent/core/plugin-api/utils/term-width"
 
+import { cursorVisualCol } from "../terminal-kit/cursor.ts"
 import { fitLiveAreaToRows, liveAreaRowBudget } from "./live-area-fit.ts"
 import { AnsiStreamBuffer } from "./terminal/ansi-stream.ts"
 
@@ -872,8 +873,8 @@ export class Compositor {
    * Cursor's physical-row offset from the top of the previously-drawn
    * live area, given the effective cols RIGHT NOW.
    *
-   * Mirrors {@link EditorRenderer}'s wrap math (and {@link wrapRows}
-   * in `term-width.ts`) so we agree with the renderer that produced
+   * Mirrors {@link EditorRenderer}'s wrap math (and `wrapRows`
+   * in `terminal-kit/cursor.ts`) so we agree with the renderer that produced
    * the cells in the first place. Used by {@link eraseLiveSeq} to
    * walk the cursor up to the actual top of the on-screen live area,
    * even when the terminal has reflowed previously-drawn cells under

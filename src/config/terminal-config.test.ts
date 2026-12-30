@@ -118,6 +118,20 @@ describe("loadTerminalConfig", () => {
     }
   })
 
+  it("keeps statusBar order, omissions and the exact script command", () => {
+    write({ statusBar: { segments: ["model", null, "quota"], script: "paint --wide" } })
+    expect(loadCliUserConfig()).toEqual({
+      statusBar: { segments: ["model", "quota"], script: "paint --wide" },
+    })
+  })
+
+  it("drops malformed or empty statusBar settings", () => {
+    for (const statusBar of [null, [], { segments: [42], script: "" }, { segments: "sid" }]) {
+      write({ statusBar })
+      expect(loadTerminalConfig()).toEqual({})
+    }
+  })
+
   it("core loadUserConfig no longer returns any terminal key (the split)", () => {
     write({
       model: "m",

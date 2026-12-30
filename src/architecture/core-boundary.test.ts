@@ -115,6 +115,17 @@ describe("CLI core architecture boundary", () => {
     expect(result).toEqual({ exitCode: 0, output: "" })
   })
 
+  test("rejects core cursor helpers but allows cell measurements", async () => {
+    const result = await inspect(`
+      import { wrapRows as rows, displayWidth } from "@minimal-agent/core/plugin-api/utils/term-width"
+      export { cursorVisualCol } from "@minimal-agent/core/plugin-api"
+      const { cursorRowOffset } = await import("@minimal-agent/core/plugin-api")
+    `)
+    expect(result.exitCode).toBe(1)
+    expect(result.output.match(/core-cursor-helper/g)).toHaveLength(3)
+    expect(result.output).not.toContain("displayWidth")
+  })
+
   test("rejects legacy contracts, including type-only imports and re-exports", async () => {
     const result = await inspect(`
       import type { TransportFn } from "@minimal-agent/core"

@@ -20,6 +20,7 @@ import type {
 } from "@minimal-agent/core/plugin-api/types/plugin"
 import { errorText } from "../startup/core-text.ts"
 import { renderCommandNoticeBlock } from "../ui/command-notice.ts"
+import { sanitizeScrollbackLines } from "../ui/sanitize-scrollback.ts"
 
 import {
   type CompactStreamDeps,
@@ -147,11 +148,15 @@ export interface DispatchSubmitHost {
   /** Dispatch a `/name` line; `null` means "not a registered command". */
   dispatchCommand(line: string, opts?: CommandDispatchOptions): Promise<CommandResult | null>
   /** Event bus used to announce an expanded `history-edit` prompt. */
-  bus(): { emit(event: string, payload: { prompt: string }): void }
+  bus(): { emit(event: string, payload: { prompt: string; token?: number }): void }
 }
 
 /** Collaborators the submit path needs from the live-area closure. */
 export interface DispatchSubmitDeps {
+  /** Replace paste references with the labels from the editor. */
+  displayText: (text: string) => string
+  /** Read the editor prefixes before the plugin clears its override. */
+  resolvePrompt: () => { prompt: string; continuationPrompt?: string }
   /** Command registry, or `null` when plugins are disabled. */
   loader: DispatchSubmitHost | null
   /** Writes fully rendered lines to scrollback. */
@@ -222,20 +227,33 @@ async function applyCommandResult(
   result: CommandResult,
 ): Promise<void> {
   switch (result.kind) {
-    case "expand":
-      // The typed `/cmd` line is already in scrollback; the expanded
-      // prompt drives the turn with no extra commit lines.
-      // The host `/continue` command expands to "": tag it `continue`.
+    case "expand": {
+      const command = parseCommandLine(text)
+      const prompt = result.prompt
+      if (command?.name === "history-edit") {
+        // The editor key hook consumed Enter. Queue the accepted text, not the
+        // internal command or a buffer that might have changed during commit.
+        const { prompt: first, continuationPrompt = "  " } = deps.resolvePrompt()
+        const lines = sanitizeScrollbackLines(deps.displayText(prompt)).map(
+          (line, i) => (i === 0 ? first : continuationPrompt) + Bun.stripANSI(line),
+        )
+        deps.enqueuePrompt(prompt, lines, undefined, "expand")
+        const token = Number(/^commit\s+(\d+)$/.exec(command.argv)?.[1])
+        loader.bus().emit("history.edit.expanded", {
+          prompt,
+          ...(Number.isSafeInteger(token) ? { token } : {}),
+        })
+        return
+      }
+      // Ordinary expansions are not user input. Keep their contents private.
       deps.enqueuePrompt(
-        result.prompt,
+        prompt,
         [],
         undefined,
-        parseCommandLine(text)?.name === "continue" ? "continue" : "expand",
+        command?.name === "continue" ? "continue" : "expand",
       )
-      if (parseCommandLine(text)?.name === "history-edit") {
-        loader.bus().emit("history.edit.expanded", { prompt: result.prompt })
-      }
       return
+    }
     case "notice": {
       const block = result.block
       const rendered =

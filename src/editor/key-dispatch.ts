@@ -302,6 +302,7 @@ export class EditorKeyDispatcher {
    * mid-paste and no pending paste paint or idle timer fires after teardown.
    */
   dispose(): void {
+    this.modalCancelUntil = null
     this.asyncPaste.bumpEpoch() // drop an async paste still in flight
     this.cancelBareEscapeTimer()
     if (this.doubleEscapeTimer !== null) this.clearT(this.doubleEscapeTimer)
@@ -394,7 +395,27 @@ export class EditorKeyDispatcher {
     this.confirmEscape()
   }
 
+  // A modal can restore an unsent draft on Escape. A fast Enter meant for
+  // that modal must not submit the restored draft. Only guard the next key.
+  private modalCancelUntil: number | null = null
+
+  private consumeModalEnter(enter: boolean): boolean {
+    const until = this.modalCancelUntil
+    this.modalCancelUntil = null
+    return enter && until !== null && this.host.now() < until && !this.host.isOverlayOwned()
+  }
+
   private confirmEscape(): void {
+    this.modalCancelUntil = null
+    if (this.host.isOverlayOwned()) {
+      if (this.doubleEscapeTimer !== null) this.clearT(this.doubleEscapeTimer)
+      this.doubleEscapeTimer = null
+      this.dispatchSingleEscape()
+      if (!this.host.isOverlayOwned()) {
+        this.modalCancelUntil = this.host.now() + this.doubleEscapeMs
+      }
+      return
+    }
     if (this.doubleEscapeTimer !== null) {
       this.clearT(this.doubleEscapeTimer)
       this.doubleEscapeTimer = null
@@ -439,12 +460,8 @@ export class EditorKeyDispatcher {
     // (1), (2), AND the FSM, so a wedged capture can never trap the
     // user. See #abort-quit-ux-spec and the InputCaptureStack
     // module docstring.
-    if (this.host.captureStack.dispatch("Escape")) {
-      return
-    }
-    if (this.host.dispatchKeyHook("Escape")) {
-      return
-    }
+    if (this.host.captureStack.dispatch("Escape")) return
+    if (this.host.dispatchKeyHook("Escape") || this.host.isOverlayOwned()) return
     // Submit-queue nav: Esc closes the dequeue overlay (queue left
     // intact) and must NOT abort the turn. Only claims when the overlay
     // is open; otherwise falls through to the abort-quit FSM below so a
@@ -542,6 +559,13 @@ export class EditorKeyDispatcher {
           if (dirty) host.repaint()
           return
         }
+        // In a modal, prefer cancellation over Alt+Enter. A second ESC
+        // can also start a complete CSI key in the same read.
+        if (host.isOverlayOwned() && /^[\x1b][\x1b\r\n]/.test(this.pending)) {
+          this.pending = this.pending.slice(1)
+          this.confirmEscape()
+          continue
+        }
         const handled = this.consumeEscape()
         if (handled === "wait") return
         if (handled === "submit") {
@@ -562,6 +586,12 @@ export class EditorKeyDispatcher {
       if (codePoint === undefined) return
       const char = String.fromCodePoint(codePoint)
       this.pending = this.pending.slice(char.length)
+      const enter = char === "\r" || (char === "\n" && this.pending.startsWith("\r"))
+      if (this.consumeModalEnter(enter)) {
+        const other = char === "\r" ? "\n" : "\r"
+        if (this.pending.startsWith(other)) this.pending = this.pending.slice(1)
+        continue
+      }
 
       // Modal-owned routing: while a command overlay owns the input line,
       // printable characters and Backspace must NOT mutate the (hidden)
@@ -601,7 +631,7 @@ export class EditorKeyDispatcher {
         // (dequeue → input) when the overlay is open. Claims before any
         // CRLF coalescing / submit so a bare Enter inside the overlay
         // never falls through to `submit()`.
-        if (host.tryQueueNav("Enter")) {
+        if (!host.isOverlayOwned() && host.tryQueueNav("Enter")) {
           // Eat a coalesced CR/LF partner if present so it doesn't
           // re-enter the loop as a second keystroke.
           const other = char === "\r" ? "\n" : "\r"
@@ -842,12 +872,16 @@ export class EditorKeyDispatcher {
     const buf = host.buf
     const input = this.pending
     if (input.length === 1) return "wait"
+    if (input[1] !== "[") this.modalCancelUntil = null
 
     if (input[1] === "[") {
       const end = findCsiEnd(input)
       if (end === null) return "wait"
       const seq = input.slice(0, end + 1)
       this.pending = input.slice(end + 1)
+      const modKey = this.parseModifiedKeySequence(seq)
+      if (modKey) return modKey
+      this.modalCancelUntil = null
       if (seq === BRACKETED_PASTE_START) {
         this.beginPaste()
         return "ignore"
@@ -859,8 +893,11 @@ export class EditorKeyDispatcher {
         host.cycleForward()
         return "ignore"
       }
-      const modKey = this.parseModifiedKeySequence(seq)
-      if (modKey) return modKey
+      // A modal hides the draft. Its empty buffer must not trigger dequeue.
+      if (host.isOverlayOwned() && /^\x1b\[(?:1;1(?::1)?)?[AB]$/.test(seq)) {
+        host.dispatchKeyHook(seq.endsWith("A") ? "ArrowUp" : "ArrowDown")
+        return "changed"
+      }
       switch (seq) {
         case "\x1b[3~":
           return this.deleteKey(() => buf.deleteForward(), "Delete") ? "changed" : "ignore"
@@ -963,7 +1000,15 @@ export class EditorKeyDispatcher {
     // hooks here. Only unmodified keys are eligible (Ctrl+C / Alt+… are
     // never queue-nav commands). When the overlay is closed every call
     // returns false and falls through to the normal handling below.
-    if (!alt && !ctrl) {
+    if (this.consumeModalEnter((code === 10 || code === 13) && !shift && !alt && !ctrl)) {
+      return "ignore"
+    }
+    if (host.isOverlayOwned()) {
+      if (modifiers === 1 && (code === 57352 || code === 57353)) {
+        host.dispatchKeyHook(code === 57352 ? "ArrowUp" : "ArrowDown")
+        return "changed"
+      }
+    } else if (!alt && !ctrl) {
       let navKey: string | null = null
       if (code === 27) navKey = "Escape"
       else if (code === 10 || code === 13) navKey = "Enter"

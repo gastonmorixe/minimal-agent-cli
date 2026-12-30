@@ -1,13 +1,8 @@
 import { createInterface } from "node:readline"
 
-import {
-  codePointWidth,
-  cursorRowOffset,
-  cursorVisualCol,
-  displayWidth,
-  wrapRows,
-} from "@minimal-agent/core/plugin-api/utils/term-width"
+import { codePointWidth, displayWidth } from "@minimal-agent/core/plugin-api/utils/term-width"
 
+import { cursorRowOffset, cursorVisualCol, wrapRows } from "../terminal-kit/cursor.ts"
 import {
   findCsiEnd,
   hasModifier,
@@ -110,6 +105,11 @@ export class RawInput {
     this.continuationPrompt = continuationPrompt
     this.promptDisplayWidth = RawInput.visibleLength(prompt)
     this.continuationPromptDisplayWidth = RawInput.visibleLength(continuationPrompt)
+  }
+
+  /** A line from a pipe cannot confirm a terminal command. */
+  get isTTY(): boolean {
+    return this.stdin.isTTY === true
   }
 
   private static visibleLength(text: string): number {

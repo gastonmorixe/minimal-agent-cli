@@ -77,9 +77,10 @@ describe("LiveAreaScheduler — footer tails", () => {
     })
     sched.start()
     await clock.tick(0)
-    // 1 (wrap cell) + 2 + 10 (suffix gap + width) + 2 + 6 (tails gap + width) = 21.
-    // ANSI escapes contribute 0 cells.
-    expect(seen).toBe(21)
+    // The suffix carries its own spacing. Only the tail gets a host gap.
+    const painted = sink.footerCalls.at(-1)![0]!
+    expect(seen).toBe(1 + 10 + 2 + 6)
+    expect(seen).toBe(1 + displayWidth(painted) - displayWidth("quota line"))
     sched.stop()
   })
 
@@ -313,6 +314,17 @@ describe("LiveAreaScheduler — suffix + tails coexistence", () => {
 })
 
 describe("LiveAreaScheduler — tail width budget", () => {
+  // These fixtures supply COLUMNS rather than a live terminal size.
+  let tty: PropertyDescriptor | undefined
+  beforeEach(() => {
+    tty = Object.getOwnPropertyDescriptor(process.stdout, "isTTY")
+    Object.defineProperty(process.stdout, "isTTY", { value: false, configurable: true })
+  })
+  afterEach(() => {
+    if (tty) Object.defineProperty(process.stdout, "isTTY", tty)
+    else Reflect.deleteProperty(process.stdout, "isTTY")
+  })
+
   it("REGRESSION: carrier at exactly cols keeps the tail intact", async () => {
     const prev = process.env.COLUMNS
     process.env.COLUMNS = "40"
