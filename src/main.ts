@@ -110,6 +110,7 @@ import {
   ProviderStartupError,
 } from "./startup/provider-startup-error.ts"
 import { printQuotaBanner } from "./startup/quota-banner.ts"
+import { withLoginRefreshWait } from "./startup/refresh-wait-notice.ts"
 import { peekResumeCredentialPin } from "./startup/resolve-credential-name.ts"
 import {
   loadResumeState,
@@ -201,7 +202,10 @@ export async function main(options: MainOptions = {}): Promise<number> {
   // An injected exit (tests) throws. Let that throw pass through unchanged
   // instead of reporting it as a fatal error.
   const shutdown = cliShutdown(options.exit ?? ((code: number): never => process.exit(code)))
-  const coordinator = createShutdownCoordinator()
+  // The end of main() closes the network client. A token refresh that is cut off
+  // there loses the new token, so `dispose` waits for it (at most 25 s). An end
+  // with no `dispose` does not wait: a confirmed double Ctrl+C exits at once.
+  const coordinator = withLoginRefreshWait(createShutdownCoordinator(), options.stderr)
   const failure: StreamFailureState = {}
   try {
     return await runEntrypoint(

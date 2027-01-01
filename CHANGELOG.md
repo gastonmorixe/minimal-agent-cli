@@ -6,7 +6,7 @@ status: living
 scope: cli
 working-dir: "."
 created-at: "2026-08-07T13:45:26-0400"
-updated-at: "2026-12-28T02:31:10-0300"
+updated-at: "2026-12-31T19:10:30-05:00"
 format: "Keep a Changelog (pragmatic, date-stamped)"
 ---
 
@@ -18,6 +18,46 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 (cutover lands at Program 3B).
 
 ## [Unreleased]
+
+### Fixed
+
+- 2026-12-31: **`Edit` and `Write` keep their checks when the file records cannot be
+  opened.** Before, the session continued with all Read checks off. Now the session starts
+  with empty records, and each file needs a new Read before a change. One warning on stderr
+  gives the path and the reason. This includes a session that a host resumes, for example
+  through ACP. That case had no warning before. After a restart, a file with a similar name
+  (a different white space character) also needs a new Read.
+- 2026-12-31: **A resumed `Edit` shows the correct line numbers, and a resumed `Write` is
+  not always "new file".** Before, the line numbers of a resumed Edit started at 1, and
+  `replace_all` showed one change. Now each change has its line numbers. The preview has no
+  unchanged lines around a change, because the session file does not store them. An Edit from
+  an older version, or with more than 100 matches, shows the change one time with no line
+  numbers. A Write on an existing file shows `file written` and the line counts. With
+  `stream-json`, the `tool_result` line of a completed Edit or Write has these new fields in
+  `data`: `v`, `matches` and `lines` for Edit, `v`, `added` and `removed` for a Write on a
+  file with text, `v` and `newFile` for a new file. ACP gives the same data as `rawOutput`.
+  The values are numbers, `true` and a list of numbers. A refused Edit has
+  `data.reason`, which is a short code.
+- 2026-12-31: **Text of a file can no longer control the terminal in a file preview.**
+  Before, an escape sequence in a file could clear the screen or change the title. Now the
+  previews of `Read`, `Grep`, `Glob`, `Edit` and `Write`, and the diagnostics below them,
+  show each control character in a visible form, for example `␛`. Known limit: the output of
+  `Bash`, the tool headers and the results of other plugin tools do not have this change.
+- 2026-12-31: **Clearer `Edit` and `Write` diffs.** A very large Write shows only the start
+  of the change, with the label `large change · only the start is shown` and no line counts.
+  The file is written in full. A Write that changes only the final line break shows a diff.
+  Changes that are near each other show no line two times. A removed line that starts with
+  `--`, or an added line that starts with `++`, has the color of a change, not of a file
+  header. When a diff has such a line, the full diff uses our own colors, so the colors can
+  be a little different. The text and the line numbers are the same.
+- 2026-12-31: **A one-shot run with JSON output shows one warning on stderr when the
+  file records cannot be saved.** This applies to `json`, `stream-json` and
+  `open-responses`. Before, the warning was only in the log. Stdout does not change.
+- 2026-12-31: **The CLI saves a login refresh before it ends.** Before, a run that ended
+  during a refresh could lose the login, and you had to sign in again. Now the CLI waits for
+  an active refresh, 25 s at most. After 1.5 s it writes one line to stderr, and one more line
+  if the refresh did not finish. Stdout does not change. A second Ctrl+C still ends the CLI at
+  once. With no active refresh, there is no wait.
 
 ## [0.1.4] - 2026-12-28
 

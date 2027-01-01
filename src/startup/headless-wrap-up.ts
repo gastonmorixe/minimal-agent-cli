@@ -19,7 +19,8 @@
  *   ends the process at once with code 143.
  * - After the run of a wrap-up ends, {@link HeadlessWrapUp.exitAfterRun}
  *   ends the process after {@link AFTER_RUN_EXIT_MS} if a live handle (a
- *   child, a socket, a plugin timer) keeps it alive.
+ *   child, a socket, a plugin timer) keeps it alive. While a login refresh
+ *   runs, it waits for the save, {@link AFTER_RUN_REFRESH_EXIT_MS} at most.
  *
  * A second SIGTERM in the first {@link REPEAT_IGNORE_MS} is ignored. That
  * is mainly a supervisor that sends the signal two times. (A plugin
@@ -29,6 +30,8 @@
  *
  * @module startup/headless-wrap-up
  */
+
+import { hasActiveCredentialRefresh } from "@minimal-agent/core/host/auth-strategies"
 
 /** Exit code for an end by SIGTERM: 128 plus the signal number. */
 export const SIGTERM_EXIT_CODE = 143
@@ -44,6 +47,13 @@ const FORCED_EXIT_DRAIN_MS = 1000
 
 /** After the run of a wrap-up, a live handle keeps the process at most this long, in ms. */
 export const AFTER_RUN_EXIT_MS = 2000
+
+/**
+ * The same limit while a login refresh runs, in ms. It is more than the 25 s
+ * that the end of the CLI waits for the save. A parent process can still end
+ * this process earlier.
+ */
+export const AFTER_RUN_REFRESH_EXIT_MS = 28_000
 
 /** The one template of the note (ASD-STE100). `tool` names the report tool. */
 function noteText(tool: string): string {
@@ -101,6 +111,8 @@ export interface HeadlessWrapUpOptions {
   readonly now?: () => number
   /** Time for {@link HeadlessWrapUp.exitAfterRun}. Default: {@link AFTER_RUN_EXIT_MS}. */
   readonly afterRunExitMs?: number
+  /** True while a login refresh runs. Default: the core state of this process. */
+  readonly refreshActive?: () => boolean
 }
 
 /** The installed handler. */
@@ -116,8 +128,9 @@ export interface HeadlessWrapUp {
   readonly dispose: () => void
   /**
    * After a wrap-up (the run and the `result` line are done): end the
-   * process with `code` after {@link AFTER_RUN_EXIT_MS}. The timer does not
-   * keep the process alive. It fires only when a live handle does.
+   * process with `code` after {@link AFTER_RUN_EXIT_MS}, or later while a
+   * login refresh runs ({@link AFTER_RUN_REFRESH_EXIT_MS} at most). The timer
+   * does not keep the process alive. It fires only when a live handle does.
    */
   readonly exitAfterRun: (code: number) => void
 }
@@ -205,16 +218,21 @@ export function installHeadlessWrapUp(opts: HeadlessWrapUpOptions = {}): Headles
       source.removeListener("SIGTERM", onSigterm)
     },
     exitAfterRun: (code: number): void => {
-      const end = (): void => {
-        if (forced) return
-        forced = true
-        stderr("[minimal-agent] a live handle kept the process after the wrap-up; ending it\n")
-        exitProcess(code)
+      const refreshActive = opts.refreshActive ?? hasActiveCredentialRefresh
+      const stepMs = opts.afterRunExitMs ?? AFTER_RUN_EXIT_MS
+      const endAfter = (ms: number, leftMs: number): void => {
+        const end = (): void => {
+          if (forced) return
+          const left = leftMs - ms
+          if (left > 0 && refreshActive()) return endAfter(Math.min(stepMs, left), left)
+          forced = true
+          stderr("[minimal-agent] a live handle kept the process after the wrap-up; ending it\n")
+          exitProcess(code)
+        }
+        // `AbortSignal.timeout` never keeps the process alive by itself.
+        AbortSignal.timeout(ms).addEventListener("abort", end, { once: true })
       }
-      // `AbortSignal.timeout` never keeps the process alive by itself.
-      AbortSignal.timeout(opts.afterRunExitMs ?? AFTER_RUN_EXIT_MS).addEventListener("abort", end, {
-        once: true,
-      })
+      endAfter(stepMs, AFTER_RUN_REFRESH_EXIT_MS)
     },
   }
 }

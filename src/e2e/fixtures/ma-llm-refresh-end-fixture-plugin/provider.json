@@ -1,0 +1,8 @@
+{
+  "id": "refresh-end-fixture",
+  "name": "LLM Provider: Refresh End Fixture",
+  "version": "0.1.0",
+  "description": "Test-only provider for the refresh-at-exit e2e test. Its warm-up refreshes the token of the first account while the turn uses the second account.",
+  "entry": "./index.ts",
+  "export": "refreshEndFixtureProviderPlugin"
+}

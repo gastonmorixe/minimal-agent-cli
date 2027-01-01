@@ -12,7 +12,7 @@
  * @module startup/headless-wrap-up.test
  */
 
-import { beforeEach, describe, expect, it } from "bun:test"
+import { beforeEach, describe, expect, it, spyOn } from "bun:test"
 import { EventEmitter } from "node:events"
 import type { Session } from "@minimal-agent/core"
 import { createRuntime } from "@minimal-agent/core"
@@ -159,6 +159,60 @@ describe("installHeadlessWrapUp", () => {
     expect(exits).toEqual([])
     await new Promise((r) => setTimeout(r, 40))
     expect(exits).toEqual([SIGTERM_EXIT_CODE])
+  })
+
+  describe("exitAfterRun and an active login refresh", () => {
+    /** End a wrap-up run. The time limits pass only when the test says so. */
+    function endRun(refreshActive: () => boolean) {
+      const limits: { ms: number; pass: () => void }[] = []
+      const spy = spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+        const c = new AbortController()
+        limits.push({ ms, pass: () => c.abort() })
+        return c.signal
+      })
+      const exits: number[] = []
+      const w = installHeadlessWrapUp({
+        signalSource: fakeSource(),
+        exitProcess: (code) => exits.push(code),
+        stderr: () => {},
+        refreshActive,
+      })
+      w.exitAfterRun(SIGTERM_EXIT_CODE)
+      return {
+        exits,
+        /** Let the open limits pass until the exit. Gives the total time. */
+        runOut(): number {
+          let total = 0
+          while (exits.length === 0) {
+            const next = limits.shift()
+            if (!next) throw new Error("no exit and no open limit")
+            total += next.ms
+            next.pass()
+          }
+          return total
+        },
+        [Symbol.dispose]: () => spy.mockRestore(),
+      }
+    }
+
+    it("with no refresh, ends after 2 s", () => {
+      using run = endRun(() => false)
+      expect(run.runOut()).toBe(2_000)
+      expect(run.exits).toEqual([SIGTERM_EXIT_CODE])
+    })
+
+    it("with a refresh that never ends, ends after 28 s", () => {
+      using run = endRun(() => true)
+      expect(run.runOut()).toBe(28_000)
+      expect(run.exits).toEqual([SIGTERM_EXIT_CODE])
+    })
+
+    it("ends at most 2 s after the refresh ended", () => {
+      let checks = 0
+      using run = endRun(() => ++checks <= 3)
+      expect(run.runOut()).toBe(8_000)
+      expect(run.exits).toEqual([SIGTERM_EXIT_CODE])
+    })
   })
 
   it("the note names the tool only when the env names exactly one tool", () => {
