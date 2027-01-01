@@ -23,6 +23,7 @@ import { type CompactStreamDeps, startCompactFallback } from "./commands/compact
 import type { EnqueuePrompt, InjectMeta } from "./commands/dispatch-submit.ts"
 import type { ReplAgentLike } from "./repl.ts"
 import { CompactGate } from "./repl-compact-gate.ts"
+import { admitPrompt } from "./repl-prompt-inject.ts"
 
 /** One item of the live prompt queue. `command` items are slash lines. */
 export interface ReplQueueItem {
@@ -30,10 +31,14 @@ export interface ReplQueueItem {
   commitLines: string[]
   submittedAt?: string
   kind?: "command"
+  schedule?: NonNullable<InjectMeta["schedule"]> & {
+    firstQueuedAt?: number
+    coalescedCount?: number
+  }
   /** The raw plugin source of a `prompt.inject` emit. The turn of this item carries it. */
   injectSource?: string
   /** True when the inject must run in its own turn. Then a mid-turn drain stops before it. */
-  ownTurn?: true
+  ownTurn?: boolean
   /** Where the text came from. Only the typed prompts go back to the editor on an abort. */
   source?: PromptSource
 }
@@ -57,10 +62,15 @@ export function promptQueueItem(
   inject?: InjectMeta,
   source?: PromptSource,
 ): ReplQueueItem {
+  const at = submittedAt ?? new Date()
+  const schedule = inject?.schedule
   return {
     text,
     commitLines,
-    submittedAt: (submittedAt ?? new Date()).toISOString(),
+    submittedAt: at.toISOString(),
+    ...(schedule
+      ? { schedule: { ...schedule, firstQueuedAt: at.getTime(), coalescedCount: 0 } }
+      : {}),
     ...(source ? { source } : {}),
     ...(inject?.injectSource ? { injectSource: inject.injectSource } : {}),
     ...(inject?.ownTurn === true ? { ownTurn: true as const } : {}),
@@ -106,7 +116,13 @@ type SlashRoute = "compact-fallback" | "continue-fallback" | "registry"
 export interface CompactWiring {
   readonly gate: CompactGate
   /** Route a submitted line. Returns false when it is a plain prompt. */
-  submitSlash(text: string, commitLines: string[], submittedAt?: Date, source?: string): boolean
+  submitSlash(
+    text: string,
+    commitLines: string[],
+    submittedAt?: Date,
+    source?: string,
+    inject?: InjectMeta,
+  ): boolean
   /** Run a queued `command` item (the turn loop awaits it). */
   runQueued(item: ReplQueueItem): Promise<void>
   /** The loop-head wait: the waiter, or the end of the compact job. */
@@ -116,7 +132,7 @@ export interface CompactWiring {
    * line or an inject with `ownTurn` stops the count.
    */
   takeable(): number
-  /** Mark restored queue lines that are slash commands as `command` items. */
+  /** Check explicit command intent against the current registry. Never infer it from text. */
   markRestored(): void
 }
 
@@ -220,26 +236,41 @@ export function createCompactWiring(deps: CompactWiringDeps): CompactWiring {
 
   return {
     gate,
-    submitSlash(text, commitLines, submittedAt, source) {
+    submitSlash(text, commitLines, submittedAt, source, inject) {
       const kind = route(text)
       if (kind === null) return false
       const name = parseCommandLine(text)?.name ?? ""
-      if (source !== undefined && source !== "user" && kind === "registry" && isControl(name)) {
-        refuseInject(text, source)
+      if (
+        (inject || (source !== undefined && source !== "user")) &&
+        kind === "registry" &&
+        isControl(name)
+      ) {
+        refuseInject(text, source ?? "inject")
         return true
       }
       // A slash line in the turn start window waits for the turn to close.
-      if (gate.active() || deps.turnOpening?.() === true) {
-        const at = (submittedAt ?? new Date()).toISOString()
-        queue.push({ text, commitLines, submittedAt: at, kind: "command" })
+      if (inject?.schedule || gate.active() || deps.turnOpening?.() === true) {
+        const item = promptQueueItem(
+          text,
+          commitLines,
+          submittedAt,
+          inject,
+          inject ? "inject" : undefined,
+        )
+        admitPrompt(queue, { ...item, kind: "command" })
         deps.persistQueue()
         deps.renderDecoration()
+        if (inject?.schedule) deps.wakeWaiter()
         return true
       }
       void run(kind, text, commitLines, submittedAt).catch(() => {})
       return true
     },
     async runQueued(item) {
+      if (item.schedule && isControl(parseCommandLine(item.text)?.name ?? "")) {
+        refuseInject(item.text, item.injectSource ?? "inject")
+        return
+      }
       const at = item.submittedAt ? new Date(item.submittedAt) : undefined
       // The output of this command takes the place of the command, in order.
       // Only this dispatch gets this function, so another submit goes to the end.
@@ -262,7 +293,9 @@ export function createCompactWiring(deps: CompactWiringDeps): CompactWiring {
     },
     markRestored() {
       for (const item of queue) {
-        if (item.kind === undefined && route(item.text) !== null) item.kind = "command"
+        if (item.kind === "command" && (!item.schedule || route(item.text) === null)) {
+          delete item.kind
+        }
       }
     },
   }

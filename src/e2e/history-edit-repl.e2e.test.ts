@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { EventBus } from "@minimal-agent/core/host/event-bus"
-import { loadQueue, QueueStore } from "@minimal-agent/core/host/queue-store"
+import { loadQueue } from "@minimal-agent/core/host/queue-store"
 import { StatusBus } from "@minimal-agent/core/host/status-bus"
 import { PluginLoader } from "@minimal-agent/core/host-kit/plugin-loader"
 import { SessionStore } from "@minimal-agent/core/host-kit/session-store"
@@ -68,7 +68,6 @@ describe("history edit live-area command bridge", () => {
     const target = store.appendUser("replace me")
     store.appendAssistant([{ type: "text", text: "dropped reply" }], "end_turn")
     store.appendUser("dropped future")
-    new QueueStore(sid, { dir: sessions }).save([{ text: "queued future", commitLines: [] }])
 
     const pluginDir = join(root, "plugins", "history-edit")
     mkdirSync(pluginDir, { recursive: true })
@@ -161,9 +160,15 @@ describe("history edit live-area command bridge", () => {
       sessionsDir: sessions,
     })
     await wait(30)
-    // Back to edit sends no command. Only explicit confirmation sends the token.
+    // Startup drains restored prompts. Queue this one while the edit owns history.
+    const submitted: string[] = []
+    bus.on<{ text: string }>("prompt.submitted", ({ payload }) => {
+      submitted.push(payload.text)
+    })
     bus.emit("command.run", { line: "/history-edit commit 17" })
+    bus.emit("prompt.inject", { text: "queued future", source: "test" })
     await wait(100)
+    expect(submitted[0]).toBe("queued future")
     stdin.send("\x03")
     stdin.send("\x03")
     await repl

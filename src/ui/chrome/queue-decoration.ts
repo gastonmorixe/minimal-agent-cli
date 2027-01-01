@@ -126,6 +126,47 @@ function buildPreview(entry: string, display?: (text: string) => string): string
   return `${truncated}${truncHint(cpCut, "ch")}`
 }
 
+type QueueEntry =
+  | string
+  | {
+      text: string
+      schedule?: {
+        id: string
+        instanceKey: string
+        delivery: "latest" | "all"
+        triggeredAt: number
+        firstQueuedAt?: number
+        coalescedCount?: number
+      }
+    }
+
+function rowPreview(
+  entry: QueueEntry,
+  num: number,
+  cols?: number,
+  display?: (text: string) => string,
+): string {
+  const { text, schedule } = typeof entry === "string" ? { text: entry } : entry
+  const preview = buildPreview(text, display)
+  const width = Math.max(0, (cols ?? Infinity) - displayWidth(`┊ ${num} ▸ `))
+  if (!schedule) return truncateDisplayWidth(preview, width, "…")
+
+  const total = 1 + (schedule.coalescedCount ?? 0)
+  const id = schedule.id.replace(/\s+/g, " ").trim()
+  const time = new Date(schedule.triggeredAt).toTimeString().slice(0, 5)
+  const triggers = `${total} ${total === 1 ? "trigger" : "triggers"}`
+  const long = `${id} pending: ${triggers}, latest ${time}`
+  const suffix = ` x${total}`
+  if (width <= suffix.length) return truncateDisplayWidth(suffix.trim(), width, "")
+  const label =
+    displayWidth(long) + 8 <= width
+      ? long
+      : truncateDisplayWidth(id, width - suffix.length, "…") + suffix
+  const remaining = width - displayWidth(label) - 3
+  if (!preview || remaining < 2) return label
+  return `${label} · ${truncateDisplayWidth(preview, remaining, "…")}`
+}
+
 /** The violet `⧗ queued · N` header row, shared by both render paths. */
 function buildHeader(count: number): string {
   // Header: violet `⧗ queued` (full color, no dim) + faint `· N` badge.
@@ -176,26 +217,48 @@ function buildSelectedRow(num: number, preview: string, cols?: number): string {
  * keys: violet key-caps, dim labels, dim `·` separators. Carries the
  * closing `╰` so it visually terminates the block.
  */
-function buildHintRow(): string {
+function buildHintRows(scheduled: boolean, cols = Infinity): string[] {
+  const discard = cols >= 24 ? "discard pending only" : "discard pending"
   const pairs: Array<[string, string]> = [
     ["↑↓", "select"],
     ["d", "dequeue"],
-    ["x", "remove"],
+    ["x", scheduled ? discard : "remove"],
     ["k", "dequeue all"],
     ["esc", "cancel"],
   ]
-  const hint = pairs.map(([k, label]) => `${violet(k)} ${dim(label)}`).join(dim(" · "))
-  return `${dim("╰")} ${hint}`
+  const rows: string[] = []
+  let line = ""
+  let width = 2
+  for (const [key, label] of pairs) {
+    const size = displayWidth(`${key} ${label}`)
+    if (line && width + 3 + size > cols) {
+      rows.push(`${dim("┊")} ${line}`)
+      line = ""
+      width = 2
+    }
+    width += size + (line ? 3 : 0)
+    line += `${line ? dim(" · ") : ""}${violet(key)} ${dim(label)}`
+  }
+  if (scheduled) {
+    rows.push(`${dim("┊")} ${line}`)
+    line = dim("Timer unchanged")
+  }
+  return [...rows, `${dim("╰")} ${line}`]
 }
 
 /** Build the plain (non-interactive) block, with the `↑ edit` affordance. */
-function buildPlainBlock(queue: readonly string[], display?: (text: string) => string): string[] {
+function buildPlainBlock(
+  queue: readonly QueueEntry[],
+  cols?: number,
+  display?: (text: string) => string,
+): string[] {
   const count = queue.length
-  const lines: string[] = [buildPlainHeader(count)]
+  const compact = cols && cols < displayWidth(`⧗ queued · ${count}  ·  ↑ edit`)
+  const lines = [compact ? `${buildHeader(count)}${dim(" ↑")}` : buildPlainHeader(count)]
   const visibleCount = Math.min(QUEUE_MAX_VISIBLE_ITEMS, count)
   const hasOverflow = count > QUEUE_MAX_VISIBLE_ITEMS
   for (let i = 0; i < visibleCount; i++) {
-    const preview = buildPreview(queue[i], display)
+    const preview = rowPreview(queue[i], i + 1, cols, display)
     // Closing curve `╰` on the LAST visible row IFF no overflow tail
     // is appended below. With overflow, every item row stays `┊` and
     // the overflow tail carries `╰` instead.
@@ -217,7 +280,7 @@ function buildPlainBlock(queue: readonly string[], display?: (text: string) => s
  * closing `╰`).
  */
 function buildNavBlock(
-  queue: readonly string[],
+  queue: readonly QueueEntry[],
   selectedIndex: number,
   cols?: number,
   display?: (text: string) => string,
@@ -240,7 +303,7 @@ function buildNavBlock(
     lines.push(`${dim("┊")} ${faintWhite(`↑ ${start} more`)}`)
   }
   for (let i = start; i < end; i++) {
-    const preview = buildPreview(queue[i], display)
+    const preview = rowPreview(queue[i], i + 1, cols, display)
     if (i === sel) {
       lines.push(buildSelectedRow(i + 1, preview, cols))
     } else {
@@ -250,7 +313,8 @@ function buildNavBlock(
   if (end < count) {
     lines.push(`${dim("┊")} ${faintWhite(`↓ ${count - end} more`)}`)
   }
-  lines.push(buildHintRow())
+  const selected = queue[sel]
+  lines.push(...buildHintRows(typeof selected !== "string" && !!selected.schedule, cols))
   return lines
 }
 
@@ -265,7 +329,7 @@ function buildNavBlock(
  * queue keeps the raw text.
  */
 export function buildQueueDecorationLines(
-  queue: readonly string[],
+  queue: readonly QueueEntry[],
   opts: {
     selectedIndex?: number | null
     cols?: number
@@ -274,6 +338,6 @@ export function buildQueueDecorationLines(
 ): string[] {
   if (queue.length === 0) return []
   const selectedIndex = opts.selectedIndex ?? null
-  if (selectedIndex === null) return buildPlainBlock(queue, opts.display)
+  if (selectedIndex === null) return buildPlainBlock(queue, opts.cols, opts.display)
   return buildNavBlock(queue, selectedIndex, opts.cols, opts.display)
 }

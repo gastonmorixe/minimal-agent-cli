@@ -49,7 +49,7 @@ import type {
 } from "./repl.ts"
 import { createCompactWiring, promptQueueItem, type ReplQueueItem } from "./repl-compact-wiring.ts"
 import { applyTurnWillStart, registerEditorPluginHooks } from "./repl-editor-hooks.ts"
-import { installPromptInject } from "./repl-prompt-inject.ts"
+import { admitPrompt, installPromptInject } from "./repl-prompt-inject.ts"
 import { abortTurn, createTurnRecords, HistoryEditGuard } from "./repl-turn-record.ts"
 import { contextNoticeText, errorText } from "./startup/core-text.ts"
 import { turnEventRenderer } from "./turn-event-render.ts"
@@ -388,8 +388,8 @@ export async function runReplLiveArea(
   // restored (loadQueue filters them out); their pending-mode state from
   // the prior session is gone too, so replaying them would be a no-op.
   if (queueStore) {
-    for (const item of loadQueue(opts.sessionId as string)) {
-      queue.push(item)
+    for (const item of loadQueue(opts.sessionId as string, opts.sessionsDir)) {
+      queue.push(item.schedule ? { ...item, source: "inject" } : item)
     }
     // We do NOT persist here; the file we just loaded from already
     // contains exactly these items, so a re-save is wasted I/O.
@@ -524,9 +524,8 @@ export async function runReplLiveArea(
       else queueNavIndex = Math.max(0, Math.min(queue.length - 1, queueNavIndex))
     }
     const cols = opts.output?.columns ?? process.stdout.columns
-    const texts = queue.map((q) => q.text)
     const opt = { selectedIndex: queueNavIndex, cols, display: displayText }
-    for (const ql of buildQueueDecorationLines(texts, opt)) lines.push(ql)
+    for (const ql of buildQueueDecorationLines(queue, opt)) lines.push(ql)
     editor.setDecorationLines(lines)
   }
 
@@ -574,6 +573,12 @@ export async function runReplLiveArea(
   //
   // Every queue mutation calls persistQueue() so the on-disk <sid>.queue
   // snapshot stays in lockstep (a dequeue clears it from persistence).
+  const drop = (index: number, notice?: string) => {
+    persistQueue()
+    if (queueNavIndex !== null && queueNavIndex > index) queueNavIndex--
+    renderDecoration()
+    if (notice) writeNoticeLines([notice])
+  }
   const queueKeyHandler: QueueKeyHandler = (key, ctx) => {
     // The queue is stable while a turn opens: no hidden navigation then.
     if (turnOpening()) return { handled: false }
@@ -617,11 +622,8 @@ export async function runReplLiveArea(
         return { handled: true, buffer: item ? item.text : "" }
       }
       case "x": {
-        queue.splice(idx, 1)
-        persistQueue()
-        if (queue.length === 0) queueNavIndex = null
-        else queueNavIndex = Math.min(idx, queue.length - 1)
-        renderDecoration()
+        const job = queue.splice(idx, 1)[0]?.schedule
+        drop(idx, job && `${job.id}: discarded pending check. Timer unchanged.`)
         return { handled: true }
       }
       case "k": {
@@ -702,12 +704,11 @@ export async function runReplLiveArea(
 
   /** The normal "queue this text as a user prompt" path. */
   const enqueuePrompt: EnqueuePrompt = (text, lines, submittedAt, source = "user", inj, at) => {
-    queue.splice(at ?? queue.length, 0, promptQueueItem(text, lines, submittedAt, inj, source))
-    // Persist BEFORE any other side effect so a crash between push and
-    // the next instruction still recovers the submit on next resume.
+    const added = admitPrompt(queue, promptQueueItem(text, lines, submittedAt, inj, source), at)
     persistQueue()
     renderDecoration()
     wakeWaiter()
+    if (!added) return
     // Fan out to the plugin bus so subscribers (notably the `history`
     // plugin) see every submit. Fire-and-forget — the bus is microtask-
     // deferred, never blocks this onSubmit path. We emit AFTER the
@@ -761,7 +762,7 @@ export async function runReplLiveArea(
     // submit event never blocks. While a compact runs, the slash line
     // queues FIFO with the prompts (`repl-compact-wiring.ts`).
     const from = source === "inject" ? (inj?.injectSource ?? "") : source
-    if (compact.submitSlash(text, commitLines, submittedAt, from)) return
+    if (compact.submitSlash(text, commitLines, submittedAt, from, inj)) return
     enqueuePrompt(text, commitLines, submittedAt, source, source === "inject" ? inj : undefined)
   }
   const onCancel = (reason?: string): void => {
@@ -790,7 +791,7 @@ export async function runReplLiveArea(
   let disposeCommandRun: (() => void) | null = null
   let disposeNotification: (() => void) | null = null
   if (loader) {
-    disposePromptInject = installPromptInject(loader.bus(), onSubmit)
+    disposePromptInject = installPromptInject(loader.bus(), onSubmit, opts.sessionId, queue, drop)
 
     // Async, between-turns USER notification (a framed scrollback toast),
     // NOT a model turn. Any plugin emits `notification.emit` with a

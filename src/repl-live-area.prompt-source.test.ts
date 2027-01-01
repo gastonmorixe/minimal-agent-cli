@@ -130,6 +130,7 @@ async function spyLoader(
 /** The I/O that a custom `how` drives. */
 interface Drive {
   stdin: FakeTTYInput
+  sid: string
   loader: PluginLoader
 }
 
@@ -139,6 +140,7 @@ async function submitOne(
   agentExtra: Partial<ReplAgentLike> = {},
   how: "type" | "inject" | ((io: Drive) => Promise<void>) = "type",
   done?: () => boolean,
+  beforeStart?: (loader: PluginLoader, sid: string) => Promise<void>,
 ) {
   const sid = `ma-psrc-${randomUUID()}`
   sids.push(sid)
@@ -169,6 +171,7 @@ async function submitOne(
     stdin: stdin as never,
     output: output as never,
   })
+  await beforeStart?.(loader, sid)
   const repl = runRepl(agent, {
     output: output as never,
     statusBus: new StatusBus(),
@@ -181,7 +184,7 @@ async function submitOne(
   })
   await new Promise((r) => setTimeout(r, 20))
   if (typeof how === "function") {
-    await how({ stdin, loader })
+    await how({ stdin, loader, sid })
   } else if (how === "inject") {
     loader.bus().emit("prompt.inject", { text: line, source: "cron:abc" })
   } else {
@@ -280,11 +283,70 @@ describe("runReplLiveArea prompt.submitted source", () => {
     expect("source" in (wills[1] as object)).toBe(false)
   })
 
-  /**
-   * Type "first", hold its turn open, emit `payload` as a `prompt.inject`,
-   * then take the input queue of the held turn once.
-   */
-  async function injectMidTurn(payload: Record<string, unknown>, turns: number) {
+  it("restores only explicit scheduled commands and refuses control commands", async () => {
+    const { runs } = await submitOne(
+      "",
+      {},
+      async () => {},
+      undefined,
+      async (loader, sid) => {
+        loader.registerHostCommand(expandCommand())
+        const row = {
+          text: "/expandme",
+          commitLines: [],
+          kind: "command",
+          injectSource: "cron:a",
+          schedule: { id: "a", instanceKey: "job:a", delivery: "latest", triggeredAt: 1 },
+        }
+        const control = expandCommand()
+        loader.registerHostCommand({
+          ...control,
+          spec: { ...control.spec, name: "switchme", control: true },
+        })
+        const rows = [
+          { ...row, text: "/switchme" },
+          row,
+          { ...row, text: "/expandme prompt", kind: undefined },
+          { ...row, text: "/expandme invalid", schedule: {} },
+          { text: "/expandme legacy", commitLines: [] },
+        ]
+        await Bun.write(queueFilePath(sid, sessionsDir), JSON.stringify(rows))
+      },
+    )
+    expect(runs).toEqual(["EXPANDED", "/expandme prompt", "/expandme invalid", "/expandme legacy"])
+  })
+
+  it("replaces pending latest in place and cancels only that schedule", async () => {
+    const tick = (text: string, id = "a", delivery = "latest") => ({
+      text,
+      source: "cron:a",
+      schedule: { id, instanceKey: `job:${id}`, delivery, triggeredAt: Date.now() },
+    })
+    const { takes } = await injectMidTurn(
+      [
+        tick("old"),
+        tick("all1", "a", "all"),
+        tick("remove", "b"),
+        { text: "once", source: "cron:b" },
+        tick("all2", "a", "all"),
+        { cancel: "a", sessionId: undefined },
+        { cancel: "a", sessionId: "other" },
+        tick("new"),
+        { ...tick("delayed"), schedule: { ...tick("delayed").schedule, triggeredAt: 1 } },
+        { ...tick("missing"), sessionId: undefined },
+        { ...tick("wrong"), sessionId: "other" },
+        { cancel: "b" },
+        tick("late", "b"),
+      ],
+      1,
+    )
+    expect(takes).toEqual(["new\n\nall1\n\nonce\n\nall2"])
+  })
+
+  async function injectMidTurn(
+    payload: Record<string, unknown> | Record<string, unknown>[],
+    turns: number,
+  ) {
     const runs: string[] = []
     const runSources: (string | undefined)[] = []
     const takes: (string | null)[] = []
@@ -306,11 +368,20 @@ describe("runReplLiveArea prompt.submitted source", () => {
           return { blocks: [], text: "ok\n", stopReason: "end_turn" } as never
         },
       },
-      async ({ stdin, loader }) => {
+      async ({ stdin, loader, sid }) => {
         stdin.send("first")
         stdin.send("\r")
         await poll(() => runs.length === 1)
-        loader.bus().emit("prompt.inject", payload)
+        for (const event of Array.isArray(payload) ? payload : [payload]) {
+          const sessionId = "sessionId" in event ? event.sessionId : sid
+          if (typeof event.cancel === "string") {
+            loader.bus().emit("schedule.cancel", {
+              sessionId,
+              id: event.cancel,
+              instanceKey: `job:${event.cancel}`,
+            })
+          } else loader.bus().emit("prompt.inject", { ...event, sessionId })
+        }
         await new Promise((r) => setTimeout(r, 15))
         release()
       },

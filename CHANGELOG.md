@@ -6,7 +6,7 @@ status: living
 scope: cli
 working-dir: "."
 created-at: "2026-08-07T13:45:26-0400"
-updated-at: "2027-01-01T00:50:00-05:00"
+updated-at: "2027-01-01T16:17:47-05:00"
 format: "Keep a Changelog (pragmatic, date-stamped)"
 ---
 
@@ -21,6 +21,10 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Added
 
+- 2027-01-01: **A busy session keeps the newest pending check per recurring schedule.**
+  The `latest` policy keeps the original queue position and counts repeated triggers.
+  Use `--delivery all` to queue every check in order. Cancellation removes only the
+  pending `latest` check. It leaves active work and queued `all` checks intact.
 - 2027-01-01: **A plugin can show the status of the agent in the terminal.** The `ui.setup`
   context has the new field `ctx.terminal`, for a plugin with a `ui:osc:<code>` permission.
   The CLI checks each sequence, keeps it out of the screen frames, and resets the terminal at

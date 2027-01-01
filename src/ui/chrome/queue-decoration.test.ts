@@ -26,6 +26,64 @@ import {
 /** Strip ANSI SGR escapes for shape assertions. */
 const noAnsi = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, "")
 
+describe("scheduled queue rows", () => {
+  const triggeredAt = new Date(2025, 0, 1, 12, 3).getTime()
+  const schedule = {
+    id: "daily",
+    instanceKey: "abc",
+    delivery: "latest",
+    triggeredAt,
+    coalescedCount: 3,
+  } as const
+  const row = { text: "check", schedule }
+
+  it("counts rows in the header and triggers in each preview", () => {
+    const all = { id: "hourly", instanceKey: "def", delivery: "all", triggeredAt } as const
+    const queue = [row, { text: "news", schedule: all }, { text: "manual" }]
+    const lines = buildQueueDecorationLines(queue, { cols: 90, display: (s) => s.toUpperCase() })
+    expect(lines.map(noAnsi)).toEqual([
+      "⧗ queued · 3  ·  ↑ edit",
+      "┊ 1 ▸ daily pending: 4 triggers, latest 12:03 · CHECK",
+      "┊ 2 ▸ hourly pending: 1 trigger, latest 12:03 · NEWS",
+      "╰ 3 ▸ MANUAL",
+    ])
+  })
+
+  it("does not imply a timer still runs for a retained all row", () => {
+    const all = { id: "hourly", instanceKey: "def", delivery: "all", triggeredAt } as const
+    const queue = [{ text: "news", schedule: all }]
+    for (const cols of [20, 90]) {
+      const lines = buildQueueDecorationLines(queue, { cols, selectedIndex: 0 }).map(noAnsi)
+      for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(cols)
+      expect(lines.join(" ")).toContain(
+        cols === 20 ? "x discard pending" : "x discard pending only",
+      )
+      expect(lines.at(-1)).toBe("╰ Timer unchanged")
+    }
+  })
+
+  it("keeps totals and navigation keys visible without wrapping", () => {
+    const text = "界".repeat(60)
+    const queue = [row, { text, schedule: { ...schedule, id: text } }, { text }]
+    for (const cols of [20, 32, 40, 90]) {
+      for (const selectedIndex of [null, 0]) {
+        const lines = buildQueueDecorationLines(queue, { cols, selectedIndex }).map(noAnsi)
+        for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(cols)
+        if (cols <= 40) expect(lines[1]).toContain("daily x4")
+        expect(lines[2]).toContain("x4")
+        if (selectedIndex === null) continue
+        expect(displayWidth(lines[1])).toBe(cols)
+        const hints = lines.slice(4).join(" ")
+        expect(hints).toContain("Timer unchanged")
+        if (cols >= 32) expect(hints).toContain("x discard pending only")
+        for (const key of ["↑↓", "d dequeue", "x discard pending", "k dequeue all", "esc cancel"]) {
+          expect(hints).toContain(key)
+        }
+      }
+    }
+  })
+})
+
 describe("buildQueueDecorationLines", () => {
   it("returns [] for empty queue (no decoration when nothing pending)", () => {
     expect(buildQueueDecorationLines([])).toEqual([])

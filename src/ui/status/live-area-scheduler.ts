@@ -659,6 +659,10 @@ export class LiveAreaScheduler {
     const timeoutMs = s.slot.definition.timeoutMs ?? 5000
     const tick = s.tick++
     const epoch = s.epoch
+    const heartbeatSession =
+      s.slot.pluginId === "schedule" && s.slot.definition.id === "cron_heartbeat"
+        ? this.agent?.sessionId
+        : undefined
     const ctx: SlotHandlerContext = {
       packageDir: s.slot.packageDir,
       cwd: process.cwd(),
@@ -676,7 +680,42 @@ export class LiveAreaScheduler {
       // Side-channel for periodic slots to fan out onto the shared bus
       // (e.g. `schedule` emits `prompt.inject` for due tasks). No-op when
       // the scheduler was built without a bus (back-compat tests).
-      emit: (channel: string, payload?: unknown) => this.bus?.emit(channel, payload),
+      emit: (channel: string, payload?: unknown) => {
+        if (!this.bus || channel === "schedule.cancel") return
+        if (channel === "prompt.inject") {
+          if (!payload || typeof payload !== "object") return
+          if ("schedule" in payload) {
+            if (!heartbeatSession) return
+            this.bus.emit(channel, { ...payload, sessionId: heartbeatSession })
+            return
+          }
+          // Copy only ordinary prompt data. Never invoke slot accessors.
+          if (Array.isArray(payload)) return
+          const proto = Object.getPrototypeOf(payload)
+          if (proto !== null && proto !== Object.prototype) return
+          const fields = Object.getOwnPropertyDescriptors(payload) as Record<
+            string,
+            PropertyDescriptor
+          >
+          if (Object.values(fields).some((field) => !Object.hasOwn(field, "value"))) return
+          const text: unknown = fields.text?.value
+          const source: unknown = fields.source?.value
+          const sessionId: unknown = fields.sessionId?.value
+          const ownTurn: unknown = fields.ownTurn?.value
+          if (typeof text !== "string") return
+          if (source !== undefined && typeof source !== "string") return
+          if (sessionId !== undefined && typeof sessionId !== "string") return
+          if (ownTurn !== undefined && typeof ownTurn !== "boolean") return
+          this.bus.emit(channel, {
+            text,
+            ...(source !== undefined && { source }),
+            ...(sessionId !== undefined && { sessionId }),
+            ...(ownTurn !== undefined && { ownTurn }),
+          })
+          return
+        }
+        this.bus.emit(channel, payload)
+      },
       agent: this.agent,
       // Capability host for THIS slot's plugin (deny-by-default: undefined
       // when the plugin declared no `capabilities`). Lets a slot read host
