@@ -14,7 +14,12 @@
  * 3. Download the latest release tarball for this OS + arch, extract it
  *    in-process, and atomically replace the managed copy. Any failure keeps
  *    an existing copy (an offline start never loses a working formatter), or
- *    falls back to plain output with a warning. Never fatal.
+ *    falls back to plain output with a warning. Never fatal. The download has
+ *    one time limit for headers and body, so a stalled network cannot hold the
+ *    start.
+ *
+ * `MINIMAL_AGENT_NO_BINARY_SETUP=1` skips the lookup and the download: no
+ * request, and an installed copy is used as it is.
  *
  * Network: an anonymous request to `github.com/<repo>/releases/latest` (the
  * redirect names the tag; no `api.github.com`, so no rate limit), plus one
@@ -47,6 +52,12 @@ export const MDSTREAM_ASSETS: Record<string, string> = {
 
 /** How long the startup "what is latest" lookup may take before we skip it. */
 const LATEST_LOOKUP_TIMEOUT_MS = 2500
+
+/**
+ * How long the full download may take, headers and body. The archive is about
+ * 2.5 MB, so this permits a link of 1 Mbit/s.
+ */
+const DOWNLOAD_TIMEOUT_MS = 20_000
 
 /** Result of {@link resolveFormatter}. */
 export type FormatterResolution =
@@ -104,18 +115,38 @@ export async function extractWithBunArchive(archivePath: string, destDir: string
   await archive.extract(destDir)
 }
 
+/** Read all of `url`. Throws when the headers and the body take longer than `timeoutMs`. */
+async function download(
+  url: string,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+): Promise<ArrayBuffer> {
+  const signal = AbortSignal.timeout(timeoutMs)
+  try {
+    const res = await fetchFn(url, { signal })
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`)
+    return await res.arrayBuffer()
+  } catch (err) {
+    if (!signal.aborted) throw err
+    throw new Error(`the download did not finish in ${timeoutMs / 1000} s`, { cause: err })
+  }
+}
+
 /**
  * Download `url` (a tarball holding `mdstream`), extract it, and atomically
  * install the binary at `dest`. Throws on any failure; `dest` is untouched
  * unless the final rename succeeds.
  */
-async function downloadAndInstall(url: string, dest: string, fetchFn: typeof fetch): Promise<void> {
+async function downloadAndInstall(
+  url: string,
+  dest: string,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+): Promise<void> {
   const work = mkdtempSync(join(tmpdir(), "ma-mdstream-"))
   try {
-    const res = await fetchFn(url)
-    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`)
     const archivePath = join(work, "mdstream.tar.gz")
-    await Bun.write(archivePath, await res.arrayBuffer())
+    await Bun.write(archivePath, await download(url, fetchFn, timeoutMs))
     const extractDir = join(work, "x")
     mkdirSync(extractDir, { recursive: true })
     await extractWithBunArchive(archivePath, extractDir)
@@ -158,8 +189,12 @@ async function queryMdstreamVersion(cmd: string): Promise<string | null> {
   }
 }
 
-/** Seams for tests. Every field defaults to the real implementation. */
+/** Options, and seams for tests. Every field defaults to the real implementation. */
 export interface ResolveFormatterDeps {
+  /** The CLI env. `MINIMAL_AGENT_NO_BINARY_SETUP=1`: no lookup and no download. Default empty. */
+  env?: Readonly<Record<string, string | undefined>>
+  /** Limit of the full download. Default {@link DOWNLOAD_TIMEOUT_MS}. */
+  downloadTimeoutMs?: number
   /** PATH lookup. Default `Bun.which`. */
   which?: (cmd: string) => string | null
   /** `<cmd> --version` → `"vX.Y.Z"` or null. */
@@ -196,7 +231,7 @@ function atLeast(have: string | null, want: string): boolean {
  * @param explicitCmd - Parsed argv when `--formatter <cmd>` was supplied.
  *   When present the function returns immediately with that command (no
  *   download attempted).
- * @param deps - Test seams. Production passes nothing.
+ * @param deps - Options and test seams. Production passes only `env`.
  */
 export async function resolveFormatter(
   explicitCmd?: string[],
@@ -239,6 +274,16 @@ export async function resolveFormatter(
     }
   }
 
+  if (deps.env?.MINIMAL_AGENT_NO_BINARY_SETUP === "1") {
+    if (hasCopy) return { cmd: [cachedBin], label: cachedLabel(cachedVer) }
+    return {
+      cmd: undefined,
+      warn:
+        "mdstream is not installed, and MINIMAL_AGENT_NO_BINARY_SETUP=1 skips its download. " +
+        `Use ${A.bold("--formatter <cmd>")} to specify a formatter.`,
+    }
+  }
+
   const latest = await fetchLatestTag(fetchFn)
   if (hasCopy && (!latest || atLeast(cachedVer, latest))) {
     // Current, or we cannot tell what is latest (offline): keep the copy.
@@ -256,7 +301,7 @@ export async function resolveFormatter(
 
   let detail: string
   try {
-    await downloadAndInstall(url, cachedBin, fetchFn)
+    await downloadAndInstall(url, cachedBin, fetchFn, deps.downloadTimeoutMs ?? DOWNLOAD_TIMEOUT_MS)
     const ver = latest ?? (await queryVersion(cachedBin))
     spinner.done(
       `${A.bold("mdstream")} ${A.sky(ver ?? "latest")}  ${A.dim(hasCopy ? "updated" : "installed")}  ${A.faintWhite("→")}  ${A.dim(cachedBin)}`,

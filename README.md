@@ -176,7 +176,9 @@ The CLI does two setup steps by itself, one time:
   `-p` run does not. In the monorepo (dev mode) and in a compiled binary
   there is no clone.
 - **`mdstream`**, the Markdown renderer. An interactive start downloads it
-  into `~/.minimal-agent/bin/`. `MINIMAL_AGENT_NO_BINARY_SETUP=1` skips it.
+  into `~/.minimal-agent/bin/`, with a limit of 20 s. After the limit, the CLI
+  starts with plain output. `MINIMAL_AGENT_NO_BINARY_SETUP=1` skips the download
+  and the check for a newer release.
 
 The two steps are best-effort: with no network or no `git`, the CLI does not
 crash. But the providers are in the plugins repo, so a run from source with

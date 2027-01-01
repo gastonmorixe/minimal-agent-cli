@@ -527,7 +527,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   // human warn line on stderr (S38).
   let formatterCmd: string[] | undefined
   if (commandPlan.needsFormatter && stdioMode !== "protocol") {
-    const formatterResolution = await resolveFormatter(formatterExplicitArg)
+    const formatterResolution = await resolveFormatter(formatterExplicitArg, { env })
     if (formatterResolution.cmd) {
       // Append user-supplied extra args (--formatter-args / env / config),
       // then CLI defaults the user did not override (mdstream --table-fit).

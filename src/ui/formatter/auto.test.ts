@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -192,6 +200,122 @@ describe("resolveFormatter", () => {
     )
     expect(r.cmd).toBeUndefined()
     expect(existsSync(join(binDir, "mdstream"))).toBe(false)
+  })
+
+  describe("a network that stalls", () => {
+    /**
+     * A raw server: it reads a request, sends `reply`, and then keeps the
+     * connection open (`close: false`) or ends it.
+     */
+    function rawServer(reply: Uint8Array | null, close: boolean) {
+      return Bun.listen({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: {
+          data(socket) {
+            if (reply) socket.write(reply)
+            if (close) socket.end()
+          },
+        },
+      })
+    }
+
+    /** The headers of a full archive, then only the first half of its bytes. */
+    async function halfReply(): Promise<Uint8Array> {
+      const full = await tarball(`#!/bin/sh\n# ${crypto.randomUUID().repeat(400)}\n`)
+      const head = new TextEncoder().encode(
+        `HTTP/1.1 200 OK\r\nContent-Type: application/gzip\r\nContent-Length: ${full.length}\r\n\r\n`,
+      )
+      const half = full.subarray(0, Math.floor(full.length / 2))
+      return new Uint8Array([...head, ...half])
+    }
+
+    /** Deps where the tag lookup answers and the download goes to `port`. */
+    function stallDeps(port: number, over: Partial<ResolveFormatterDeps> = {}) {
+      const base = deps(null, "v0.3.9", { downloadTimeoutMs: 300, ...over })
+      return {
+        ...base,
+        fetchFn: (async (url: string, init?: RequestInit) =>
+          url.endsWith("/releases/latest")
+            ? base.fetchFn!(url)
+            : fetch(`http://127.0.0.1:${port}/`, init)) as unknown as typeof fetch,
+      }
+    }
+
+    const cases = {
+      "never answers": { reply: async () => null, close: false },
+      "stops in the middle of the body": { reply: halfReply, close: false },
+      "closes in the middle of the body": { reply: halfReply, close: true },
+    }
+    for (const [name, c] of Object.entries(cases)) {
+      test(`a server that ${name}: plain output, and no file is installed`, async () => {
+        const server = rawServer(await c.reply(), c.close)
+        try {
+          const r = await resolveFormatter(undefined, stallDeps(server.port))
+          expect(r.cmd).toBeUndefined()
+          expect(strip(r.warn ?? "")).toContain("could not install mdstream")
+          expect(readdirSync(binDir)).toEqual([])
+        } finally {
+          server.stop(true)
+        }
+      }, 3000)
+
+      test(`a server that ${name}: an older copy stays and is used`, async () => {
+        const bin = join(binDir, "mdstream")
+        writeFileSync(bin, "v0.3.7 copy")
+        const server = rawServer(await c.reply(), c.close)
+        try {
+          const r = await resolveFormatter(
+            undefined,
+            stallDeps(server.port, { queryVersion: async () => "v0.3.7" }),
+          )
+          expect(r.cmd).toEqual([bin])
+          expect(readFileSync(bin, "utf8")).toBe("v0.3.7 copy")
+          expect(readdirSync(binDir)).toEqual(["mdstream"])
+        } finally {
+          server.stop(true)
+        }
+      }, 3000)
+    }
+
+    test("the warning names the time limit", async () => {
+      const server = rawServer(null, false)
+      try {
+        const r = await resolveFormatter(undefined, stallDeps(server.port))
+        expect(strip(r.warn ?? "")).toContain("the download did not finish in 0.3 s")
+      } finally {
+        server.stop(true)
+      }
+    }, 3000)
+  })
+
+  describe("MINIMAL_AGENT_NO_BINARY_SETUP=1", () => {
+    test("with nothing installed: plain output, no request", async () => {
+      const r = await resolveFormatter(
+        undefined,
+        deps(await tarball(), "v0.3.9", { env: { MINIMAL_AGENT_NO_BINARY_SETUP: "1" } }),
+      )
+      expect(r.cmd).toBeUndefined()
+      expect(strip(r.warn ?? "")).toContain("MINIMAL_AGENT_NO_BINARY_SETUP=1")
+      expect(fetched).toEqual([])
+    })
+
+    test("an older copy is used with no request", async () => {
+      const bin = join(binDir, "mdstream")
+      writeFileSync(bin, "v0.3.7 copy")
+      const r = await resolveFormatter(
+        undefined,
+        deps(
+          await tarball(),
+          "v0.3.9",
+          { env: { MINIMAL_AGENT_NO_BINARY_SETUP: "1" } },
+          { [bin]: "v0.3.7" },
+        ),
+      )
+      expect(r.cmd).toEqual([bin])
+      expect(readFileSync(bin, "utf8")).toBe("v0.3.7 copy")
+      expect(fetched).toEqual([])
+    })
   })
 
   test("an unsupported platform with no copy warns", async () => {

@@ -21,6 +21,12 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Fixed
 
+- 2027-01-01: **A stalled network no longer holds the start of the CLI.** The download of
+  `mdstream` had no time limit, so a server that did not answer could stop the start. Now the
+  headers and the body have 20 s together. After that, the CLI keeps an older copy or starts
+  with plain output, and the warning gives the reason. `MINIMAL_AGENT_NO_BINARY_SETUP=1` now
+  skips this download and the check for a newer release, as the README says. Before, the CLI
+  ignored it here, and the tests that start the CLI could fail on a slow network.
 - 2026-12-31: **`Edit` and `Write` keep their checks when the file records cannot be
   opened.** Before, the session continued with all Read checks off. Now the session starts
   with empty records, and each file needs a new Read before a change. One warning on stderr
