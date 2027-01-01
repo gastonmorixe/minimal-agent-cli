@@ -9,6 +9,8 @@ import { CLI_CONTRACT_VERSION } from "@minimal-agent/core/plugin-api/types/cli-c
 import { stripAnsi } from "@minimal-agent/core/plugin-api/utils/term-width"
 
 import { builtinRegistry } from "../../cli/registry/index.ts"
+import { signalExitCode } from "../../editor/signal-exit.ts"
+import { oneShotExitCode } from "../../oneshot/exit-code.ts"
 import {
   buildCommandHelpModel,
   buildHelpModel,
@@ -235,6 +237,28 @@ describe("root help model (M-8d, spec 8.4)", () => {
       "minimal-agent --help --json prints this help as JSON",
       "github.com/gastonmorixe/minimal-agent",
     ])
+  })
+
+  test("learn more: the exit codes of a one-shot run agree with the code", () => {
+    const rows = section("learn-more")?.groups?.find((g) => g.title.startsWith("Exit codes"))?.rows
+    const summaryOf = (code: number): string =>
+      rows?.find((r) => r.term === String(code))?.summary ?? `no row for ${code}`
+    expect(rows?.map((r) => r.term)).toEqual(["0", "1", "2", "130", "143"])
+    const cut = { outcome: "truncated", stopReason: "context_window_exceeded" } as const
+    const limit = { outcome: "truncated", stopReason: "max_tokens" } as const
+    expect(summaryOf(oneShotExitCode({ outcome: "failed" }))).toContain("Failed")
+    expect(summaryOf(oneShotExitCode(cut))).toContain("incomplete (cut)")
+    expect(summaryOf(oneShotExitCode(limit))).toContain("output limit")
+    expect(summaryOf(signalExitCode("SIGINT"))).toContain("SIGINT")
+    expect(summaryOf(signalExitCode("SIGTERM"))).toContain("SIGTERM")
+  })
+
+  test("learn more: the retries", () => {
+    const groups = section("learn-more")?.groups ?? []
+    const rows = groups.find((g) => g.title === "Retries")?.rows ?? []
+    const text = rows.map((r) => `${r.term}: ${r.summary}`).join("\n")
+    expect(text).toContain("no limit, the wait grows to 60 s")
+    expect(text).toContain("at most 3 times, then exit 1")
   })
 
   test("the model is plain text: no ESC or C0 in any string", () => {

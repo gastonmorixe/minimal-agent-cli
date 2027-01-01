@@ -1,9 +1,9 @@
 /**
  * Built-in environment variables as registry data (plan M-8a, 2.1).
  *
- * The visible entries are the 44 rows of the root help ENVIRONMENT section,
+ * The visible entries are the rows of the root help ENVIRONMENT section,
  * in display order. `summary` is one line (no closing period). `set` is the
- * value that turns a switch on or off (16 rows), `default` the value when
+ * value that turns a switch on or off, `default` the value when
  * unset, `flag` the FlagSpec a variable backs. Help makes notes from these
  * three fields, so the text does not repeat them. `description` holds
  * longer text that root help does not print (R-13, plan M-8d).
@@ -51,6 +51,28 @@ const VISIBLE_ENV: readonly BuiltinEnvSpec[] = [
     name: "MINIMAL_AGENT_NET_DBG",
     set: "1",
     summary: "Mirror raw HTTP traffic to ~/.minimal-agent/net-dbg/",
+  },
+  // The provider plugins read the next 3 variables. A provider package has a
+  // `provider.json` and no `manifest.json`, so it has no `cli.helpSections`.
+  {
+    name: "MINIMAL_AGENT_OPENAI_WEBSOCKET",
+    set: "1",
+    summary: "Use a WebSocket for OpenAI Responses, not with MINIMAL_AGENT_TRANSPORT=fetch",
+    description: ["Default: off. It sends only the new items of a turn."],
+  },
+  {
+    name: "MINIMAL_AGENT_OPENAI_CHATGPT_UPLOADS",
+    summary:
+      "OpenAI file uploads with the ChatGPT login. On by default, 0 turns them off. Uploaded files stay on the account",
+    description: [
+      "Each value other than 1, true, on and yes turns them off. It does not apply to an API key.",
+    ],
+  },
+  {
+    name: "MINIMAL_AGENT_FILES_API_THRESHOLD_BYTES",
+    summary:
+      "Upload each file of this size or more, in bytes. Unset: 10 bytes for Anthropic, 100 KB for OpenAI when a request has 4 MB of files",
+    description: ["A value also turns off the 4 MB rule of OpenAI. 0 uploads each file."],
   },
   { name: "CLAUDE_CODE_EXTRA_METADATA", summary: "JSON object merged into metadata.user_id" },
   {

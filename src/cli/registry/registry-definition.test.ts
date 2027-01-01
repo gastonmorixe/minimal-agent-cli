@@ -286,13 +286,13 @@ describe("global flags", () => {
 })
 
 describe("env", () => {
-  test("55 visible rows, as in root help", () => {
-    expect(reg.env.filter((e) => e.hidden !== true).length).toBe(55)
+  test("58 visible rows, as in root help", () => {
+    expect(reg.env.filter((e) => e.hidden !== true).length).toBe(58)
   })
 
-  test("20 visible rows carry a value hint (NAME=1 or NAME=0)", () => {
+  test("21 visible rows carry a value hint (NAME=1 or NAME=0)", () => {
     const set = reg.env.filter((e) => e.set !== undefined)
-    expect(set.length).toBe(20)
+    expect(set.length).toBe(21)
     expect(set.every((e) => e.set === "1" || e.set === "0")).toBe(true)
   })
 

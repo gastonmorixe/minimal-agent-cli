@@ -90,4 +90,20 @@ describe("renderHelp", () => {
     expect(text).toContain("-d, --debug")
     expect(text).toContain("Enable debug logging (env: DEBUG)")
   })
+
+  test("documents the file upload and WebSocket settings of the provider plugins", () => {
+    const text = rootText().replaceAll(/\s+/gu, " ")
+    expect(text).toContain(
+      "MINIMAL_AGENT_OPENAI_WEBSOCKET Use a WebSocket for OpenAI Responses, " +
+        "not with MINIMAL_AGENT_TRANSPORT=fetch (set to 1)",
+    )
+    expect(text).toContain(
+      "MINIMAL_AGENT_OPENAI_CHATGPT_UPLOADS OpenAI file uploads with the ChatGPT login. On by " +
+        "default, 0 turns them off. Uploaded files stay on the account",
+    )
+    expect(text).toContain(
+      "MINIMAL_AGENT_FILES_API_THRESHOLD_BYTES Upload each file of this size or more, in " +
+        "bytes. Unset: 10 bytes for Anthropic, 100 KB for OpenAI when a request has 4 MB of files",
+    )
+  })
 })

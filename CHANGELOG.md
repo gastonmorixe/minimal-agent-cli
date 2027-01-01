@@ -37,6 +37,11 @@ terminal client is being moved out of `minimal-agent-core` into this repo
   Known limits: in the first 2 s at most, a key that comes 25 to 65 ms after ESC can be lost
   or changed. When the CLI ends before the terminal answers, the answer can show as text at
   the shell prompt. It runs no command.
+- 2027-01-01: **`--help` shows the new OpenAI settings.** ENVIRONMENT has 3 new rows:
+  `MINIMAL_AGENT_OPENAI_WEBSOCKET`, `MINIMAL_AGENT_OPENAI_CHATGPT_UPLOADS` and
+  `MINIMAL_AGENT_FILES_API_THRESHOLD_BYTES`. The Anthropic plugin also reads the last one.
+  The README has the same settings, and says that `MINIMAL_AGENT_TRANSPORT=fetch` turns the
+  WebSocket off. Needs the plugins of the same release.
 
 ### Fixed
 
@@ -108,6 +113,11 @@ terminal client is being moved out of `minimal-agent-core` into this repo
   `max_tokens` cap, and with `json`, `stream-json` and `open-responses` also for
   `aborted`, as before. A failed `--output-schema` check still exits 1, and
   SIGTERM still exits 143.
+- 2027-01-01: **The help and the README tell the exit codes and the retries.**
+  `minimal-agent --help` has two new groups at its end, in LEARN MORE: the exit codes of
+  a one-shot run (0, 1, 2, 130, 143), and which failures are sent again and how many
+  times. `--help --json` has them too. The README has the same facts in "Exit codes and
+  retries".
 - 2026-12-31: **A summary that fails or is cut no longer replaces the history.** When
   the summary of `/compact` is not complete or its request fails, the history does not
   change. The error gives the reason and the ways out: try again, use `/compact tail`

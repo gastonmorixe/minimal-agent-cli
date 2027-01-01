@@ -294,6 +294,36 @@ const DOCS: readonly (readonly [string, string])[] = [
   ["core docs/changes/", "Per-change write-ups, dated"],
 ]
 
+/**
+ * Static LEARN MORE groups: the exit codes of a one-shot run
+ * (`oneshot/exit-code.ts`) and the retries (core `llm/transport/retry-policy.ts`).
+ * They are groups: the contract has no section id of their own.
+ */
+const RUN_END_NOTES: readonly {
+  readonly title: string
+  readonly rows: readonly (readonly [string, string])[]
+}[] = [
+  {
+    title: "Exit codes of a one-shot run (-p)",
+    rows: [
+      ["0", "Completed. Also when the answer stops at the output limit, and for a refusal"],
+      ["1", "Failed, or the answer is incomplete (cut), or it does not match --output-schema"],
+      ["2", "Wrong option or option value"],
+      ["130", "Stopped by Ctrl+C (SIGINT)"],
+      ["143", "Stopped by SIGTERM"],
+    ],
+  },
+  {
+    title: "Retries",
+    rows: [
+      ["Connection fault", "Sent again with no limit, the wait grows to 60 s. Also an empty body"],
+      ["Cut, no answer yet", "For example only reasoning. Sent again at most 3 times, then exit 1"],
+      ["Cut in the answer", "Continued one time. A second cut in a row: exit 1"],
+      ["Stop a run", "Ctrl+C or SIGTERM. No option limits the retries"],
+    ],
+  },
+]
+
 /** Root EXAMPLES: `minimal-agent <argv>`, with no `$` prompt (spec 8.6 mock). */
 function rootExampleRows(reg: BuiltinRegistry, program: HelpModelProgram): HelpModelRow[] {
   return (reg.root.examples ?? []).map((ex) =>
@@ -393,6 +423,10 @@ function buildRootModel(
         PROJECT_URL,
       ],
       rows: DOCS.map(([term, summary]) => row(term, summary)),
+      groups: RUN_END_NOTES.map(({ title, rows }) => ({
+        title,
+        rows: rows.map(([term, summary]) => row(term, summary)),
+      })),
     },
   ]
   return {

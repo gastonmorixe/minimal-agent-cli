@@ -152,6 +152,39 @@ Useful flags:
 - **Skip quota check:** `--skip-quota`
 - **Delta proxy:** `--proxy-speedup-endpoint <url>`, `--proxy-speedup-key <key>`, `--proxy-speedup-upstream <url>`, `--proxy-speedup-surface <id>` (see "Delta proxy")
 
+### Exit codes and retries
+
+A one-shot run (`-p`, piped input or a prompt argument) ends with one of these codes:
+
+| Code | Meaning |
+| ---: | --- |
+| 0 | The run completed. Also when the answer stops at the output limit, and for a refusal |
+| 1 | The run failed, the answer is incomplete (cut), or it does not match `--output-schema` |
+| 2 | Wrong option or option value |
+| 130 | Stopped by Ctrl+C (SIGINT) |
+| 143 | Stopped by SIGTERM |
+
+With code 1, stderr or the JSON output gives the reason. To find an answer that stopped
+at the output limit, read `stopReason` in the `result` line of `--output-format json`:
+it is `max_tokens`. 130 and 143 are the codes that a shell shows for a run that a signal
+stopped.
+
+The CLI sends a failed request again by itself:
+
+- **Connection fault, server error, rate limit or empty body:** no limit. The wait
+  grows to 60 s. A longer wait that the server asks for wins.
+- **Reply that was cut before an answer (for example after only reasoning) or inside a
+  tool call:** at most 3 more times, then the run stops with code 1.
+- **Reply that was cut in the answer:** the text stays and the run continues one time. A second cut in a row
+  stops the run with code 1.
+- **Permanent error (for example a refused request):** not sent again, code 1.
+
+Known gap: when the provider marks a reply as complete, but it has no text and no tool
+call, the run ends with code 0 and an empty result. It is not sent again.
+
+No option or variable limits the retries or the time of a run. To stop a run, press
+Ctrl+C or send SIGTERM.
+
 ### First run
 
 On a clean machine (no `~/.minimal-agent/` yet), sign in first:
@@ -431,7 +464,10 @@ Common environment variables:
 - **`MINIMAL_AGENT_LOG_STDERR=1`:** Mirror every diagnostic to stderr.
 - **`VERBOSE=1`:** Avoid truncating debug output.
 - **`MINIMAL_AGENT_CONFIG`:** Use a custom config file.
-- **`MINIMAL_AGENT_TRANSPORT`:** Select `http2` or `fetch`.
+- **`MINIMAL_AGENT_TRANSPORT`:** Select `http2` (default) or `fetch`. With `fetch`, the OpenAI WebSocket is off.
+- **`MINIMAL_AGENT_OPENAI_WEBSOCKET=1`:** Use a WebSocket for OpenAI Responses (default off). It sends only the new items of a turn. It does not use `HTTPS_PROXY`.
+- **`MINIMAL_AGENT_OPENAI_CHATGPT_UPLOADS=0`:** Turn off OpenAI file uploads with the ChatGPT login (default on). Each value other than `1`, `true`, `on` and `yes` turns them off. An empty value keeps them on. Uploaded files stay on your ChatGPT account, and we know no call that deletes them. This variable does not apply to an API key.
+- **`MINIMAL_AGENT_FILES_API_THRESHOLD_BYTES`:** Upload each image or file of this size or more, in bytes (`0` uploads each one). The OpenAI and Anthropic plugins read it. When it is not set, Anthropic uploads from 10 bytes. OpenAI uploads each file of 100 KB or more, but only when the request has 4 MB or more of files. A value turns off this 4 MB rule.
 - **`MINIMAL_AGENT_ALLOW_FETCH_FALLBACK=1`:** Permit fetch fallback after an HTTP/2 failure.
 - **`MINIMAL_AGENT_NET_DBG=1`:** Mirror raw HTTP traffic to `~/.minimal-agent/net-dbg/` (honors `MINIMAL_AGENT_HOME`).
 - **`MINIMAL_AGENT_STREAM_IDLE_TIMEOUT_MS`:** Mid-stream idle limit in ms (default 30 s; minimum 1 s).
