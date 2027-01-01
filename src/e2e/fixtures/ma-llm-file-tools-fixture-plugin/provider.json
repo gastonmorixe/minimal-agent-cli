@@ -1,0 +1,8 @@
+{
+  "id": "file-tools-fixture",
+  "name": "LLM Provider: File Tools Fixture",
+  "version": "0.1.0",
+  "description": "Test-only provider for the Read record e2e test. It calls the tools of a script, one for each request.",
+  "entry": "./index.ts",
+  "export": "fileToolsFixtureProviderPlugin"
+}

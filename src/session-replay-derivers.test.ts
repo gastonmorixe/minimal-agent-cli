@@ -359,10 +359,35 @@ describe("deriveEditDisplay", () => {
     const plain = stripAnsi(d!.display!)
     // The header row names the file, so the display drops the file headers.
     expect(plain).not.toContain("--- a/")
-    expect(plain).toMatch(/^\+\d+ −\d+\n@@ /)
+    // The place in the file is unknown: no `@@` row, so no line numbers.
+    expect(plain).toBe('+1 −1\n-"foo": 1\n+"foo": 2')
     // The exact whole-line replacement: both lines surface as -/+.
     expect(plain).toContain('-"foo": 1')
     expect(plain).toContain('+"foo": 2')
+  })
+
+  it.each([
+    ["foo", ""],
+    ["foo", "foo\n"],
+    ["foo\n", "bar"],
+  ])("does not infer EOF from fragments %j to %j", (old_string, new_string) => {
+    const d = deriveEditDisplay({ file_path: "/x", old_string, new_string })
+    const plain = stripAnsi(d?.display ?? "")
+    expect(plain).toContain("-foo")
+    expect(plain).not.toContain("\\ No newline at end of file")
+  })
+
+  it("keeps literal EOF marker text in removed and added lines", () => {
+    const marker = "\\ No newline at end of file"
+    const d = deriveEditDisplay({
+      file_path: "/x",
+      old_string: `old\n${marker}`,
+      new_string: `${marker}\nnew\n`,
+    })
+    const plain = stripAnsi(d?.display ?? "")
+    expect(plain).toContain(`-${marker}`)
+    expect(plain).toContain(`+${marker}`)
+    expect(plain.split(marker)).toHaveLength(3)
   })
 
   it("returns undefined when old_string is empty (no diff to compute)", () => {
@@ -407,7 +432,7 @@ describe("deriveWriteDisplay", () => {
     })
     expect(d?.display).toBeDefined()
     const plain = stripAnsi(d!.display!)
-    expect(plain.split("\n")[0]).toBe("new file · 3 lines")
+    expect(plain.split("\n")[0]).toBe("file written · 3 lines")
     // Read-style rows: no `+` marker, no footer at 10 lines or fewer.
     expect(plain.split("\n").slice(1)).toEqual(["1\tline a", "2\tline b", "3\tline c"])
     expect(d?.displayFooter).toBeUndefined()
@@ -417,7 +442,7 @@ describe("deriveWriteDisplay", () => {
     const content = Array.from({ length: 12 }, (_, i) => `row ${i + 1}`).join("\n")
     const d = deriveWriteDisplay({ file_path: "/abs/long.txt", content })
     const plain = stripAnsi(d!.display!).split("\n")
-    expect(plain[0]).toBe("new file · 12 lines")
+    expect(plain[0]).toBe("file written · 12 lines")
     expect(plain.slice(1)).toHaveLength(10)
     expect(plain.at(-1)).toBe("10\trow 10")
     expect(stripAnsi(d!.displayFooter!)).toBe("shown 10/12 L")
@@ -426,7 +451,13 @@ describe("deriveWriteDisplay", () => {
   it("gives the same display as the live new-file view", () => {
     const content = "a\nb"
     const live = newFileDisplay(buildFileDiff("/abs/x.txt", "", content, 0))
-    const d = deriveWriteDisplay({ file_path: "/abs/x.txt", content })
+    const d = deriveDisplayFallback({
+      toolName: "Write",
+      input: { file_path: "/abs/x.txt", content },
+      content: "ok",
+      outcome: { v: 1, bodyEnd: 2, annotations: [], data: { v: 1, newFile: true } },
+      isError: false,
+    })
     expect(d?.display).toBe(live.display)
   })
 

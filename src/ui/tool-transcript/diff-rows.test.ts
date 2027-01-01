@@ -7,6 +7,8 @@ import { renderUnifiedDiff } from "../../terminal-kit/unified-diff.ts"
 import {
   _resetDiffWrapLinesForTest,
   DIFF_WRAP_LINES_DEFAULT,
+  diffSummary,
+  displayPatch,
   isNewFileDisplay,
   newFileDisplay,
   newFileNumberedBody,
@@ -197,6 +199,16 @@ describe("renderDiffRows — hidden hunk headers (Edit, Write)", () => {
     expect(raw[3]).toBe("\x1b[2m ⋯\x1b[22m")
   })
 
+  it("puts no gap row between hunks that touch", () => {
+    const rows = renderDiffRows(
+      ["@@ -2,1 +2,2 @@", "-a", "+A", "+B", "@@ -3,1 +4,1 @@", "-c", "+C"],
+      undefined,
+      5,
+      { hideHunkHeaders: true },
+    )
+    expect(plain(rows)).toEqual(["2 -a", "2 +A", "3 +B", "3 -c", "4 +C"])
+  })
+
   it("keeps the @@ rows without the flag (ShowDiff)", () => {
     const rows = plain(renderDiffRows(twoHunks.split("\n"), undefined))
     expect(rows.filter((r) => r.includes("@@"))).toHaveLength(2)
@@ -212,6 +224,24 @@ describe("renderDiffRows — hidden hunk headers (Edit, Write)", () => {
       expect(shown.some((r) => r.includes("@@"))).toBe(false)
       expect(shown.filter((r) => r.trim().endsWith("⋯"))).toHaveLength(1)
     }
+  })
+})
+
+describe("diffSummary", () => {
+  const file = (word: string) => Array.from({ length: 4000 }, (_, i) => `${word} ${i}\n`).join("")
+
+  it("gives no counts for a partial diff", () => {
+    const partial = buildFileDiff("/a.txt", file("old"), file("new"))
+    expect(diffSummary(partial, false)).toBe("large change · only the start is shown")
+    expect(diffSummary(buildFileDiff("/a.txt", "a", "a\n"), false)).toBe("+1 −1")
+  })
+
+  it("shows the note of a partial diff with no line number", () => {
+    const patch = displayPatch(buildFileDiff("/a.txt", file("old"), file("new")))
+    const rows = plain(renderDiffRows(patch.split("\n"), undefined, 5, { hideHunkHeaders: true }))
+    expect(rows[0]).toBe(" 1 -old 0")
+    expect(rows.at(-2)).toBe("20 +new 19")
+    expect(rows.at(-1)).toStartWith("   \\ The change is too large")
   })
 })
 

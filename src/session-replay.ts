@@ -55,11 +55,7 @@ import {
 import { c, faintThinkingChunk } from "./ui/style/ansi.ts"
 import { modeLabelFgOpen, modePromptPrefixForId } from "./ui/style/mode-prompt.ts"
 import { highlightReadBody } from "./ui/tool-transcript/code-highlight-render.ts"
-import {
-  isNewFileDisplay,
-  newFileDisplay,
-  newFileNumberedBody,
-} from "./ui/tool-transcript/diff-rows.ts"
+import { isNewFileDisplay, newFileNumberedBody } from "./ui/tool-transcript/diff-rows.ts"
 import {
   formatToolHeaderRows,
   formatToolPreview,
@@ -553,7 +549,10 @@ export async function replayToScrollback(
                 language,
                 codeHighlighter,
               )
-              if (highlighted !== null) display = newFileDisplay(patch, highlighted).display
+              // Keep the label row: it tells if the file was new.
+              if (highlighted !== null) {
+                display = `${display.slice(0, display.indexOf("\n"))}\n${highlighted}`
+              }
             }
           }
           if (

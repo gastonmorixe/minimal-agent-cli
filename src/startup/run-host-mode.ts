@@ -437,7 +437,7 @@ function buildHostRuntime(
     const resume =
       resumeSid === undefined
         ? undefined
-        : prepareHostResume(resumeSid, sessionDeps, input.sessionsDir)
+        : prepareHostResume(resumeSid, sessionDeps, input.sessionsDir, stderr)
     opened = true
     const sid = resumeSid ?? input.sessionId
     const deps = resume?.deps ?? sessionDeps

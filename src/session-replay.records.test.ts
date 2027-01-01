@@ -168,7 +168,7 @@ describe("toolDisplaysFromRecords", () => {
     const entry = map.get("tu_w")
     expect(entry?.display).toBeDefined()
     const plain = stripAnsi(entry!.display!)
-    expect(plain.split("\n")[0]).toBe("new file · 3 lines")
+    expect(plain.split("\n")[0]).toBe("file written · 3 lines")
     // A created file shows Read-style `N\t<code>` rows, no `+` marker.
     expect(plain.split("\n").slice(1)).toEqual(["1\t# Hello", "2\t", "3\tworld"])
     expect(entry?.displayFooter).toBeUndefined()

@@ -17,6 +17,14 @@ export function renderStoreUnavailableWarning(
   return [`  ${c.boldYellow("warn")} ${kind} store unavailable: ${reason}`]
 }
 
+/** Render the warning shown when the saved file records of a session cannot be read. */
+export function renderFileRecordsUnreadableWarning(path: string, reason: string): string[] {
+  return [
+    `  ${c.boldYellow("warn")} file-tracking records cannot be read (${reason}): ${path}. ` +
+      "Edit and Write need a new Read of each file",
+  ]
+}
+
 /** Render the warning shown when resuming from a session that still appears live. */
 export function renderLiveSessionWarning(input: {
   sid: string

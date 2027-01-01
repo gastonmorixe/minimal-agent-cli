@@ -10,6 +10,7 @@ import type { SidebandApi } from "@minimal-agent/core/host/sideband"
 import { expandTabs } from "@minimal-agent/core/plugin-api/utils/term-width"
 import type { Finding, FindingSeverity } from "@minimal-agent/core/sdk/tool-lifecycle"
 import type { AnsiWrapper } from "../../terminal-kit/ansi.ts"
+import { visibleControls } from "../../terminal-kit/patch-text.ts"
 import { c } from "../style/ansi.ts"
 import { wrapPreserving } from "./diff-rows.ts"
 import { toolPreviewBodyWidth } from "./preview-width.ts"
@@ -78,9 +79,8 @@ function styleMessageLine(line: string, inDiff: boolean): { text: string; inDiff
 function findingRows(f: Finding, width: number | undefined): string[] {
   const loc = locationFragment(f)
   const locPart = loc ? `${c.dim(loc)} ` : ""
-  const codePart = f.code ? `${c.dim(f.code)} ` : ""
-  const lines = f.message
-    .replace(/\r\n?/g, "\n")
+  const codePart = f.code ? `${c.dim(visibleControls(f.code))} ` : ""
+  const lines = visibleControls(f.message.replace(/\r\n?/g, "\n"))
     .replace(/\n+$/, "")
     .split("\n")
     .map((l) => expandTabs(l, 0, 4))

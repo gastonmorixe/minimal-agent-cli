@@ -256,6 +256,7 @@ describe("S38: sink plan by stdio mode", () => {
     expect(planDiagnosticSinks({ showHeader: false, env, mode: "protocol" })).toEqual({
       scrollback: false,
       stderrMirror: false,
+      oneShotWarnings: true,
       requestDumpLog: false,
     })
   })
@@ -264,14 +265,23 @@ describe("S38: sink plan by stdio mode", () => {
     expect(planDiagnosticSinks({ showHeader: false, env, mode: "protocol", debug: true })).toEqual({
       scrollback: false,
       stderrMirror: false,
+      oneShotWarnings: true,
       requestDumpLog: true,
     })
+  })
+
+  it("host mode gets no one-shot warnings, and the full mirror replaces them", () => {
+    const run = { showHeader: false, mode: "protocol" as const }
+    expect(planDiagnosticSinks({ ...run, env, hostMode: true }).oneShotWarnings).toBe(false)
+    const logEnv = { MINIMAL_AGENT_LOG_STDERR: "1" }
+    expect(planDiagnosticSinks({ ...run, env: logEnv }).oneShotWarnings).toBe(false)
   })
 
   it("--debug mirrors diagnostics to stderr in print mode", () => {
     expect(planDiagnosticSinks({ showHeader: false, env, mode: "print", debug: true })).toEqual({
       scrollback: true,
       stderrMirror: true,
+      oneShotWarnings: false,
       requestDumpLog: true,
     })
   })
@@ -287,7 +297,12 @@ describe("S38: sink plan by stdio mode", () => {
   it("the REPL keeps the scrollback sink and gets no raw mirror from --debug", () => {
     expect(
       planDiagnosticSinks({ showHeader: true, env, mode: "interactive", debug: true }),
-    ).toEqual({ scrollback: true, stderrMirror: false, requestDumpLog: true })
+    ).toEqual({
+      scrollback: true,
+      stderrMirror: false,
+      oneShotWarnings: false,
+      requestDumpLog: true,
+    })
   })
 
   it("MINIMAL_AGENT_LOG_STDERR=1 still adds the mirror in every mode", () => {

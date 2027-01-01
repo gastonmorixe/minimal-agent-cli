@@ -10,7 +10,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { EventEmitter } from "node:events"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { SessionEntry } from "@minimal-agent/core"
@@ -153,6 +153,24 @@ describe("HostRuntime.resumeSession", () => {
     expect(log).toContain("first question")
     expect(log).toContain("second question")
     expect(log.split("\n").filter((l) => l.includes('"kind":"meta"'))).toHaveLength(1)
+  })
+
+  it("records that cannot be read: one warning on the given stderr, for the given folder", async () => {
+    saveSession(dir)
+    const records = join(dir, `${SAVED}.files.jsonl`)
+    mkdirSync(records)
+    const written: string[] = []
+    const input = makeInput(
+      async (ctx) => {
+        await (await runtimeOf(ctx).resumeSession(SAVED)).close()
+        return 0
+      },
+      dir,
+      [],
+    )
+    await runHostMode({ ...input, stderr: { write: (s: string) => written.push(s) > 0 } })
+    expect(process.exitCode).toBe(0)
+    expect(written).toEqual([expect.stringContaining(`(EISDIR): ${records}`)])
   })
 
   it("an unknown id throws session.not-found, then openSession still works", async () => {

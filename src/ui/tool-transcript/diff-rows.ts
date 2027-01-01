@@ -18,6 +18,7 @@
  * @module ui/tool-transcript/diff-rows
  */
 
+import { isPartialDiff } from "@minimal-agent/core/host/diff"
 import {
   codePointWidth,
   displayWidth,
@@ -25,6 +26,7 @@ import {
   stripAnsi,
 } from "@minimal-agent/core/plugin-api/utils/term-width"
 
+import { visibleControls } from "../../terminal-kit/patch-text.ts"
 import { c } from "../style/ansi.ts"
 import { truncHint } from "../style/truncate-hint.ts"
 
@@ -82,6 +84,8 @@ interface NumberedRow {
   inDiff: boolean
   /** True for an `@@ ... @@` hunk header row. */
   hunk: boolean
+  /** True for a hunk header with hidden old lines between it and the hunk before. */
+  gap: boolean
 }
 
 /**
@@ -98,11 +102,13 @@ function numberRows(lines: string[]): { rows: NumberedRow[]; maxLineNo: number }
   let newLeft = 0
   let inDiff = false
   let maxLineNo = 0
+  let oldEnd = Number.POSITIVE_INFINITY // The old line after the hunk before.
   for (const text of lines) {
     const plain = stripAnsi(text)
     const inHunk = oldLeft > 0 || newLeft > 0
     let lineNo: number | null = null
     let hunkRow = false
+    let gap = false
     if (inHunk && plain.startsWith("-") && oldLeft > 0) {
       lineNo = oldNo++
       oldLeft--
@@ -123,12 +129,14 @@ function numberRows(lines: string[]): { rows: NumberedRow[]; maxLineNo: number }
         oldLeft = hunk[2] === undefined ? 1 : Number(hunk[2])
         newNo = Number(hunk[3])
         newLeft = hunk[4] === undefined ? 1 : Number(hunk[4])
+        gap = oldNo > oldEnd
+        oldEnd = oldNo + oldLeft
         maxLineNo = Math.max(maxLineNo, oldNo + oldLeft, newNo + newLeft)
       } else if (plain.startsWith("--- ") || plain.startsWith("+++ ")) {
         inDiff = true
       }
     }
-    rows.push({ text, lineNo, inDiff, hunk: hunkRow })
+    rows.push({ text, lineNo, inDiff, hunk: hunkRow, gap })
   }
   return { rows, maxLineNo }
 }
@@ -355,9 +363,9 @@ function splitMarker(text: string): { marker: string; payload: string } | null {
  * means no width signal: rows are numbered but not wrapped.
  *
  * With `hideHunkHeaders` (Edit and Write), the `@@` rows still drive the
- * numbers but get no row of their own. The first hunk header is dropped.
- * Each later one becomes one dim `⋯` row in the number column, so a gap
- * between hunks stays visible.
+ * numbers but get no row of their own. A hunk after hidden lines gets one
+ * dim `⋯` row in the number column. A hunk that touches the one before gets none. A body with no `@@` row has no known line
+ * numbers (a resumed Edit with an old record), so it gets no number column.
  */
 export function renderDiffRows(
   lines: string[],
@@ -366,17 +374,16 @@ export function renderDiffRows(
   opts: { hideHunkHeaders?: boolean } = {},
 ): string[] {
   const { rows, maxLineNo } = numberRows(lines)
+  const noNumbers = opts.hideHunkHeaders === true && !rows.some((row) => row.hunk)
   const numW = Math.max(1, String(Math.max(0, maxLineNo - 1)).length)
   const blank = " ".repeat(numW + 1)
   const out: string[] = []
-  let hunksSeen = 0
   for (const row of rows) {
     if (opts.hideHunkHeaders && row.hunk) {
-      if (hunksSeen > 0) out.push(c.dim(HUNK_GAP.padStart(numW)))
-      hunksSeen++
+      if (row.gap) out.push(c.dim(HUNK_GAP.padStart(numW)))
       continue
     }
-    if (!row.inDiff) {
+    if (!row.inDiff || noNumbers) {
       out.push(...wrapDiffRow(expandTabs(row.text, BODY_START_COL), bodyWidth, maxRows))
       continue
     }
@@ -421,9 +428,11 @@ export function displayPatch(patch: string): string {
 /**
  * One dim summary row above an Edit/Write diff, in place of the old bold
  * `New file: <path>` title and rule: `new file · 9 lines` for a created
- * file, else `+3 −1` (added and removed line counts).
+ * file, else `+3 −1` (added and removed line counts). A partial diff does
+ * not give the counts, so its summary has none.
  */
 export function diffSummary(patch: string, isNew: boolean): string {
+  if (isPartialDiff(patch)) return "large change · only the start is shown"
   let added = 0
   let removed = 0
   let inHunk = false
@@ -458,12 +467,13 @@ export function newFileLines(patch: string): string[] {
 /**
  * The `N\t<code>` rows a new-file preview shows: the first
  * {@link NEW_FILE_PREVIEW_LINES} lines. Live and replay highlight this
- * exact text (`highlightReadBody`), so both give the same rows.
+ * exact text (`highlightReadBody`), so both give the same rows. Control
+ * characters of the file have their visible form.
  */
 export function newFileNumberedBody(patch: string): string {
   return newFileLines(patch)
     .slice(0, NEW_FILE_PREVIEW_LINES)
-    .map((line, i) => `${i + 1}\t${line}`)
+    .map((line, i) => `${i + 1}\t${visibleControls(line)}`)
     .join("\n")
 }
 
@@ -471,22 +481,24 @@ export function newFileNumberedBody(patch: string): string {
  * Display and footer for a Write that created a file: the dim
  * `new file · N lines` summary row, then Read-style `N\t<code>` rows
  * (`highlighted` when a highlighter ran, else plain). A file longer than
- * {@link NEW_FILE_PREVIEW_LINES} gets a dim `shown 10/N L` footer.
+ * {@link NEW_FILE_PREVIEW_LINES} gets a dim `shown 10/N L` footer. A replay
+ * gives its own `label` (`file written · …`) when the file was possibly not new.
  */
 export function newFileDisplay(
   patch: string,
   highlighted?: string | null,
+  label: string = diffSummary(patch, true),
 ): { display: string; footer?: string } {
   const total = newFileLines(patch).length
   const body = highlighted ?? newFileNumberedBody(patch)
-  const display = `${c.dim(diffSummary(patch, true))}\n${body}`
+  const display = `${c.dim(label)}\n${body}`
   if (total <= NEW_FILE_PREVIEW_LINES) return { display }
   return { display, footer: c.dim(`shown ${NEW_FILE_PREVIEW_LINES}/${total} L`) }
 }
 
 /**
  * True when a Write display is a {@link newFileDisplay} body: its 1st row
- * (ANSI stripped) is the `new file · ` summary and its 2nd row is a
+ * (ANSI stripped) is the `new file · ` or `file written · ` summary and its 2nd row is a
  * Read-style `N\t` row, not a diff row. Both checks keep a plugin or
  * persisted display that only looks numbered from a false match.
  */
@@ -494,7 +506,7 @@ export function isNewFileDisplay(display: string): boolean {
   const nl = display.indexOf("\n")
   return (
     nl >= 0 &&
-    stripAnsi(display.slice(0, nl)).startsWith("new file · ") &&
+    /^(?:new file|file written) · /.test(stripAnsi(display.slice(0, nl))) &&
     READ_ROW_RE.test(display.slice(nl + 1))
   )
 }

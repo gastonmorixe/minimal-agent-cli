@@ -19,7 +19,7 @@ import { AGENT_VERSION } from "@minimal-agent/core/host/build-info"
 import { loadSession } from "@minimal-agent/core/host/session-restore"
 import type { SidebandReader } from "@minimal-agent/core/host/sideband"
 import { BlobStore, loadBlobStoreConfig } from "@minimal-agent/core/host-kit/blob-store"
-import { FileTrackingStore } from "@minimal-agent/core/host-kit/file-tracking-store"
+import type { FileTrackingStore } from "@minimal-agent/core/host-kit/file-tracking-store"
 import { defaultSessionsDir, SessionStore } from "@minimal-agent/core/host-kit/session-store"
 import { recordedAgentVersion } from "../cli/build-info.ts"
 import { redactArgv } from "../cli/redact-argv.ts"
@@ -29,6 +29,7 @@ import {
   renderStoreUnavailableWarning,
 } from "../ui/chrome/session-store-boot.ts"
 import { type CommandOutput, writeCommandRows } from "../ui/command-output.ts"
+import { openFileTracking } from "./file-tracking-boot.ts"
 
 /** Inputs for {@link bootSessionStores}. */
 export interface SessionStoreBootOptions {
@@ -74,13 +75,13 @@ export interface SessionStoreBootResult {
   /** The blob store, or `null` when disabled/unavailable. */
   blobStore: BlobStore | null
   /**
-   * Durable per-session file-observation tracker (`<sid>.files.jsonl`),
-   * or `null` when unavailable. Read/Edit/Write safety and the FilesStats
-   * tool read from it; fork/resume persistence rides the same sidecar
-   * copy convention `SessionStore.fork` already applies to `<sid>.*`
+   * Durable per-session file-observation tracker (`<sid>.files.jsonl`).
+   * Never null, see `openFileTracking`. Read/Edit/Write safety and the
+   * FilesStats tool read from it; fork/resume persistence rides the same
+   * sidecar copy convention `SessionStore.fork` already applies to `<sid>.*`
    * files.
    */
-  fileTrackingStore: FileTrackingStore | null
+  fileTrackingStore: FileTrackingStore
   /**
    * The open error of an in-place resume (same sid) that has no store.
    * Unset on every other path. A sub-agent stops on it, because a resume
@@ -208,27 +209,12 @@ export async function bootSessionStores(
 
   // Per-session file-observation tracker for Read/Edit/Write safety and the
   // FilesStats tool. Lives at `~/.minimal-agent/sessions/<sid>.files.jsonl`.
-  // Best-effort like the session store: when it cannot be built the tools
-  // degrade to the previous no-tracking behavior (Edit/Write proceed without
-  // a read prerequisite). On fork resume the `<sid>.files.jsonl` sidecar is
-  // copied by `SessionStore.fork`'s existing `<sid>.*` convention, so the
-  // observation history survives resume.
-  let fileTrackingStore: FileTrackingStore | null = null
-  try {
-    fileTrackingStore = new FileTrackingStore({
-      sid,
-      dir: defaultSessionsDir(),
-      cwd: process.cwd(),
-    })
-  } catch (err) {
-    writeCommandRows(
-      renderStoreUnavailableWarning(
-        "file-tracking",
-        err instanceof Error ? err.message : String(err),
-      ),
-      output,
-    )
-  }
+  // A fault warns and gives an empty or memory-only store, never null, because
+  // Edit and Write make no check without a store. On fork resume the
+  // `<sid>.files.jsonl` sidecar is copied by `SessionStore.fork`'s existing
+  // `<sid>.*` convention, so the observation history survives resume.
+  const forkedFrom = resumeSame ? undefined : (resumeSid ?? undefined)
+  const fileTrackingStore = openFileTracking(sid, defaultSessionsDir(), output, forkedFrom)
 
   // Soft warn-on-resume: if another agent process appears to be live on
   // this same session, the user is about to fork the conversation.

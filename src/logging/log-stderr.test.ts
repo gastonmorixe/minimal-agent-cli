@@ -40,6 +40,19 @@ describe("StderrMirrorSink — write format", () => {
     expect(written).toEqual(["[WARN] test.src: hello\n"])
   })
 
+  it("with `sources`, writes only the events of these sources", () => {
+    const written: string[] = []
+    const bus = createDiagnosticBus()
+    const sink = new StderrMirrorSink({
+      write: (s) => written.push(s),
+      sources: new Set(["test.src"]),
+    })
+    sink.attach(bus)
+    bus.emit(event({ source: "other.src" }))
+    bus.emit(event())
+    expect(written).toEqual(["[WARN] test.src: hello\n"])
+  })
+
   it("appends structured-data k=v pairs after the message", () => {
     const written: string[] = []
     const bus = createDiagnosticBus()

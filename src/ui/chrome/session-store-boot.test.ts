@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test"
 import { stripAnsi } from "@minimal-agent/core/plugin-api/utils/term-width"
 
 import {
+  renderFileRecordsUnreadableWarning,
   renderLiveSessionWarning,
   renderSessionDriftWarning,
   renderStoreUnavailableWarning,
@@ -16,6 +17,11 @@ describe("session-store boot chrome", () => {
     expect(renderStoreUnavailableWarning("blob", "disabled").map(stripAnsi)).toEqual([
       "  warn blob store unavailable: disabled",
     ])
+    expect(renderFileRecordsUnreadableWarning("/s/a.files.jsonl", "EACCES").map(stripAnsi)).toEqual(
+      [
+        "  warn file-tracking records cannot be read (EACCES): /s/a.files.jsonl. Edit and Write need a new Read of each file",
+      ],
+    )
   })
 
   it("renders resume hazard warnings", () => {

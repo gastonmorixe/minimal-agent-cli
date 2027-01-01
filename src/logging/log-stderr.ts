@@ -35,6 +35,8 @@ export interface StderrMirrorSinkOptions {
   write?: (chunk: string) => void
   /** Minimum severity (highest severity number still logged). Default Debug. */
   level?: Severity
+  /** Mirror only these sources. Default: all. */
+  sources?: ReadonlySet<string>
 }
 
 /**
@@ -46,6 +48,7 @@ export interface StderrMirrorSinkOptions {
 export class StderrMirrorSink {
   private readonly write: (s: string) => void
   private readonly level: Severity
+  private readonly sources: ReadonlySet<string> | undefined
   private disposeFn: (() => void) | null = null
 
   constructor(opts: StderrMirrorSinkOptions = {}) {
@@ -59,6 +62,7 @@ export class StderrMirrorSink {
         }
       })
     this.level = opts.level ?? Severity.Debug
+    this.sources = opts.sources
   }
 
   attach(bus: DiagnosticBus): void {
@@ -73,6 +77,7 @@ export class StderrMirrorSink {
 
   private onEvent(e: LogEvent): void {
     if (e.severity > this.level) return
+    if (this.sources && !this.sources.has(e.source)) return
     try {
       this.write(formatLine(e))
     } catch {

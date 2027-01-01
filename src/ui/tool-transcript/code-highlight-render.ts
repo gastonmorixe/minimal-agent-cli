@@ -1,5 +1,6 @@
 import { ANSI_CODES } from "../../terminal-kit/ansi.ts"
 import { PALETTE } from "../../terminal-kit/palette.ts"
+import { patchRowKinds, visibleControls, visiblePatch } from "../../terminal-kit/patch-text.ts"
 
 import {
   type CodeHighlighter,
@@ -75,14 +76,12 @@ const PHP_SOURCE_TOKEN = "PHP Source"
  * refinement exists to fix, merely moved to the context line.
  */
 function changedPayload(patch: string): string {
-  const body: string[] = []
-  for (const line of patch.split("\n")) {
-    // Only a space after the marker makes these headers. A deleted `--$i;` shows
-    // up as `---$i;` and is real body content, not a file header.
-    if (line.startsWith("--- ") || line.startsWith("+++ ") || line.startsWith("@@")) continue
-    if (line.startsWith("-") || line.startsWith("+")) body.push(line.slice(1))
-  }
-  return body.join("\n")
+  const lines = patch.split("\n")
+  const kinds = patchRowKinds(lines)
+  return lines
+    .filter((_, i) => kinds[i] === "removed" || kinds[i] === "added")
+    .map((line) => line.slice(1))
+    .join("\n")
 }
 
 /**
@@ -109,7 +108,7 @@ export async function highlightReadBody(
   language: string,
   highlighter: CodeHighlighter,
 ): Promise<string | null> {
-  const rows = numberedBody.split("\n")
+  const rows = visibleControls(numberedBody).split("\n")
   const parsed = rows.map((row) => row.match(/^(\d+)\t(.*)$/s))
   if (parsed.some((match) => match === null)) return null
 
@@ -132,25 +131,35 @@ export async function highlightReadBody(
  * soft background wash and retain the highlighter's token foregrounds.
  */
 export async function highlightUnifiedDiff(
-  patch: string,
+  rawPatch: string,
   language: string,
   highlighter: CodeHighlighter,
-  title?: string,
+  rawTitle?: string,
 ): Promise<string | null> {
+  const patch = visiblePatch(rawPatch)
+  const title = rawTitle === undefined ? undefined : visibleControls(rawTitle)
   const palette = resolveDiffPalette()
+  const lines = patch.split("\n")
+  const kinds = patchRowKinds(lines)
+  // mdstream takes each `---` and `+++` row for a file header and gives it no
+  // color. The local path below knows the changed line `-- text`.
+  const looksLikeHeader = lines.some(
+    (line, i) => kinds[i] !== "file" && (line.startsWith("---") || line.startsWith("+++")),
+  )
   // Decide on the changed lines only. mdstream lexes `-`/`+` bodies; context
   // rows reach the lexers only through its continuity pass, which a patch this
   // large may skip. A `<?php` that lives on a context row therefore must not
   // choose the grammar, or the added row stays flat.
   const diffLanguage = refineEmbeddedLanguage(language, changedPayload(patch))
-  const native = highlighter.highlightUnifiedDiff
-    ? await highlighter.highlightUnifiedDiff({
-        language: diffLanguage,
-        code: patch,
-        diffStyle: "bg-wash",
-        colors: palette.colors,
-      })
-    : null
+  const native =
+    highlighter.highlightUnifiedDiff && !looksLikeHeader
+      ? await highlighter.highlightUnifiedDiff({
+          language: diffLanguage,
+          code: patch,
+          diffStyle: "bg-wash",
+          colors: palette.colors,
+        })
+      : null
   if (native !== null) {
     // Order matters: darken the wash FIRST, then close it. The close only
     // inspects the end of each row and appends `SGR 49`, so running it last
@@ -158,13 +167,11 @@ export async function highlightUnifiedDiff(
     return withOptionalTitle(closeOpenBackgrounds(darkenNativeWash(native, palette.colors)), title)
   }
 
-  const lines = patch.split("\n")
   const oldPayload: string[] = []
   const newPayload: string[] = []
-  for (const line of lines) {
-    if (isFileHeader(line) || line.startsWith("@@")) continue
-    if (line.startsWith("-")) oldPayload.push(line.slice(1))
-    else if (line.startsWith("+")) newPayload.push(line.slice(1))
+  for (const [i, line] of lines.entries()) {
+    if (kinds[i] === "removed") oldPayload.push(line.slice(1))
+    else if (kinds[i] === "added") newPayload.push(line.slice(1))
     else if (line.startsWith(" ")) {
       oldPayload.push(line.slice(1))
       newPayload.push(line.slice(1))
@@ -202,15 +209,15 @@ export async function highlightUnifiedDiff(
   // row drives its wash from after the marker reset to the end of the row, so
   // trailing padding inherits it, and every other row starts with a full RESET
   // so an open wash can never bleed into it.
-  for (const line of lines) {
-    if (isFileHeader(line)) out.push(`${RESET}${BOLD}${line}${RESET}`)
-    else if (line.startsWith("@@")) out.push(`${RESET}${palette.hunk}${line}${RESET}`)
-    else if (line.startsWith("-")) {
+  for (const [i, line] of lines.entries()) {
+    if (kinds[i] === "file") out.push(`${RESET}${BOLD}${line}${RESET}`)
+    else if (kinds[i] === "hunk") out.push(`${RESET}${palette.hunk}${line}${RESET}`)
+    else if (kinds[i] === "removed") {
       const payload = reassertBackground(oldLines[oldIndex++] ?? "", palette.removalWash)
       out.push(
         `${palette.removalWash}${palette.removal}-${RESET}${palette.removalWash}${payload}${BACKGROUND_RESET}`,
       )
-    } else if (line.startsWith("+")) {
+    } else if (kinds[i] === "added") {
       const payload = reassertBackground(newLines[newIndex++] ?? "", palette.additionWash)
       out.push(
         `${palette.additionWash}${palette.addition}+${RESET}${palette.additionWash}${payload}${BACKGROUND_RESET}`,
@@ -275,10 +282,6 @@ function splitLogicalLines(value: string): string[] {
   // in a newline. Dropping it made the row-count guard fail closed, so bounded
   // reads highlighted while otherwise-identical full-file reads stayed plain.
   return value.split("\n")
-}
-
-function isFileHeader(line: string): boolean {
-  return line.startsWith("---") || line.startsWith("+++")
 }
 
 /**

@@ -461,6 +461,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
     showHeader: SHOW_HEADER,
     env: env,
     mode: stdioMode,
+    hostMode: isHostModeRun(commandPlan.command),
     debug: opts.debug,
   })
 
@@ -1188,8 +1189,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   // Decide from the parsed prompt source, the same value that picks the
   // REPL path. Any prompt form (`-p`, `--prompt=x`, positional, `-`) skips
   // the header and replay, so a stream-json stdout stays all JSON.
-  const isInteractiveResume =
-    isInteractiveResumeRun(resumeSid, promptSource) && !isHostModeRun(commandPlan.command)
+  const isInteractiveResume = replRoute && isInteractiveResumeRun(resumeSid, promptSource)
   // Replay the FULL display history (not the compact-aware model path)
   // so the user still sees pre-compact turns in scrollback.
   const resumeReplayMessages = displayMessages.length > 0 ? displayMessages : initialMessages

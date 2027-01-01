@@ -32,6 +32,7 @@ import type { ToolUseBlock } from "@minimal-agent/core/sdk/messages"
 import { BASH_HEADER_PREFIX_CELLS_DEFAULT } from "../../cli/bash-split.ts"
 import { layoutShell } from "../../cli/shell-layout/index.ts"
 import type { AnsiWrapper } from "../../terminal-kit/ansi.ts"
+import { visibleControls } from "../../terminal-kit/patch-text.ts"
 import { c } from "../style/ansi.ts"
 import { truncHint } from "../style/truncate-hint.ts"
 import { isNewFileDisplay, renderDiffRows, renderNewFileRows, renderReadRows } from "./diff-rows.ts"
@@ -1229,6 +1230,9 @@ const TABULAR_DISPLAY_TOOLS = new Set(["ListAgents", "ShowDiff", "LockStatus", "
  */
 const DIFF_DISPLAY_TOOLS = new Set(["Edit", "Write", "ShowDiff", "DiffViewerShowDiff", "show_diff"])
 
+/** Tools whose plain result holds text or names of files, never colors. */
+const FILE_TEXT_TOOLS = new Set(["Read", "Grep", "Glob", "Edit", "Write"])
+
 /** Diff tools that show one file. Their `@@` hunk header rows are hidden. */
 const FILE_DIFF_TOOLS = new Set(["Edit", "Write"])
 
@@ -1333,10 +1337,15 @@ export function formatToolPreview(
   // output for tests, terminal-aware clamping in production.
   if (display !== undefined && !isError) {
     const out: string[] = []
-    const footer = opts?.footer
     const bodyWidth = toolPreviewBodyWidth(opts?.cols)
     const wrapMode = displayWrapMode(opts?.tool, bodyWidth)
-    const body = footer === undefined ? display.replace(/\n$/, "") : display
+    const tool = opts?.tool ?? ""
+    const isDiff = DIFF_DISPLAY_TOOLS.has(tool)
+    // A diff and its footer from an old session can still hold raw control characters.
+    const clean = (text: string): string =>
+      isDiff ? visibleControls(text, { keepColors: true }) : text
+    const footer = opts?.footer === undefined ? undefined : clean(opts.footer)
+    const body = clean(footer === undefined ? display.replace(/\n$/, "") : display)
     const dlines = body.length === 0 ? [] : body.split("\n")
     if (dlines.length === 0 && footer === undefined) {
       out.push(`  ${tint("╰")}`)
@@ -1346,11 +1355,10 @@ export function formatToolPreview(
     // `diff-rows.ts`). Each rendered row is then one fragment. Edit and Write
     // show one file, so their `@@` rows are hidden. A Write that created a
     // file shows Read-style rows, and its footer gets the `┊` cut row.
-    const tool = opts?.tool ?? ""
     const newFile = tool === "Write" && isNewFileDisplay(body)
     const rowGroups: string[][] = newFile
       ? renderNewFileRows(dlines, bodyWidth).map((row) => [row])
-      : DIFF_DISPLAY_TOOLS.has(tool)
+      : isDiff
         ? renderDiffRows(dlines, bodyWidth, undefined, {
             hideHunkHeaders: FILE_DIFF_TOOLS.has(tool),
           }).map((row) => [row])
@@ -1428,7 +1436,11 @@ export function formatToolPreview(
   //    clampBodyWithHint} for the hint-reserve detail.
   const maxLines = TOOL_PREVIEW_LINES[tool ?? ""] ?? TOOL_PREVIEW_LINES_DEFAULT
   const allLines = (body || "(no output)").split("\n")
-  const shown = allLines.slice(0, maxLines)
+  // A highlighted Read body has its visible forms already (`highlightReadBody`).
+  const plainFileText = FILE_TEXT_TOOLS.has(tool ?? "") && !opts?.ansiContent
+  const shown = allLines
+    .slice(0, maxLines)
+    .map((line) => (plainFileText ? visibleControls(line) : line))
   // Read shares the diff line-number gutter (see `renderReadRows`).
   const visible = tool === "Read" ? renderReadRows(shown) : shown
   const linesElided = allLines.length - visible.length

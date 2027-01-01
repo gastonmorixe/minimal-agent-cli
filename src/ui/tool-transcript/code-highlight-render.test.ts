@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { stripAnsi } from "@minimal-agent/core/plugin-api/utils/term-width"
 
 import type {
   CodeHighlighter,
@@ -105,6 +106,53 @@ function recordingHighlighter(): { highlighter: CodeHighlighter; languages: stri
     },
   }
 }
+
+describe("the native unified-diff mode", () => {
+  /** The requests that the native mode got, and the output. */
+  async function run(patch: string, language = "sql") {
+    const requests: CodeHighlightRequest[] = []
+    const native: CodeHighlighter = {
+      ...highlighter,
+      async highlightUnifiedDiff(request) {
+        requests.push(request)
+        return request.code
+      },
+    }
+    return { requests, out: await highlightUnifiedDiff(patch, language, native) }
+  }
+
+  it("gets a usual patch, also with file headers and a line `- x`", async () => {
+    for (const patch of [
+      "--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n-a\n+b",
+      "@@ -1,2 +1,2 @@\n --- context\n-- x\n++ x",
+    ]) {
+      const { requests } = await run(patch)
+      expect(requests.map((r) => r.code)).toEqual([patch])
+    }
+  })
+
+  it("does not get a changed line that looks like a file header", async () => {
+    for (const [patch, row] of [
+      ["@@ -1,2 +1,1 @@\n--- text\n-a\n+b", "--- text"],
+      ["@@ -1,1 +1,2 @@\n-a\n+++ text\n+b", "+++ text"],
+      ["@@ -1,1 +1,1 @@\n---\n+b", "---"],
+    ] as const) {
+      const { requests, out } = await run(patch)
+      expect(requests).toEqual([])
+      // Our own path gives the row the color of a change.
+      const shown = out?.split("\n").find((r) => stripAnsi(r) === row)
+      expect(shown).toStartWith("\x1b[48;2;")
+    }
+  })
+
+  it("selects the PHP grammar from the changed lines, not from a header or context row", async () => {
+    const header = "--- a/<?php/x.php\n+++ b/<?php/x.php\n@@ -1,2 +1,2 @@"
+    const inside = await run(`${header}\n <?php\n-$a;\n+$b;`, "php")
+    expect(inside.requests[0]?.language).toBe("PHP Source")
+    const open = await run(`${header}\n x\n-<p>\n+<?php`, "php")
+    expect(open.requests[0]?.language).toBe("php")
+  })
+})
 
 describe("embedded-language refinement for PHP slices", () => {
   it("sends the PHP-source grammar for a mid-file slice with no open tag", async () => {

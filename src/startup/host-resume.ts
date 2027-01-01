@@ -31,7 +31,6 @@ import {
 import { NO_SIDEBAND, sidebandOf } from "@minimal-agent/core/host/sideband"
 import { BlobStore, loadBlobStoreConfig } from "@minimal-agent/core/host-kit/blob-store"
 import type { BuildAgentCoreDeps } from "@minimal-agent/core/host-kit/build-agent-core"
-import { FileTrackingStore } from "@minimal-agent/core/host-kit/file-tracking-store"
 import { lastAdvertisedModeFromHistory } from "@minimal-agent/core/host-kit/modes"
 import {
   defaultSessionsDir,
@@ -41,6 +40,8 @@ import {
 
 import { recordedAgentVersion } from "../cli/build-info.ts"
 import { redactArgv } from "../cli/redact-argv.ts"
+import type { CommandOutput } from "../ui/command-output.ts"
+import { openFileTracking } from "./file-tracking-boot.ts"
 
 /** The `code` of the Error that {@link prepareHostResume} throws for an unknown id. */
 export const SESSION_NOT_FOUND = "session.not-found"
@@ -67,6 +68,7 @@ function codedError(code: string, message: string): Error & { code: string } {
  * @param sid - the session id the client sends back. Must be UUID-shaped.
  * @param base - the boot session deps.
  * @param dir - the sessions directory. Defaults to the configured one.
+ * @param output - the warning stream. Defaults to stderr.
  * @returns the deps for `openAgentCoreSession`, with `sessionId` not set.
  * @throws Error with `code` {@link SESSION_NOT_FOUND} when the id is not a
  *   UUID or no session file has it. Other read errors throw unchanged.
@@ -75,6 +77,7 @@ export function prepareHostResume(
   sid: string,
   base: BuildAgentCoreDeps,
   dir: string = defaultSessionsDir(),
+  output: CommandOutput = process.stderr,
 ): HostResume {
   if (!UUID_RE.test(sid) || !existsSync(sessionFilePath(sid, dir))) {
     throw codedError(SESSION_NOT_FOUND, `no saved session ${JSON.stringify(sid)} to resume`)
@@ -114,12 +117,7 @@ export function prepareHostResume(
   } catch {
     blobStore = null
   }
-  let fileTrackingStore: FileTrackingStore | null = null
-  try {
-    fileTrackingStore = new FileTrackingStore({ sid, dir, cwd: process.cwd() })
-  } catch {
-    fileTrackingStore = null
-  }
+  const fileTrackingStore = openFileTracking(sid, dir, output)
   // The model already saw the modes in its history: do not announce them again.
   base.modeManager?.primeLastAdvertised(lastAdvertisedModeFromHistory(loaded.messages, sideband))
   return {

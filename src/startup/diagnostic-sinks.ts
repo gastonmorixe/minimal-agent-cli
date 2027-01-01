@@ -18,8 +18,10 @@
  *
  * The sinks attach by stdio mode (S38). The file and global logs attach in
  * every mode. The scrollback sink does not attach in `protocol` mode, so no
- * human chrome reaches stderr there. `MINIMAL_AGENT_LOG_STDERR=1` attaches the
- * plain stderr mirror in every mode. `--debug` attaches it in `print` mode only.
+ * human chrome reaches stderr there. A one-shot run with JSON output (`json`,
+ * `stream-json`, `open-responses`) still writes the sources of
+ * `ONE_SHOT_STDERR_SOURCES` to stderr, one plain line each. Host mode does not.
+ * `MINIMAL_AGENT_LOG_STDERR=1` attaches the plain stderr mirror in every mode. `--debug` attaches it in `print` mode only.
  *
  * `--debug` also subscribes the plain-text request dump to core's typed
  * `llm.requestWillSend` channel, in every mode (see
@@ -43,6 +45,12 @@ import { registerManifestDiagnosticText } from "../logging/diagnostic-text-manif
 import { registerPromptDiagnosticText } from "../logging/diagnostic-text-prompt.ts"
 import type { ScrollbackDiagnosticSink } from "../ui/status/scrollback.ts"
 
+/**
+ * Warnings that the user of a one-shot run with JSON output must see without the
+ * log. Add only a source that core emits at most once for each session.
+ */
+const ONE_SHOT_STDERR_SOURCES: ReadonlySet<string> = new Set(["file-tracking.save-failed"])
+
 /** Inputs the sink wiring needs from the entry point. */
 export interface DiagnosticSinkOptions {
   /** Whether the startup banner will be drawn (arms scrollback buffering). */
@@ -51,6 +59,8 @@ export interface DiagnosticSinkOptions {
   readonly env: Record<string, string | undefined>
   /** How this run uses stdio. Default `interactive` (the old wiring). */
   readonly mode?: StdioMode
+  /** True for `--host-mode`, which is also `protocol` mode. Default false. */
+  readonly hostMode?: boolean
   /**
    * `--debug` is set: mirror diagnostics to stderr in `print` mode, and
    * write the plain-text request dump (all modes). `VERBOSE` in `env`
@@ -70,6 +80,8 @@ export interface DiagnosticSinkPlan {
   readonly scrollback: boolean
   /** The plain one-line stderr mirror of every diagnostic. */
   readonly stderrMirror: boolean
+  /** The mirror of `ONE_SHOT_STDERR_SOURCES` only. Off when the full mirror is on. */
+  readonly oneShotWarnings: boolean
   /** The plain-text request dump subscriber (`--debug`, every mode). */
   readonly requestDumpLog: boolean
 }
@@ -79,7 +91,8 @@ export interface DiagnosticSinkPlan {
  *
  * `protocol` mode gets no scrollback sink. `--debug` adds the stderr mirror
  * in `print` mode only. In `protocol` mode stderr stays clean for the
- * protocol client, and the diagnostics go to the file log. The REPL keeps its
+ * protocol client, and the diagnostics go to the file log. The one exception is
+ * `oneShotWarnings`, for a one-shot run with JSON output. The REPL keeps its
  * TUI surfaces, so `--debug` adds no raw mirror there (a raw fd 2 write would
  * tear the live area). `MINIMAL_AGENT_LOG_STDERR=1` adds the mirror in every mode, as before.
  * `--debug` adds the request dump subscriber in every mode (the REPL too: its
@@ -89,9 +102,11 @@ export interface DiagnosticSinkPlan {
 export function planDiagnosticSinks(opts: DiagnosticSinkOptions): DiagnosticSinkPlan {
   const mode = opts.mode ?? "interactive"
   const debugMirror = opts.debug === true && mode === "print"
+  const stderrMirror = opts.env.MINIMAL_AGENT_LOG_STDERR === "1" || debugMirror
   return {
     scrollback: mode !== "protocol",
-    stderrMirror: opts.env.MINIMAL_AGENT_LOG_STDERR === "1" || debugMirror,
+    stderrMirror,
+    oneShotWarnings: mode === "protocol" && opts.hostMode !== true && !stderrMirror,
     requestDumpLog: opts.debug === true,
   }
 }
@@ -149,11 +164,11 @@ export async function attachStartupDiagnosticSinks(
   // as the subscription, so nothing unsubscribes it.
   await attachRequestDumpSink(opts)
 
-  if (plan.stderrMirror) {
+  if (plan.stderrMirror || plan.oneShotWarnings) {
     // No interceptor yet — write straight to fd 2. The live-area bootstrap
     // re-attaches a compositor-aware mirror once the interceptor exists.
     const { StderrMirrorSink } = await import("../logging/log-stderr.ts")
-    new StderrMirrorSink().attach(bus)
+    new StderrMirrorSink(plan.stderrMirror ? {} : { sources: ONE_SHOT_STDERR_SOURCES }).attach(bus)
   }
 
   if (!plan.scrollback) return null

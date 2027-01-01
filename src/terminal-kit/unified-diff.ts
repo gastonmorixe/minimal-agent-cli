@@ -3,7 +3,8 @@
  *
  * Takes a unified diff string and returns an ANSI-colored version:
  * additions in modern green (lime), deletions in modern hot pink, hunk
- * headers in cyan, file headers bold. Keeps everything else untouched.
+ * headers in cyan, file headers bold. Control characters in the text get a
+ * visible form (`patch-text.ts`). Keeps everything else untouched.
  *
  * Host code imports it. The diff-view plugin gets it through
  * `ctx.tui.kit.renderUnifiedDiff` (S41), so their previews cannot drift.
@@ -25,6 +26,7 @@
 
 import { ANSI_CODES } from "./ansi.ts"
 import { PALETTE } from "./palette.ts"
+import { patchRowKinds, visibleControls, visiblePatch } from "./patch-text.ts"
 
 const { BOLD, DIM, RESET } = ANSI_CODES
 
@@ -75,33 +77,20 @@ function resolvePalette(): DiffPalette {
  * 64 cells), e.g. `New file: /abs/path`.
  */
 export function renderUnifiedDiff(patch: string, title?: string): string {
-  const lines = patch.split("\n")
+  const lines = visiblePatch(patch).split("\n")
+  const kinds = patchRowKinds(lines)
   const out: string[] = []
   const { removal, addition, hunk } = resolvePalette()
 
   if (title) {
-    out.push(`${BOLD}${title}${RESET}`)
+    out.push(`${BOLD}${visibleControls(title)}${RESET}`)
     out.push(`${DIM}${"─".repeat(Math.min(title.length + 4, 64))}${RESET}`)
   }
 
-  for (const line of lines) {
-    if (line.startsWith("+++") || line.startsWith("---")) {
-      out.push(`${BOLD}${line}${RESET}`)
-      continue
-    }
-    if (line.startsWith("@@")) {
-      out.push(`${hunk}${line}${RESET}`)
-      continue
-    }
-    if (line.startsWith("+")) {
-      out.push(`${addition}${line}${RESET}`)
-      continue
-    }
-    if (line.startsWith("-")) {
-      out.push(`${removal}${line}${RESET}`)
-      continue
-    }
-    out.push(line)
+  const colors = { file: BOLD, hunk, added: addition, removed: removal }
+  for (const [i, line] of lines.entries()) {
+    const kind = kinds[i] ?? "other"
+    out.push(kind === "other" ? line : `${colors[kind]}${line}${RESET}`)
   }
   return out.join("\n")
 }

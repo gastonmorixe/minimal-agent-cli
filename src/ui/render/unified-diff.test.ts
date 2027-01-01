@@ -98,6 +98,48 @@ describe("ui/render/unified-diff — byte parity with the diff-view plugin rende
     expect(renderUnifiedDiff(PATCH)).toBe(EXPECTED_PALETTED)
   })
 
+  it("colors a changed line that looks like a file header as a change", () => {
+    const rows = renderUnifiedDiff(
+      "--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n--- text\n---\n+++ more\n+++",
+    )
+    expect(rows.split("\n").slice(3)).toEqual([
+      "\u001b[38;5;199m--- text\u001b[0m",
+      "\u001b[38;5;199m---\u001b[0m",
+      "\u001b[38;5;118m+++ more\u001b[0m",
+      "\u001b[38;5;118m+++\u001b[0m",
+    ])
+  })
+
+  it("colors such a line as a change also at the end of a hunk, before the next hunk", () => {
+    const patch = "@@ -1,2 +1,2 @@\n x\n--- text\n+++ more\n@@ -9 +9 @@\n-c\n+d"
+    expect(renderUnifiedDiff(patch).split("\n").slice(2, 4)).toEqual([
+      "\u001b[38;5;199m--- text\u001b[0m",
+      "\u001b[38;5;118m+++ more\u001b[0m",
+    ])
+  })
+
+  it("still finds the headers of a second file in one patch", () => {
+    const one = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b"
+    const rows = renderUnifiedDiff(`${one}\ndiff --git a/y b/y\n${one}`).split("\n")
+    expect(rows[6]).toBe("\u001b[1m--- a/x\u001b[0m")
+    expect(rows[7]).toBe("\u001b[1m+++ b/x\u001b[0m")
+    // Also with no `diff` row between the files.
+    expect(renderUnifiedDiff(`${one}\n${one}`).split("\n")[5]).toBe("\u001b[1m--- a/x\u001b[0m")
+  })
+
+  it("finds the headers of a second file when the counts of the first hunk are too large", () => {
+    const bold = (row: string) => `\u001b[1m${row}\u001b[0m`
+    const next = "--- a/y\n+++ b/y\n@@ -1 +1 @@\n-c\n+d"
+    // `diff --git` ends the hunk, also when one row of each side is missing.
+    const git = renderUnifiedDiff(`@@ -1,2 +1,2 @@\n-a\n+b\ndiff --git a/y b/y\n${next}`)
+    expect(git.split("\n").slice(4, 6)).toEqual([bold("--- a/y"), bold("+++ b/y")])
+    // With no `diff` row, the two headers directly before a hunk are enough.
+    for (const counts of ["-1,5 +1,5", "-1,3 +1,2", "-1,1 +1,4"]) {
+      const rows = renderUnifiedDiff(`@@ ${counts} @@\n-a\n+b\n${next}`).split("\n")
+      expect(rows.slice(3, 5)).toEqual([bold("--- a/y"), bold("+++ b/y")])
+    }
+  })
+
   it("falls back to defaults on malformed palette JSON", () => {
     process.env.MINIMAL_AGENT_PALETTE = "{not json"
     expect(renderUnifiedDiff(PATCH)).toBe(EXPECTED_PLAIN)

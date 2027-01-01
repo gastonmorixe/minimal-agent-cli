@@ -24,12 +24,15 @@
  *        the middle as the body (the Task plugin's `content` is built
  *        by joining the same `displayParts`, so the split recovers the
  *        plain-text tree shape, minus ANSI styling).
- *      - **Edit** — synthesize a unified diff from `old_string` /
- *        `new_string` and colorize through the core-local
- *        {@link renderUnifiedDiff}, so the pink/lime hunk styling
- *        matches the live tool.
- *      - **Write** — the whole input as a created file, in the same
- *        Read-style capped preview the live view draws for a new file.
+ *      - **Edit** — the changed lines of `old_string` / `new_string`,
+ *        for each match, with the line numbers of the record
+ *        ({@link storedEditLines}). With no valid numbers: one time, with
+ *        no line numbers. Colorized through the core-local
+ *        {@link renderUnifiedDiff}, so the pink/lime styling matches the
+ *        live tool.
+ *      - **Write** — the whole input in the same Read-style capped preview
+ *        the live view draws for a new file. The label says "new file" only
+ *        when the record does ({@link storedWrite}).
  *
  * Each re-deriver is a pure function `(input, content) -> overrides?`.
  * The return shape mirrors `ToolResultRecord`'s presentation fields.
@@ -50,9 +53,10 @@ import {
   writePathFromInput,
 } from "@minimal-agent/core/host/tool-input-aliases"
 import { viewPersistedOutcome } from "@minimal-agent/core/plugin-api"
+import { storedEditLines, storedWrite } from "./stored-change.ts"
 import { renderUnifiedDiff } from "./ui/render/unified-diff.ts"
 import { c } from "./ui/style/ansi.ts"
-import { diffSummary, displayPatch, newFileDisplay } from "./ui/tool-transcript/diff-rows.ts"
+import { diffSummary, newFileDisplay, newFileLines } from "./ui/tool-transcript/diff-rows.ts"
 
 // The shared replay input shape and the renderer registry live in core, so
 // the plugin loader and this host read one registry. The result shape is
@@ -128,57 +132,92 @@ export function deriveTaskDisplay(opts: {
   return { displayHeader: header, display: bodyLines.join("\n"), displayFooter: footer }
 }
 
+/** The stored `tool_result` fields that a deriver reads. */
+interface StoredResult {
+  content: string
+  /** Stored `outcome`, not validated here. */
+  outcome?: unknown
+}
+
 /**
- * Synthesize a unified diff for an `Edit` tool call from its persisted
- * input. We don't have the file's BEFORE content (the file likely
- * changed many edits later), so we use `old_string` itself as `before`
- * and run the same `buildEditDiff` the live tool uses. The hunk has
- * no surrounding context (it would be the same `-`/`+` lines anyway)
- * but the structural diff is faithful : `-` for every old line, `+`
- * for every new line, with hunk markers and `--- a/…` / `+++ b/…`
- * headers ready for `renderUnifiedDiff` to color.
+ * Synthesize the changed lines of an `Edit` tool call from its persisted
+ * input. We don't have the file's BEFORE content (the record holds no file
+ * text, for privacy), so we use `old_string` itself as `before` and run the
+ * same `buildEditDiff` the live tool uses, with no context lines. A match that
+ * starts or ends inside a line shows only that part of the line.
+ *
+ * The record can hold the start line of each match. Each match then gets one
+ * hunk with its line numbers. With no valid lines, the display has no `@@`
+ * row, and the transcript then shows the change one time, with no numbers.
  *
  * Returns `undefined` when `old_string` / `new_string` are missing or
  * empty : we'd produce a contentless diff in that case and the live
  * tool wouldn't have either.
  */
-export function deriveEditDisplay(input: Record<string, unknown>): DerivedDisplay | undefined {
+export function deriveEditDisplay(
+  input: Record<string, unknown>,
+  stored?: StoredResult,
+): DerivedDisplay | undefined {
   const filePath = typeof input.file_path === "string" ? input.file_path : null
   const oldString = typeof input.old_string === "string" ? input.old_string : null
   const newString = typeof input.new_string === "string" ? input.new_string : null
-  const replaceAll = input.replace_all === true
   if (filePath === null || oldString === null || newString === null) return undefined
   if (oldString.length === 0) return undefined
-  // No-context diff: pass before=oldString so the diff machinery finds
-  // the match at offset 0 and emits the `-old / +new` hunk without
-  // surrounding context. Loses the contextual ribbon lines (` ` rows)
-  // the live diff has, which is acceptable : the user mainly cares
-  // about WHAT changed, and that's preserved verbatim.
-  const patch = buildEditDiff(filePath, oldString, oldString, newString, replaceAll, 0)
-  if (patch === "") return undefined
-  // Same shape as the live view: a dim summary row, no file headers.
-  const display = `${c.dim(diffSummary(patch, false))}\n${renderUnifiedDiff(displayPatch(patch))}`
-  return { display }
+  // Fragments cannot tell us whether the file ends in a newline. Drop only
+  // the standalone marker. Literal fragment lines have a `-` or `+` prefix.
+  const rows = buildEditDiff(filePath, oldString, oldString, newString, false, 0)
+    .split("\n")
+    .filter((line) => line !== "\\ No newline at end of file")
+  // One fragment gives one hunk: two file headers, the `@@` row, the lines.
+  const header = /^@@ -(\d+),(\d+) \+\d+,(\d+) @@$/.exec(rows[2] ?? "")
+  if (header === null) return undefined
+  const [first, oldLen, newLen] = header.slice(1).map(Number) as [number, number, number]
+  const change = rows.slice(3).join("\n")
+
+  const lines = storedEditLines(
+    stored?.content,
+    stored?.outcome,
+    oldString,
+    input.replace_all === true,
+  )
+  if (lines === undefined) {
+    const summary = diffSummary(rows.join("\n"), false)
+    return { display: `${c.dim(summary)}\n${renderUnifiedDiff(change)}` }
+  }
+  // Each match before this one moved the new lines by the same number.
+  const shift = newString.split("\n").length - oldString.split("\n").length
+  const patch = lines
+    .map((line, i) => {
+      const start = line + first - 1
+      return `@@ -${start},${oldLen} +${start + i * shift},${newLen} @@\n${change}`
+    })
+    .join("\n")
+  return { display: `${c.dim(diffSummary(patch, false))}\n${renderUnifiedDiff(patch)}` }
 }
 
 /**
- * Synthesize a "new file" diff for a `Write` tool call from its
- * persisted input. The live tool computes the diff between the file's
- * pre-write content and the new content; at replay time the file's
- * pre-write content is unknowable, so we render the WHOLE input as
- * additions (i.e. treat it as a brand-new file).
+ * The preview of a `Write` tool call from its persisted input: the first
+ * lines of the written content, as the live view draws them for a new file.
  *
- * Visually this differs from the live render when the Write actually
- * modified an existing file : replay shows the head of the file's final
- * content instead of a focused hunk on the edited region. A created file
- * renders the same rows live and on replay (the replay highlights the
- * same `N\t<code>` body when a highlighter is warm).
+ * The label says "new file" only when the record says so. For a file that had
+ * text, it is neutral and has the line counts of the record (the live view
+ * shows a diff there, but the record holds no file text, for privacy). With no
+ * valid data the file was possibly not new, so the label is neutral too.
  */
-export function deriveWriteDisplay(input: Record<string, unknown>): DerivedDisplay | undefined {
+export function deriveWriteDisplay(
+  input: Record<string, unknown>,
+  stored?: StoredResult,
+): DerivedDisplay | undefined {
   const patch = writeNewFilePatch(input)
   if (patch === undefined) return undefined
-  // Same Read-style preview the live view draws for a created file.
-  const { display, footer } = newFileDisplay(patch)
+  const total = newFileLines(patch).length
+  const write = storedWrite(stored?.content, stored?.outcome, total)
+  const facts =
+    write?.newFile === false
+      ? `+${write.added} −${write.removed}`
+      : `${total} ${total === 1 ? "line" : "lines"}`
+  const label = write?.newFile === true ? undefined : `file written · ${facts}`
+  const { display, footer } = newFileDisplay(patch, null, label)
   return footer === undefined ? { display } : { display, displayFooter: footer }
 }
 
@@ -286,9 +325,9 @@ export function deriveDisplayFallback(opts: {
           ...(opts.sideband === undefined ? {} : { sideband: opts.sideband }),
         })
       case "Edit":
-        return deriveEditDisplay(input)
+        return deriveEditDisplay(input, opts)
       case "Write":
-        return deriveWriteDisplay(input)
+        return deriveWriteDisplay(input, opts)
       default:
         return undefined
     }
