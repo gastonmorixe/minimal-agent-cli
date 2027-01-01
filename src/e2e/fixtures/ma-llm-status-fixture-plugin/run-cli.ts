@@ -63,7 +63,11 @@ const LATE_MS = 3_000
 export type Terminal = "status" | "bar" | "silent" | "late"
 
 /** The plugins under test. */
-export type TestPlugin = "ma-terminal-plugin" | "ma-rex-plugin"
+export type TestPlugin =
+  | "ma-terminal-plugin"
+  | "ma-rex-plugin"
+  | "ma-sub-agents-plugin"
+  | "ma-background-plugin"
 
 /** What {@link startCli} starts. */
 export interface RunOptions {
