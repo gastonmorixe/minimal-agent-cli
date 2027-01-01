@@ -150,6 +150,30 @@ describe("Compositor (setLiveArea)", () => {
     expect(c.liveHeight).toBe(3)
   })
 
+  it("keeps the last cell on full live rows and clears shorter repaints", () => {
+    const cap = makeOutput()
+    cap.output.columns = 3
+    const c = new Compositor({ output: cap.output })
+    c.mount()
+    const wide = "\x1b[32mA界\x1b[0m"
+    c.setLiveArea(["> X", wide, "Y"], { row: 2, col: 1 })
+    expect(joined(cap)).toContain(`> X\r\n${wide}\r\nY\x1b[K\r\x1b[1C\x1b[?25h`)
+    expect(c.liveHeight).toBe(3)
+
+    cap.writes.length = 0
+    c.setLiveArea(["> ", ""], { row: 0, col: 2 })
+    expect(joined(cap)).toContain("> \x1b[K\r\n\x1b[K\x1b[1A\r\x1b[2C\x1b[?25h")
+  })
+
+  it("cancels pending wrap without erasing a full final row when the cursor is hidden", () => {
+    const cap = makeOutput()
+    cap.output.columns = 3
+    const c = new Compositor({ output: cap.output })
+    c.mount()
+    c.setLiveArea(["> X"], null)
+    expect(joined(cap)).toContain("> X\r\x1b[?25l")
+  })
+
   it("keystroke redraw keeps the prompt on the same row after a trailing newline stream", () => {
     const term = new FakeTerminal({ cols: 80, rows: 12, scrollbackLimit: 20 })
     const c = new Compositor({

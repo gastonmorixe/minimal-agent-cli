@@ -939,11 +939,12 @@ export class Compositor {
     // 10-row footer in a 13-row window stacked a status row per spinner
     // frame). `lastLines` keeps the full request, so the hidden rows come
     // back when the viewport grows.
+    const columns = this.effectiveColumns()
     const { lines, cursor } = fitLiveAreaToRows(
       this.lastLines,
       this.lastCursor,
       this.liveRowBudget(),
-      this.effectiveColumns(),
+      columns,
     )
     this.drawnLines = lines
     this.drawnCursor = cursor
@@ -978,22 +979,16 @@ export class Compositor {
       this.liveSepDrawn = true
     }
     this.sepRowsAboveLive = sepConsumed
-    for (let i = 0; i < lines.length; i++) {
-      parts.push(lines[i])
-      // Clear to end of line in case the previous content here was wider.
-      // Order is content → EL → CRLF. FakeTerminal / typical DECAWM
-      // implementations clear wrap-pending on EL, so this does not by
-      // itself add a physical row when a line fills every cell; the
-      // editor still clamps status to cols-1 as belt-and-suspenders
-      // (MA-481485). Do NOT change liveHeightValue to a physical wrap
-      // sum here: cursorRowInLive and unmount's downRows math stay
-      // logical, and eraseLiveSeq already walks physical rows via
-      // computePhysicalCursorRowInLive.
-      parts.push("\x1b[K")
-      if (i < lines.length - 1) parts.push("\r\n")
-    }
-    // Cursor is now at the end of the last live-area line.
     const lastIdx = lines.length - 1
+    for (const [i, line] of lines.entries()) {
+      parts.push(line)
+      // With wrap pending, EL erases the last cell we just wrote.
+      // CRLF or cursor placement cancels wrap, except on a hidden final cursor.
+      const full = columns > 0 && displayWidth(line) === columns
+      if (!full) parts.push("\x1b[K")
+      else if (i === lastIdx && !cursor) parts.push("\r")
+      if (i < lastIdx) parts.push("\r\n")
+    }
     if (cursor) {
       const rowsUp = lastIdx - cursor.row
       if (rowsUp > 0) parts.push(`\x1b[${rowsUp}A`)
