@@ -30,7 +30,7 @@ import { TERMINAL_KIT } from "../terminal-kit/kit.ts"
 import { paletteEnvJson } from "../terminal-kit/palette.ts"
 import { readViewport, type Viewport } from "../ui/viewport.ts"
 
-import { type CliUiHost, cliUiExtensions } from "./cli-ui-extensions.ts"
+import { type CliUiHost, cliUiExtensions, terminalHostOf } from "./cli-ui-extensions.ts"
 import { type FooterSlot, importPackageModule, resolveLiveAreaSlot } from "./resolve-slot.ts"
 import { isObject, parseLiveAreaSlot, parseUiSetup, UiManifestError } from "./ui-manifest.ts"
 
@@ -124,7 +124,8 @@ function rawSlotsOf(ui: Record<string, unknown> | undefined): unknown[] {
 
 /**
  * Run the `ui.setup` module of one plugin (S41). A missing module, a bad
- * export, or a throw is logged. The plugin then paints plain text.
+ * export, or a throw is logged. The plugin then paints plain text. After a
+ * throw, `onFailure` frees what the plugin claimed.
  */
 async function runUiSetup(
   raw: unknown,
@@ -133,6 +134,7 @@ async function runUiSetup(
   tui: () => TerminalUiCapability,
   logger: (msg: string) => void,
   extensions: () => object,
+  onFailure: () => void,
 ): Promise<void> {
   try {
     const entry = parseUiSetup(raw, manifestPath)
@@ -151,6 +153,7 @@ async function runUiSetup(
       packageDir: pkg.packageDir,
     })
   } catch (e) {
+    onFailure()
     logger(`${pkg.packageDir}: ui.setup skipped: ${e instanceof Error ? e.message : String(e)}`)
   }
 }
@@ -201,8 +204,15 @@ export async function loadPluginUi(opts: LoadPluginUiOptions): Promise<PluginUi>
         permissions: pkg.permissions ?? [],
         sidebandKinds: pkg.sidebandKinds ?? [],
       }
-      await runUiSetup(ui.setup, pkg, manifestPath, tui, opts.logger, () =>
-        cliUiExtensions(opts, plugin, opts.logger),
+      await runUiSetup(
+        ui.setup,
+        pkg,
+        manifestPath,
+        tui,
+        opts.logger,
+        () => cliUiExtensions(opts, plugin, opts.logger),
+        // The next plugin can then claim the same OSC code.
+        () => terminalHostOf(opts).releasePlugin(pkg.id),
       )
     }
     const seen = new Set<string>()

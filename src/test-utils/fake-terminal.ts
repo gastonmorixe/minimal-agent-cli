@@ -15,7 +15,7 @@
  * - CSI absolute: `\x1b[H`, `\x1b[<r>;<c>H` cursor home / set position.
  * - SGR (`\x1b[...m`) — swallowed, doesn't move cursor or affect text.
  * - DEC private modes `\x1b[?...h` / `\x1b[?...l` — swallowed.
- * - OSC `\x1b]...\x07` — swallowed.
+ * - OSC `\x1b]...`, ended by BEL or by ST (`\x1b\\`) — swallowed.
  *
  * Display-width: codepoints in our `term-width.ts` "wide" set count as
  * 2 cells; combining marks count as 0 (attached to previous cell).
@@ -239,11 +239,16 @@ export class FakeTerminal {
     const next = text[start + 1]
     if (next === undefined) return -1
 
-    // OSC: ESC ] ... BEL (or ST). We only consume up to BEL.
+    // OSC: ESC ] ... BEL or ST (ESC \). Any other ESC cancels the OSC and
+    // starts a new escape sequence, as in xterm.
     if (next === "]") {
-      const bel = text.indexOf("\x07", start + 2)
-      if (bel === -1) return -1
-      return bel + 1
+      for (let i = start + 2; i < text.length; i++) {
+        if (text[i] === "\x07") return i + 1
+        if (text[i] !== "\x1b") continue
+        if (i + 1 >= text.length) return -1
+        return text[i + 1] === "\\" ? i + 2 : i
+      }
+      return -1
     }
 
     if (next !== "[") {

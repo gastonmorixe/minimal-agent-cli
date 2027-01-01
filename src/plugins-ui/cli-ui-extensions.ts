@@ -11,6 +11,9 @@
  *   kind that this plugin owns (`sidebandKinds`: declared in its manifest
  *   and given to it by the core registry). Other kinds: no register, one
  *   warning.
+ * - `terminal`: the terminal signals (`ui/terminal/terminal-signals.ts`).
+ *   Present only when the validated `permissions` has one `ui:osc:<code>` or
+ *   more. Each code needs its own permission.
  * - `log.warn`: a plugin warning, source `plugin.<id>.<source>`. Every ui
  *   plugin gets it.
  *
@@ -35,6 +38,11 @@ import type {
 
 import type { ChipRegistry } from "../paste/chip-registry.ts"
 import type { PasteEvent, PasteHook, PasteHookRegistry } from "../paste/paste-hooks.ts"
+import {
+  cliTerminalSignals,
+  type TerminalSignalHost,
+  type TerminalSignals,
+} from "../ui/terminal/terminal-signals.ts"
 
 /** The highest priority of a plugin paste hook. The media hook is 90. */
 export const PLUGIN_PASTE_PRIORITY_MAX = 80
@@ -44,6 +52,9 @@ export const SESSION_FILES_CAPABILITY = "sessions:files"
 
 /** The manifest permission that gives a ui plugin `ctx.paste`. */
 export const UI_PASTE_PERMISSION = "ui:paste"
+
+/** The start of each manifest permission that gives a ui plugin `ctx.terminal`. */
+export const UI_OSC_PERMISSION_PREFIX = "ui:osc:"
 
 /** `SessionFilesApi` bound to the active sid and to the plugin id. */
 export interface BoundSessionFiles {
@@ -81,6 +92,7 @@ export interface PluginChipDef {
 export interface CliUiExtensions {
   paste?: { registerHook(h: PluginPasteHook): () => void }
   chips?: { register(c: PluginChipDef): () => void }
+  terminal?: TerminalSignals
   log?: { warn(source: string, message: string): void }
 }
 
@@ -92,6 +104,8 @@ export interface CliUiHost {
   readonly paste?: PasteHookRegistry
   /** The process chip registry. Missing: no `ctx.chips`. */
   readonly chips?: ChipRegistry
+  /** The terminal signal host. Default: `cliTerminalSignals()`, the process singleton. */
+  readonly terminal?: TerminalSignalHost
   /** The lazy active sid. Missing or `undefined`: no `files`. */
   readonly sid?: () => string | undefined
   /** The sessions dir of the CLI session store. Missing: no `files`. */
@@ -114,6 +128,11 @@ export interface CliUiPlugin {
 export function clampPluginPriority(priority: number | undefined): number {
   if (typeof priority !== "number" || !Number.isFinite(priority)) return 0
   return Math.min(PLUGIN_PASTE_PRIORITY_MAX, Math.max(0, priority))
+}
+
+/** The terminal signal host of `ctx.terminal`. */
+export function terminalHostOf(host: CliUiHost): TerminalSignalHost {
+  return host.terminal ?? cliTerminalSignals()
 }
 
 /** Read the sid now. A throw gives `undefined`. */
@@ -259,6 +278,11 @@ export function cliUiExtensions(
   const ext: CliUiExtensions = { log: { warn } }
   if (host.paste && plugin.permissions.includes(UI_PASTE_PERMISSION)) {
     ext.paste = pasteExtension(host, host.paste, plugin, filesFor)
+  }
+  if (plugin.permissions.some((p) => p.startsWith(UI_OSC_PERMISSION_PREFIX))) {
+    ext.terminal = terminalHostOf(host).forPlugin(plugin.id, plugin.permissions, (m) =>
+      warn("terminal", m),
+    )
   }
   if (host.chips) {
     // The store check of a chip: the file `<attrs.id>.txt` of the active

@@ -7,6 +7,7 @@
  * a chip registers only for a kind that the plugin owns; every plugin gets
  * `ctx.log` (source `plugin.<id>.<source>`). The facts come from the
  * accepted package (validated values), not from the raw manifest.
+ * `ctx.terminal` needs a `ui:osc:<code>` permission.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
@@ -18,6 +19,7 @@ import type { Diagnostics } from "@minimal-agent/core/host-kit/media"
 
 import { createPasteChain } from "../paste/paste-chain.ts"
 import { PasteHookRegistry } from "../paste/paste-hooks.ts"
+import { cliTerminalSignals, createTerminalSignalHost } from "../ui/terminal/terminal-signals.ts"
 import {
   type CliUiHost,
   clampPluginPriority,
@@ -341,6 +343,42 @@ describe("cli ui extensions: ownership, log and the known cache", () => {
     owner.chips!.register({ kind: "intercom-peer", label: () => "OWNER2" })
     expect(chips.renderText("@", oneNode("intercom-peer"))).toBe("OWNER2")
     expect(warns).toHaveLength(1)
+  })
+})
+
+describe("cli ui extensions: ctx.terminal", () => {
+  it("is absent without a ui:osc: permission", async () => {
+    for (const permissions of [[], ["ui:paste", "ui:osc", "hooks:ui:osc:2"]]) {
+      expect(cliUiExtensions({}, plugin({ permissions }), () => {})).not.toHaveProperty("terminal")
+    }
+  })
+
+  it("gives only the codes of the permissions, and warns through ctx.log", () => {
+    const warns: string[] = []
+    const paste = new PasteHookRegistry({ diagnostics: fakeDiagnostics(warns) })
+    const host: CliUiHost = { paste, terminal: createTerminalSignalHost() }
+    const first = cliUiExtensions(host, plugin({ id: "a", permissions: ["ui:osc:2"] }), () => {})
+    const second = cliUiExtensions(host, plugin({ id: "b", permissions: ["ui:osc:2"] }), () => {})
+    expect(first.terminal?.claim(9)).toBeNull()
+    expect(warns).toEqual([])
+    expect(first.terminal?.claim(2)).not.toBeNull()
+    expect(second.terminal?.claim(2)).toBeNull()
+    expect(warns).toEqual(["plugin.b.terminal"])
+  })
+
+  it("uses the process singleton by default", () => {
+    const ext = cliUiExtensions({}, plugin({ permissions: ["ui:osc:2"] }), () => {})
+    const slot = ext.terminal?.claim(2)
+    const other = cliTerminalSignals().forPlugin("other", ["ui:osc:2"], () => {})
+    try {
+      expect(slot).toBeTruthy()
+      expect(other.claim(2)).toBeNull()
+    } finally {
+      slot?.release()
+    }
+    const free = other.claim(2)
+    expect(free).not.toBeNull()
+    free?.release()
   })
 })
 

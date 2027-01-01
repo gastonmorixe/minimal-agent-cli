@@ -11,7 +11,9 @@
 
 import { describe, expect, test } from "bun:test"
 
+import { getSessionId } from "@minimal-agent/core/host/session-id"
 import { Hooks } from "@minimal-agent/core/host-kit/hooks"
+import type { WaitDidChangePayload } from "@minimal-agent/core/plugin-api/types/plugin"
 import { displayWidth, stripAnsi } from "@minimal-agent/core/plugin-api/utils/term-width"
 import type { PreflightIssue } from "@minimal-agent/core/sdk/provider"
 
@@ -283,6 +285,77 @@ describe("createAskUserHost", () => {
     fireKey(hooks, "ArrowRight")
     fireKey(hooks, "Enter")
     expect(await p2).toBe("second")
+  })
+
+  test("emits the wait: open before the first paint, closed before the answer", async () => {
+    const editor = new FakeEditor()
+    const hooks = new Hooks()
+    const log: string[] = []
+    const waits: WaitDidChangePayload[] = []
+    const emitAsync = hooks.emitAsync.bind(hooks)
+    // Record the emit itself: the bus gives an event to its listeners later.
+    hooks.emitAsync = (channel, payload) => {
+      if (channel === "wait.didChange") {
+        const wait = payload as WaitDidChangePayload
+        waits.push(wait)
+        log.push(`${wait.state} after ${editor.paintCount()} paints`)
+      }
+      emitAsync(channel, payload)
+    }
+    const heard: unknown[] = []
+    hooks.on("wait.didChange", (p) => heard.push(p), { caller: "plugin" })
+    const askUser = createAskUserHost({ editor, hooks })
+    const promise = askUser(makeIssue()).then((answer) => {
+      log.push(`answer ${answer}`)
+    })
+    expect(log).toEqual(["open after 0 paints"])
+    fireKey(hooks, "ArrowRight")
+    expect(log).toHaveLength(1) // a navigation key is not an answer
+    fireKey(hooks, "Enter")
+    await promise
+    expect(log).toEqual(["open after 0 paints", "closed after 2 paints", "answer second"])
+    const [open, closed] = waits
+    expect(open).toEqual({
+      sid: getSessionId(),
+      waitId: expect.any(String),
+      kind: "question",
+      state: "open",
+    })
+    expect(closed).toEqual({ ...open!, state: "closed" })
+    expect(heard).toEqual(waits)
+  })
+
+  test("each question has its own waitId, also after a cancel", async () => {
+    const hooks = new Hooks()
+    const waits: WaitDidChangePayload[] = []
+    hooks.on<WaitDidChangePayload>("wait.didChange", (p) => waits.push(p), { caller: "plugin" })
+    const askUser = createAskUserHost({ editor: new FakeEditor(), hooks })
+    for (const key of ["Escape", "Enter"]) {
+      const promise = askUser(makeIssue())
+      fireKey(hooks, key)
+      await promise
+    }
+    expect(waits.map((w) => w.state)).toEqual(["open", "closed", "open", "closed"])
+    expect(waits[0]!.waitId).toBe(waits[1]!.waitId)
+    expect(waits[2]!.waitId).toBe(waits[3]!.waitId)
+    expect(waits[0]!.waitId).not.toBe(waits[2]!.waitId)
+  })
+
+  test("an emit that throws does not break the question", async () => {
+    const editor = new FakeEditor()
+    const hooks = new Hooks()
+    let throws = 0
+    hooks.emitAsync = () => {
+      throws++
+      throw new Error("bus")
+    }
+    const askUser = createAskUserHost({ editor, hooks })
+    const promise = askUser(makeIssue())
+    expect(editor.paintCount()).toBe(1)
+    fireKey(hooks, "Enter")
+    expect(await promise).toBe("first")
+    expect(editor.clearedAt()).toBe(1)
+    expect(throws).toBe(2)
   })
 
   test("issue with no isDefault → first option is initial selection", async () => {

@@ -12,6 +12,7 @@ import { join } from "node:path"
 import { PluginLoader } from "@minimal-agent/core/host-kit/plugin-loader"
 import type { LiveAreaHandlerContext } from "@minimal-agent/core/plugin-api/types/plugin"
 
+import { createTerminalSignalHost } from "../ui/terminal/terminal-signals.ts"
 import { loadPluginUi, terminalUiCapability } from "./ui-loader.ts"
 
 it("keeps the setup reader and legacy columns live across resizes", () => {
@@ -269,6 +270,43 @@ export default (ctx) => { slots.install(ctx.tui.kit) }`,
     const { ui, logs } = await boot()
     expect(ui.liveAreaSlots.map((s) => s.definition.id)).toEqual(["probe_slot"])
     expect(logs.some((l) => l.includes("ui.setup") && l.includes("no default export"))).toBe(true)
+  })
+
+  it("a setup that throws after a claim gives the code to the next plugin", async () => {
+    const setup = { setup: { type: "module", path: "./setup.ts", export: "default" } }
+    const bad = writePlugin("bad", { ui: setup })
+    writeFileSync(
+      join(bad, "setup.ts"),
+      `export default ({ terminal }) => {
+        terminal.claim(2).write("stale")
+        terminal.onProbe(() => {})
+        throw new Error("broken")
+      }`,
+    )
+    const good = writePlugin("good", { ui: setup })
+    writeFileSync(
+      join(good, "setup.ts"),
+      `export default ({ terminal }) => void terminal.claim(2).write("good")`,
+    )
+    const logs: string[] = []
+    const terminal = createTerminalSignalHost()
+    await loadPluginUi({
+      packages: [
+        { id: "bad", packageDir: bad, permissions: ["ui:osc:2"] },
+        { id: "good", packageDir: good, permissions: ["ui:osc:2"] },
+      ],
+      logger: (m) => logs.push(m),
+      terminal,
+    })
+    expect(logs).toHaveLength(1)
+    expect(logs[0]).toContain("broken")
+    const facts = { env: { TERM: "xterm" }, isTTY: true }
+    expect(terminal.wantsProbe(facts)).toBe(false)
+    let bytes = ""
+    terminal.attach({ ...facts, write: (s) => (bytes += s) })
+    terminal.detach()
+    expect(bytes).toContain("good")
+    expect(bytes).not.toContain("stale")
   })
 
   it("loads no ui part for a plugin that core did not accept", async () => {

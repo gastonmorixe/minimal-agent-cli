@@ -6,7 +6,7 @@ status: living
 scope: cli
 working-dir: "."
 created-at: "2026-08-07T13:45:26-0400"
-updated-at: "2026-12-31T19:10:30-05:00"
+updated-at: "2027-01-01T00:50:00-05:00"
 format: "Keep a Changelog (pragmatic, date-stamped)"
 ---
 
@@ -18,6 +18,21 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 (cutover lands at Program 3B).
 
 ## [Unreleased]
+
+### Added
+
+- 2027-01-01: **A plugin can show the status of the agent in the terminal.** The `ui.setup`
+  context has the new field `ctx.terminal`, for a plugin with a `ui:osc:<code>` permission.
+  The CLI checks each sequence, keeps it out of the screen frames, and resets the terminal at
+  exit, after a signal and after a crash. It can ask the terminal for its name and its
+  OSC 7501 support, and it removes the answers from the input. With no such plugin, the CLI
+  sends no new byte. The codes are in the README of `ma-terminal-plugin`.
+- 2027-01-01: **Plugins can see when the agent works and when it waits for an answer.** The
+  live REPL emits `work.didChange` for each turn and each compact, before the start hooks,
+  and `wait.didChange` for a question to the user. Needs the core of the same release.
+  Known limits: in the first 2 s at most, a key that comes 25 to 65 ms after ESC can be lost
+  or changed. When the CLI ends before the terminal answers, the answer can show as text at
+  the shell prompt. It runs no command.
 
 ### Fixed
 

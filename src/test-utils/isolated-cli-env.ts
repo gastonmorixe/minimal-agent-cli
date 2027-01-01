@@ -29,7 +29,7 @@
 // `MINIMAL_AGENT_HOME` after it. Call `cleanup()` in `afterAll`.
 // The ratchet `spawn-home-isolation.ratchet.test.ts` enforces this.
 
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -54,11 +54,15 @@ export interface IsolatedCliEnvOptions {
   readonly base?: Record<string, string | undefined>
   /** The mkdtemp prefix. Default `ma-cli-home-`. */
   readonly prefix?: string
+  /** The parent of the temp HOME. Made if it is absent. Default: the OS temp dir. */
+  readonly root?: string
 }
 
 /** Make a fresh temp HOME and the env of a CLI child that uses it. */
 export function isolatedCliEnv(options: IsolatedCliEnvOptions = {}): IsolatedCliEnv {
-  const home = mkdtempSync(join(tmpdir(), options.prefix ?? "ma-cli-home-"))
+  const root = options.root ?? tmpdir()
+  mkdirSync(root, { recursive: true })
+  const home = mkdtempSync(join(root, options.prefix ?? "ma-cli-home-"))
   const agentHome = join(home, ".minimal-agent")
   const env: Record<string, string | undefined> = {
     ...cleanSpawnEnv(options.base ?? process.env),

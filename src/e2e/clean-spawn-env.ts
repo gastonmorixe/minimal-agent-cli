@@ -8,21 +8,29 @@
  */
 
 /**
- * Terminal size keys. A shell inside a narrow pane sets them, and the child
- * then wraps or cuts its output to that width.
+ * Key prefixes that a child must not get. With a `REX_*` key, a child can
+ * find the real Rex server and rename the pane of the developer.
  */
-const TERMINAL_SIZE_KEYS = new Set(["COLUMNS", "LINES"])
+const DROPPED_PREFIXES = ["MINIMAL_AGENT_", "REX_"] as const
 
 /**
- * Copy `env` and drop every key that starts with `MINIMAL_AGENT_`, and the
- * terminal size keys `COLUMNS` and `LINES`.
+ * `COLUMNS` and `LINES`: a shell inside a narrow pane sets them, and the child
+ * then wraps or cuts its output to that width. `OSC7577_TOKEN` is a Rex secret.
+ */
+const DROPPED_KEYS = new Set(["COLUMNS", "LINES", "OSC7577_TOKEN"])
+
+/**
+ * Copy `env` and drop every key that starts with `MINIMAL_AGENT_` or `REX_`,
+ * the terminal size keys `COLUMNS` and `LINES`, and `OSC7577_TOKEN`.
  */
 export function cleanSpawnEnv(
   env: Record<string, string | undefined> = process.env,
 ): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {}
   for (const [key, value] of Object.entries(env)) {
-    if (!key.startsWith("MINIMAL_AGENT_") && !TERMINAL_SIZE_KEYS.has(key)) out[key] = value
+    if (DROPPED_KEYS.has(key)) continue
+    if (DROPPED_PREFIXES.some((prefix) => key.startsWith(prefix))) continue
+    out[key] = value
   }
   return out
 }

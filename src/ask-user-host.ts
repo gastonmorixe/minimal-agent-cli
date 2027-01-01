@@ -28,7 +28,10 @@
  * @module agent/ask-user-host
  */
 
+import { randomUUID } from "node:crypto"
+import { getSessionId } from "@minimal-agent/core/host/session-id"
 import type { Hooks } from "@minimal-agent/core/host-kit/hooks"
+import type { WaitDidChangePayload } from "@minimal-agent/core/plugin-api/types/plugin"
 import type { PreflightIssue } from "@minimal-agent/core/sdk/provider"
 
 import type { EditorKeyPayload } from "./editor-controller.ts"
@@ -128,6 +131,8 @@ export function createAskUserHost(opts: CreateAskUserOpts): AskUserFn {
         // top of the live area, not below the prompt + over the status footer.
         editor.setDecorationLines(modal.render(width()))
       }
+      const waitId = randomUUID()
+      emitWait(hooks, waitId, "open")
       // Pause the activity row so a stale "Thinking" doesn't tick above the modal.
       opts.pauseActivity?.()
       paint()
@@ -157,11 +162,26 @@ export function createAskUserHost(opts: CreateAskUserOpts): AskUserFn {
           editor.setDecorationLines([])
           opts.resumeActivity?.()
           const result = r.result
+          emitWait(hooks, waitId, "closed")
           resolve(typeof result === "string" || result === null ? result : null)
         },
         { caller: "agent", priority: 9999, label: "agent:askUser-modal" },
       )
     })
+}
+
+/**
+ * Tell plugins that the run waits for an answer, or that the wait ended. An
+ * emit that throws (an older core has no such channel) must not break the
+ * question.
+ */
+function emitWait(hooks: Hooks, waitId: string, state: WaitDidChangePayload["state"]): void {
+  try {
+    const wait: WaitDidChangePayload = { sid: getSessionId(), waitId, kind: "question", state }
+    hooks.emitAsync("wait.didChange", wait)
+  } catch {
+    // Observation only.
+  }
 }
 
 // ---------------------------------------------------------------------------

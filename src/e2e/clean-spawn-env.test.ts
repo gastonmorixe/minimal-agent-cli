@@ -19,4 +19,15 @@ describe("cleanSpawnEnv", () => {
     const out = cleanSpawnEnv({ PATH: "/bin", COLUMNS: "71", LINES: "60" })
     expect(out).toEqual({ PATH: "/bin" })
   })
+
+  it("drops every REX_ key and OSC7577_TOKEN, so no child can control the real Rex", () => {
+    const out = cleanSpawnEnv({
+      PATH: "/bin",
+      REXX: "kept",
+      REX_BLOCK: "fake-block",
+      REX_BIN_DIR: "/fake/bin",
+      OSC7577_TOKEN: "fake-token",
+    })
+    expect(out).toEqual({ PATH: "/bin", REXX: "kept" })
+  })
 })

@@ -1,0 +1,8 @@
+{
+  "id": "status-fixture",
+  "name": "LLM Provider: Terminal Status Fixture",
+  "version": "0.1.0",
+  "description": "Test-only provider for the terminal status e2e tests. The prompt selects what the fake model does.",
+  "entry": "./index.ts",
+  "export": "statusFixtureProviderPlugin"
+}

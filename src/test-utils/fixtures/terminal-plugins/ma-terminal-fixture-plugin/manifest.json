@@ -1,0 +1,20 @@
+{
+  "id": "terminal-fixture",
+  "name": "Terminal fixture",
+  "version": "0.1.0",
+  "description": "Test plugin. It sends a title and a status record through ctx.terminal.",
+  "capabilities": [],
+  "permissions": ["ui:osc:2", "ui:osc:7501", "hooks:work.didChange"],
+  "headless": {
+    "hooks": [
+      {
+        "id": "on_work",
+        "channel": "work.didChange",
+        "handler": { "type": "module", "path": "./on_work.ts", "export": "default" }
+      }
+    ]
+  },
+  "ui": {
+    "setup": { "type": "module", "path": "./setup.ts", "export": "default" }
+  }
+}

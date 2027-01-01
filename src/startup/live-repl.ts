@@ -40,7 +40,14 @@ import { attachLiveAreaRequestDumpIfWanted } from "../ui/status/debug-dump-live.
 import type { StatusSpinnerTheme } from "../ui/status/line-renderer.ts"
 import type { ScrollbackDiagnosticSink } from "../ui/status/scrollback.ts"
 import { c } from "../ui/style/ansi.ts"
+import { createReplyFilter } from "../ui/terminal/reply-filter.ts"
+import {
+  cliTerminalSignals,
+  type TerminalFacts,
+  type TerminalSignalHost,
+} from "../ui/terminal/terminal-signals.ts"
 import { attachRetryChainTurnEnd, routeDiagnosticsThroughCompositor } from "./diagnostic-sinks.ts"
+import { attachWorkFeed } from "./work-feed.ts"
 
 /** Inputs for {@link runLiveAreaRepl}. */
 export interface LiveAreaReplOptions {
@@ -79,6 +86,8 @@ export interface LiveAreaReplOptions {
    * registry. The editor shows each inline sideband node as a chip.
    */
   chips?: ChipRegistry
+  /** The terminal signal host. Default: `cliTerminalSignals()`, which `ctx.terminal` also uses. */
+  terminal?: TerminalSignalHost
   /** The proxy flag form of this run, for the resume hint at exit. */
   proxyFlagForm: ProxyFlagForm | undefined
 }
@@ -113,6 +122,11 @@ export async function runLiveAreaRepl(opts: LiveAreaReplOptions): Promise<void> 
   const { detectSynchronizedOutput } = await import("../ui/term-caps.ts")
   const { probeNerdGlyphCells, setNerdGlyphCells } = await import("../terminal/nerd-glyph-width.ts")
   const pasteChain = cliPasteChain()
+  const terminal = opts.terminal ?? cliTerminalSignals()
+  const terminalFacts: TerminalFacts = {
+    env: process.env,
+    isTTY: process.stdin.isTTY === true && process.stdout.isTTY === true,
+  }
 
   // Probe the terminal for DEC mode 2026 (synchronized output) BEFORE
   // creating the editor. Detection puts stdin into raw mode briefly,
@@ -192,7 +206,14 @@ export async function runLiveAreaRepl(opts: LiveAreaReplOptions): Promise<void> 
     process.env.MINIMAL_AGENT_SHOW_HIDDEN_CHARS === "1" ||
     args.includes("--show-hidden-chars") ||
     (modeManager?.editorShowHidden() ?? false)
+  // Only a terminal probe has replies. With no probe, the editor reads
+  // `process.stdin` itself. Each `ui.setup` ran before, so a plugin that wants
+  // the probe has asked for it.
+  const replyFilter = terminal.wantsProbe(terminalFacts)
+    ? createReplyFilter(process.stdin, { onReply: (reply) => terminal.onReply(reply) })
+    : undefined
   const editor = new EditorController({
+    ...(replyFilter ? { stdin: replyFilter } : {}),
     prompt: `${c.bold(c.pink("❯"))} `,
     continuationPrompt,
     compositor,
@@ -290,6 +311,23 @@ export async function runLiveAreaRepl(opts: LiveAreaReplOptions): Promise<void> 
     }
   }
 
+  // Tell the plugins when the agent works (`work.didChange`).
+  const disposeWorkFeed = attachWorkFeed({
+    editor,
+    emit: (payload) => loader.hooks().emitAsync("work.didChange", payload),
+    core: () => agent.agentCore?.() ?? null,
+    sid: getSessionId,
+  })
+  // Attach the terminal signals when the editor started, one time. The editor
+  // then has its signal handlers, so a signal cannot end the process between
+  // the first byte and its cleanup. The prompt is also on the screen already.
+  const startEditor = editor.start
+  editor.start = () => {
+    editor.start = startEditor
+    editor.start()
+    terminal.attach({ ...terminalFacts, write: (s) => interceptor.rawStdoutWrite(s) })
+  }
+
   // Install AFTER the editor is built but BEFORE handing control to
   // runRepl: from this point on, every console.log / console.error /
   // direct stderr.write goes through the compositor and respects the
@@ -354,7 +392,13 @@ export async function runLiveAreaRepl(opts: LiveAreaReplOptions): Promise<void> 
       liveAreaSlots,
       proxyFlagForm: opts.proxyFlagForm,
     })
+  } catch (err) {
+    terminal.detach({ crash: true })
+    throw err
   } finally {
+    // First: the terminal is clean before all other work. It ignores a second call.
+    terminal.detach()
+    disposeWorkFeed()
     // Unsubscribe before the compositor inside runReplLiveArea goes away.
     dumpHandle?.dispose()
     disposeMediaPaste()

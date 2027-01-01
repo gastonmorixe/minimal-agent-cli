@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { existsSync, statSync } from "node:fs"
-import { join, sep } from "node:path"
+import { dirname, join, sep } from "node:path"
 
 import { cleanSpawnEnv } from "../e2e/clean-spawn-env.ts"
 import { isolatedCliEnv } from "./isolated-cli-env.ts"
@@ -119,6 +119,24 @@ describe("isolatedCliEnv", () => {
       expect(env.HOME).toBe(iso.home)
     } finally {
       iso.cleanup()
+    }
+  })
+
+  test("root is the parent of the temp dir, and cleanup keeps it", () => {
+    const parent = isolatedCliEnv()
+    try {
+      // The helper makes a root that is absent.
+      const root = join(parent.home, "a", "b")
+      const iso = isolatedCliEnv({ base: PARENT, root, prefix: "child-" })
+      expect(dirname(iso.home)).toBe(root)
+      expect(iso.home.startsWith(join(root, "child-"))).toBe(true)
+      expect(iso.env.HOME).toBe(iso.home)
+      expect(iso.env.MINIMAL_AGENT_HOME).toBe(join(iso.home, ".minimal-agent"))
+      iso.cleanup()
+      expect(existsSync(iso.home)).toBe(false)
+      expect(existsSync(root)).toBe(true)
+    } finally {
+      parent.cleanup()
     }
   })
 
