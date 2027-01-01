@@ -359,6 +359,20 @@ export interface EditorKeyPayload {
     /** Total logical lines in the buffer. */
     totalLines: number
   }
+  /** True while a turn runs. */
+  turnRunning?: boolean
+  /** True while a compaction runs. */
+  compacting?: boolean
+  /** The number of rows in the prompt queue. */
+  queued?: number
+  /** This CLI reads the `panel` field of `editor.picker.set`. */
+  panel?: 1
+  /** The pasted text. Only with the key "Paste". */
+  text?: string
+  /** The terminal width in cells. */
+  termColumns?: number
+  /** The terminal height in rows. */
+  termRows?: number
   /**
    * Mutable holder. Listeners write to `result.halt` / `result.buffer`
    * / `result.cursor` to influence the editor's response. Initialized

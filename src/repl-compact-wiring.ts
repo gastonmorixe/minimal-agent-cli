@@ -44,6 +44,8 @@ export interface ReplQueueItem {
   ownTurn?: boolean
   /** Where the text came from. Only the typed prompts go back to the editor on an abort. */
   source?: PromptSource
+  /** True while a rewind holds this typed row. The turn loop skips it. */
+  held?: true
 }
 
 /**
