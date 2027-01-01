@@ -40,6 +40,98 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Fixed
 
+- 2026-12-31: **`/compact remote`, and `/compact` in the plain REPL, no longer lose the old
+  context with no message.** With an OpenAI model the context was lost, and with each other
+  provider only the last messages stayed. Now the model writes a summary, as with
+  `/compact local`. This uses one model request of your quota (more if the request must be
+  sent again). When the summary request fails, the history does not change. When a send
+  policy denies the request, or the model is unknown, only the last messages stay, as
+  before. `/compact` now names that cause first, also for `/compact remote`.
+- 2026-12-31: **`/compact` in the plain REPL says what happens.** It says when there is no
+  summary and why, and when the summary does not have all older messages. When the quota is
+  used up, one line gives the reset time. Ctrl+C stops this wait and keeps the history.
+- 2026-12-31: **The `open-responses` stream has no blank line inside a continued answer.**
+  For a provider that sends no text deltas, when a continued reply had text and then a tool
+  call, the SSE text had a blank line in the middle of the answer. Now it is the same text as
+  in the JSON object.
+- 2026-12-31: **A one-shot run that ends at the output limit says so.** The `stopReason` of
+  the `result` line (`json`, `stream-json`) was null, or the one of an earlier reply, for
+  example `tool_use`. Now it is `max_tokens`. With `open-responses`, the reason in
+  `incomplete_details` changes from `interrupted` to `max_output_tokens`. A run that a cut
+  model stream ended has the `stopReason` null, not the one of an earlier reply. The exit
+  codes do not change: the output limit still exits 0.
+- 2026-12-31: **A retry after an empty reply says so.** The status row and the human
+  progress line say "the server sent an empty reply" in place of the cause code. This
+  helps when the URL of an endpoint is wrong. The text of each other retry is the same.
+  With `json` and `open-responses`, the line now goes to stderr: the first retry of a
+  turn, then one line at most each 2 minutes. A retry after a reply that closed before
+  its end gives this line too, with its cause code. Stdout does not change.
+- 2026-12-31: **A one-shot run that ends because its model stream was cut exits 1, not
+  0.** This applies to each provider that reports a cut stream, for example OpenAI,
+  Anthropic, Antigravity, Grok, Meta, OpenCode, Cursor and Ollama. A generic endpoint
+  reports each cut only with the format `openai-chat-delta`. With
+  `openai-chat-completions`, a text that ends with no end mark is accepted: the run
+  exits 0 with the notice `stop_reason_unknown`, because some servers send no mark. A
+  cut inside a tool call is still a cut there. A run that continues after a cut and
+  completes still exits 0. One line on stderr says that the answer is incomplete.
+  Completed tool calls and file changes remain. The final `result` line of `json` and
+  `stream-json` has the new field `truncatedReason: "interrupted_text"`. With
+  `open-responses`, the reason in `incomplete_details` changes from `interrupted` to
+  `stream_interrupted`.
+- 2026-12-31: **A one-shot run that ends as `failed` exits 1, not 0.** This applies when
+  the same tool call fails again and again (`repeated_tool_error`), and when a
+  `tool.didBatch` hook halts the run. The text route now writes the reason to stderr as
+  one `error: ...` line. `json`, `stream-json` and `open-responses` already had the
+  reason, and their format does not change. A failed run gets no schema check and no
+  schema retry. The exit codes of an abort, the `max_tokens` cap and SIGTERM do not change.
+- 2026-12-31: **The final answer of a one-shot run has all its pieces.** When the output
+  limit or a cut stream ended a reply and the run continued it, the `text` of the `result`
+  line (`json`, `stream-json`) had only the last piece. The `--output-schema` check read
+  that piece, so a good answer could fail. Now both get the full answer. With
+  `open-responses`, the pieces join with no blank line between them. Text from before a
+  tool call is still not in the `result` line, also when the reply ended inside that call.
+  This last case needs a core that reports it (`droppedToolCall`). When the joined answer
+  does not match the schema and the last reply alone does, the last reply is the answer in
+  `text` and in `output`.
+- 2026-12-31: **A one-shot run whose last reply is incomplete exits 1, not 0.** This
+  applies when the context window is full, when the provider pauses the turn, and when
+  a Responses reply is incomplete for a reason that is not known. One line on stderr
+  gives the cause. `truncatedReason` and `incomplete_details` have the new values
+  `context_window_exceeded`, `pause_turn` and `response_incomplete`. A reply with an
+  unknown stop reason, or with none, still exits 0. The text mode now writes a warning
+  to stderr, `json` and `stream-json` have the notice `stop_reason_unknown`, and
+  `open-responses` has it in `metadata.notice`. The TUI shows both cases.
+- 2026-12-31: **One function decides the exit code of a one-shot run.** It is
+  `oneShotExitCode` in `src/oneshot/exit-code.ts`, and each output format uses it. The
+  code is 1 when the last turn is `failed` or `waiting`, and when a cut stream or an
+  incomplete reply made it `truncated`. It is 0 for `completed` and for the
+  `max_tokens` cap, and with `json`, `stream-json` and `open-responses` also for
+  `aborted`, as before. A failed `--output-schema` check still exits 1, and
+  SIGTERM still exits 143.
+- 2026-12-31: **A summary that fails or is cut no longer replaces the history.** When
+  the summary of `/compact` is not complete or its request fails, the history does not
+  change. The error gives the reason and the ways out: try again, use `/compact tail`
+  (no model call), or change the model. When the context is full and the provider has no
+  compaction, or it fails, the run continues with the last messages, and one warning
+  says how many stay and where the full transcript is. When an automatic summary fails,
+  one warning says so, and the next automatic summaries pause. With `-p`, the warnings
+  go to stderr. `json` and `stream-json` have the notices `context_cut_no_summary` and
+  `compaction_failed`, and `open-responses` has them in `metadata.notice`.
+- 2026-12-31: **`/compact` says when its summary does not have all older messages.** The
+  summary request has a size limit. When older messages do not fit, `/compact` shows how
+  many are missing and where the full transcript is. An automatic compaction shows the
+  same warning. With `-p`, it goes to stderr. `json` and `stream-json` have the notice
+  `summary_input_cut`, and `open-responses` has `metadata.notice`,
+  `metadata.omitted_messages` and `metadata.missing_chars`. When there is no text to
+  summarize, no request goes out, the history does not change, and the error names
+  `/compact tail`.
+- 2026-12-31: **The TUI does not send a prompt for ever when the context stays full.**
+  It compacts and sends the prompt again one time. When the context is still full with
+  no progress, the prompt and the typed prompts that wait go back to the editor, and one
+  line gives the ways out. A run that makes progress can recover again.
+- 2027-01-01: **The exit test of the login refresh can connect only to localhost on macOS.**
+  Before, its sandbox profile also permitted a connect to each other address. A new check
+  makes sure that the profile refuses such a connect.
 - 2027-01-01: **A stalled network no longer holds the start of the CLI.** The download of
   `mdstream` had no time limit, so a server that did not answer could stop the start. Now the
   headers and the body have 20 s together. After that, the CLI keeps an older copy or starts

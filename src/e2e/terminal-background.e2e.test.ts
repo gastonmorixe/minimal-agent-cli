@@ -7,9 +7,6 @@
  * store of the session, and a `sleep` process of the test plays the item. The
  * heartbeat of the plugin reads the store each second, as for a real item.
  *
- * The present core gives no `outcome` at the end of a turn. So a good end shows
- * `Turn ended`. With `outcome` it shows `Finished`. {@link ENDS} has the two.
- *
  * @module e2e/terminal-background.e2e.test
  */
 import { afterEach, describe, expect, test } from "bun:test"
@@ -38,7 +35,7 @@ const HAVE_PLUGINS = [...PLUGINS, "ma-title-plugin", "ma-sideband-plugin"].every
 const READY = "idle: Ready"
 const WORKING = "working: Working"
 const WAITING = "working: Waiting for 1 background task"
-const ENDS = ["idle: Turn ended", "done: Finished"]
+const ENDED = "done: Finished"
 /** Longer than the hold of 1.5 s after a turn and two heartbeats. */
 const QUIET_MS = 4_000
 /** The prompt of the item that ended selects this round of the fake model. */
@@ -46,7 +43,6 @@ const NEXT_ROUND = "case:think:1500"
 
 const WORKER_SID = "9c1a4f2e-0b3d-4a6c-8e1f-2d3c4b5a6978"
 const texts = (t: CliRun): string[] => t.statuses().map((status) => status.text)
-const ended = (t: CliRun): boolean => ENDS.includes(texts(t).at(-1) ?? "")
 
 const sleepers: Bun.Subprocess[] = []
 
@@ -156,9 +152,9 @@ describe.skipIf(!HAVE_PLUGINS)("a background item after the end of the turn", ()
       expect(texts(t)).toEqual([READY, WORKING, WAITING])
 
       await item.end()
-      await t.until("the end of the last turn", () => ended(t))
+      await t.status(ENDED)
       // No end shows between the count and the turn that the item started.
-      expect(texts(t).slice(0, -1)).toEqual([READY, WORKING, WAITING, WORKING])
+      expect(texts(t)).toEqual([READY, WORKING, WAITING, WORKING, ENDED])
       const prompts = t.requests().filter((request) => request.round === "think")
       expect(prompts).toHaveLength(2)
       expect(prompts[1]?.prompt).toContain(NEXT_ROUND)
@@ -171,9 +167,9 @@ describe.skipIf(!HAVE_PLUGINS)("a background item after the end of the turn", ()
     "a job with no limit: the end of the turn shows",
     async () => {
       const { t } = await turnWith((run) => startJob(run, 0))
-      await t.until("the end of the turn", () => ended(t))
+      await t.status(ENDED)
       await Bun.sleep(QUIET_MS)
-      expect(texts(t).slice(0, -1)).toEqual([READY, WORKING])
+      expect(texts(t)).toEqual([READY, WORKING, ENDED])
       expect(t.text()).toContain("J1")
     },
     TIMEOUT,

@@ -28,6 +28,7 @@ import {
   buildResultLine,
   checkResultOutput,
   createResultAccumulator,
+  cutStreamReason,
   resultText,
 } from "./result-line.ts"
 
@@ -76,6 +77,16 @@ describe("result line: accumulate", () => {
     })
   })
 
+  it("adds up what two compaction summaries do not have", () => {
+    const cut = { kind: "summary_input_cut", severity: "warn", transcriptSaved: true } as const
+    const acc = fold([
+      { type: "notice", notice: { ...cut, omittedMessages: 2, missingChars: 30 } },
+      { type: "notice", notice: { ...cut, omittedMessages: 5, missingChars: 400 } },
+    ])
+    expect(acc.summaryCut).toEqual({ omittedMessages: 7, missingChars: 430 })
+    expect(acc.compactionNotices).toEqual(["summary_input_cut"])
+  })
+
   it("leaves cache counters out when no turn reported them", () => {
     const acc = fold([
       {
@@ -113,6 +124,25 @@ describe("result line: accumulate", () => {
     expect(line.durationMs).toBe(0)
     expect("output" in line).toBe(false)
     expect("outputError" in line).toBe(false)
+  })
+})
+
+describe("result line: truncatedReason", () => {
+  it("cutStreamReason: only a truncated turn with the cut stop details", () => {
+    const stopDetails = { type: "stream_closed_without_terminal", message: "cut" }
+    expect(cutStreamReason({ outcome: "truncated", stopDetails })).toBe("interrupted_text")
+    expect(cutStreamReason({ outcome: "truncated" })).toBeUndefined()
+    expect(cutStreamReason({ outcome: "completed", stopDetails })).toBeUndefined()
+    expect(cutStreamReason({ outcome: "aborted", stopDetails })).toBeUndefined()
+    expect(cutStreamReason(undefined)).toBeUndefined()
+  })
+
+  it("the key sits after outcome, and is absent when not set", () => {
+    const acc = fold([{ type: "run_finished", outcome: "truncated" }])
+    expect("truncatedReason" in buildResultLine(acc, { durationMs: 1 })).toBe(false)
+    acc.truncatedReason = "interrupted_text"
+    const keys = Object.keys(buildResultLine(acc, { durationMs: 1 }))
+    expect(keys[keys.indexOf("outcome") + 1]).toBe("truncatedReason")
   })
 })
 

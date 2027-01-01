@@ -11,11 +11,13 @@
 
 import { parseCommandLine } from "@minimal-agent/core/host-kit/command-registry"
 import type { AgentCore } from "@minimal-agent/core/sdk/agent-core"
+import type { AgentEvent } from "@minimal-agent/core/sdk/events"
 import type { Message } from "@minimal-agent/core/sdk/messages"
 import type { AbortBus, AbortReason } from "./bus/abort-bus.ts"
 import { formatRestoredMessages } from "./editor/queue-restore.ts"
 import type { ReplQueueItem } from "./repl-compact-wiring.ts"
-import { formatAbortedEcho } from "./ui/style/ansi.ts"
+import { CONTEXT_STILL_FULL_TEXT } from "./startup/core-text.ts"
+import { c, formatAbortedEcho } from "./ui/style/ansi.ts"
 
 /**
  * Keep a history cut and a live turn mutually exclusive. The provider calls
@@ -182,18 +184,61 @@ export interface AbortDeps {
  * @param rollback - Drops the orphan user turn. Omit it before `agent.run`.
  */
 export function abortTurn(deps: AbortDeps, item: ReplQueueItem, rollback?: () => void): void {
-  const { queue } = deps
   const mode = deps.modeManager?.active()
   const activeModeLabel = mode?.label ?? mode?.id ?? null
   const echo = formatAbortedEcho(deps.displayText(item.text), { activeModeLabel })
   deps.compositor.writeStream(`${echo}\n`)
   rollback?.()
+  restoreTyped(deps, isTyped(item) ? [item.text] : [])
+}
+
+/** Put `first`, the typed prompts that wait in the queue, and the draft into the editor. */
+function restoreTyped(deps: AbortDeps, first: string[]): void {
+  const { queue } = deps
   const typed = queue.filter(isTyped)
   if (typed.length > 0) {
     queue.splice(0, queue.length, ...queue.filter((q) => !isTyped(q)))
   }
   deps.persistQueue()
-  const texts = [...(isTyped(item) ? [item.text] : []), ...typed.map((q) => q.text)]
+  const texts = [...first, ...typed.map((q) => q.text)]
   const buffer = [formatRestoredMessages(texts), draftOf(deps.editor)]
   deps.editor.setBuffer?.(buffer.filter((t) => t.length > 0).join("\n"))
+}
+
+/**
+ * One recovery for the same prompt with no progress. A context overflow makes
+ * the REPL compact and queue the prompt again (source `recovery`). When that
+ * turn overflows too, another one cannot help, and it would go on for ever.
+ * Progress (a completed model reply or a tool result) permits a new recovery.
+ */
+export class RecoveryGuard {
+  private progress = false
+  /** The prompt as the user typed it, before the first recovery. */
+  private prompt = ""
+
+  /** Watch the events of a new turn for progress, and pass them to `next`. */
+  watch<A extends unknown[], R>(
+    next: (event: AgentEvent, ...rest: A) => R,
+  ): (event: AgentEvent, ...rest: A) => R {
+    this.progress = false
+    return (event, ...rest) => {
+      if (event.type === "turn_completed" || event.type === "tool_result") this.progress = true
+      return next(event, ...rest)
+    }
+  }
+
+  /**
+   * Call it when the turn of `item` ended with a context overflow.
+   *
+   * @returns True when the REPL can recover. False: it stopped. Then the
+   *   prompt and the typed prompts of the queue are in the editor, not sent,
+   *   and the ways out are on the screen.
+   */
+  canRecover(deps: AbortDeps, item: ReplQueueItem): boolean {
+    if (item.source !== "recovery") this.prompt = item.text
+    if (item.source !== "recovery" || this.progress) return true
+    deps.compositor.writeStream(`  ${c.boldYellow("!")} ${c.yellow(CONTEXT_STILL_FULL_TEXT)}\n`)
+    restoreTyped(deps, [this.prompt])
+    return false
+  }
 }

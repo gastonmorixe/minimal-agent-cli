@@ -78,6 +78,11 @@ describe("compact notice contract", () => {
     const provider = registerTestProvider({ id: PROVIDER, models: [{ id: MODEL }] })
     provider.adapter.run = async function* () {
       yield { type: "text_delta", index: 0, text: SUMMARY }
+      yield {
+        type: "message_delta",
+        stopReason: "end_turn",
+        usage: { inputTokens: 1, outputTokens: 1 },
+      }
       yield { type: "message_stop" }
     }
   })

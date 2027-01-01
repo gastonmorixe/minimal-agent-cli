@@ -15,7 +15,11 @@
 
 import type { TurnNotice } from "@minimal-agent/core/sdk/turn-notice"
 
-import { targetChangeText } from "../startup/turn-notice-text.ts"
+import {
+  compactionNoticeText,
+  replyEndText,
+  targetChangeText,
+} from "../startup/turn-notice-text.ts"
 
 import { c } from "./style/ansi.ts"
 
@@ -113,6 +117,16 @@ export function renderTurnNotice(notice: TurnNotice): string {
     case "media_stripped":
       return `\n  ${c.boldYellow("!")} ${c.yellow(
         `Model "${notice.model}" rejected media input. Replaced ${notice.count} media block(s) with text and resent the turn.`,
+      )}`
+    case "reply_incomplete":
+    case "stop_reason_unknown":
+      return `\n  ${c.boldYellow("!")} ${c.yellow(replyEndText(notice))}`
+    case "context_cut_no_summary":
+    case "summary_input_cut":
+      return `\n  ${c.boldYellow("!")} ${c.yellow(compactionNoticeText(notice))}`
+    case "compaction_failed":
+      return `\n  ${c.boldYellow("!")} ${c.yellow(
+        `${compactionNoticeText(notice)} To make the context smaller now, use /compact tail: it makes no model call and keeps only the last messages.`,
       )}`
     default: {
       const _exhaustive: never = notice

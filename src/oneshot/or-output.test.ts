@@ -318,6 +318,11 @@ describe("orStatus", () => {
     expect(orStatus("truncated", "end_turn", undefined).incomplete_details).toEqual({
       reason: "interrupted",
     })
+    expect(orStatus("truncated", null, undefined, "interrupted_text")).toEqual({
+      status: "incomplete",
+      incomplete_details: { reason: "stream_interrupted" },
+      error: null,
+    })
     expect(orStatus("aborted", null, undefined).error?.code).toBe("aborted")
     expect(orStatus("waiting", null, { code: "x", message: "y" }).error).toEqual({
       code: "x",

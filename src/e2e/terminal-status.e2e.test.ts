@@ -3,8 +3,8 @@
  * `ma-terminal-plugin` and `ma-rex-plugin`, in a private PTY. The test records
  * each byte and plays the terminal, the model and the `rex` program.
  *
- * The present core gives no `outcome` at the end of a turn. So a good end shows
- * `Turn ended`, and nothing shows `done`.
+ * Core tells how a turn ended (`outcome` and `stopReason`), so each end has its
+ * own status. Only a clean end shows `done`.
  *
  * The test of the compiled binary runs only with `MA_E2E_BINARY=<path>`. Make
  * the binary with the options of a release:
@@ -48,8 +48,10 @@ const HAVE_PLUGINS = [
 const READY = "idle: Ready"
 const WORKING = "working: Working"
 const BLOCKED = "blocked/question: Needs your answer"
-const ENDED = "idle: Turn ended"
+const ENDED = "done: Finished"
 const FAILED = "error: Stopped with an error"
+const CUT = "error: Stopped before the reply was complete"
+const REFUSED = "error: Stopped by the provider"
 const CLEAR = "clear: "
 const CRASHED = "error: Closed unexpectedly"
 /** The codes of the terminal plugin. */
@@ -238,10 +240,12 @@ describe.skipIf(!HAVE_PLUGINS)("the end of a turn", () => {
     ["a good end", "say", ENDED],
     ["a tool call", "tool:500", ENDED],
     ["a retry", "retry", ENDED],
-    // With `outcome` from core, these two show an error.
-    ["the output limit", "limit", ENDED],
-    ["a refusal", "refusal", ENDED],
-    ["an error", "fatal", FAILED],
+    ["the output limit", "limit", CUT],
+    ["a refusal", "refusal", REFUSED],
+    // The outcome is `waiting`: the run is paused, and the host can start it again.
+    ["an error with no retry", "fatal", FAILED],
+    // The outcome is `failed`.
+    ["a tool call that fails again and again", "loop", FAILED],
   ])(
     "%s",
     async (_name, script, end) => {

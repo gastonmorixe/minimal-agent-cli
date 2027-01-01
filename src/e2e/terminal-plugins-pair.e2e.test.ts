@@ -37,7 +37,7 @@ const REX = "ma-rex-plugin"
 
 /** The signals of one session. Each code has its own order. */
 const SIGNALS = {
-  status: ["idle: Ready", "working: Working", "idle: Turn ended", "clear: "],
+  status: ["idle: Ready", "working: Working", "done: Finished", "clear: "],
   title: [`${AGENT_NAME} · project`, `${STATUS_FIXTURE_TITLE} · ${AGENT_NAME}`, ""],
   bar: ["4;3;0", "4;0;0", "4;0;0"],
   queries: ["status", "name", "fence"],
@@ -74,7 +74,7 @@ async function session(options: RunOptions): Promise<CliRun> {
   await t.submit(PROMPT)
   await t.until("the reply", () => t.text().includes(STATUS_FIXTURE_REPLY))
   await t.until("the title call", () => t.requests().some((r) => r.round === "title"))
-  if (has(TERMINAL)) await t.status("idle: Turn ended")
+  if (has(TERMINAL)) await t.status("done: Finished")
   if (has(REX) && (options.rex ?? "ok") === "ok") {
     await t.until("the name of the pane", () => t.rex.label() === STATUS_FIXTURE_TITLE)
   }
@@ -127,7 +127,7 @@ describe.skipIf(!HAVE_PLUGINS)("the terminal plugin and the rex plugin", () => {
       const t = startCli({ terminal: "bar", rex })
       await t.ready()
       await t.submit(PROMPT)
-      await t.status("idle: Turn ended")
+      await t.status("done: Finished")
       await t.until("a call of rex", () => t.rex.calls().length > 0)
       const start = performance.now()
       t.proc.kill("SIGTERM")
@@ -145,7 +145,7 @@ describe.skipIf(!HAVE_PLUGINS)("the terminal plugin and the rex plugin", () => {
       const t = startCli({ terminal: "bar" })
       await t.ready()
       await t.submit(PROMPT)
-      await t.status("idle: Turn ended")
+      await t.status("done: Finished")
       await t.until("the name of the pane", () => t.rex.label() === STATUS_FIXTURE_TITLE)
       t.rex.setMode("hang")
       const start = performance.now()

@@ -9,6 +9,7 @@
  * - `think:<ms>`: no byte for a third of the time, then an open thinking block
  *   with no content for the rest, then a text.
  * - `tool:<ms>`: a `Bash` call that sleeps, then a text.
+ * - `loop`: a call of a tool that does not exist, again and again.
  * - `retry`: the first try fails with an error that permits a retry.
  * - `fatal`: an error that permits no retry.
  * - `limit`: each reply stops at the output limit.
@@ -112,6 +113,7 @@ function text(index: number, value: string): CanonicalEvent[] {
 }
 
 let failures = 0
+let calls = 0
 
 async function* play(
   { name, ms }: Round,
@@ -138,6 +140,13 @@ async function* play(
       yield* end("tool_use")
       return
     }
+    case "loop":
+      yield start(name)
+      yield { type: "tool_use_start", index: 0, id: `toolu_${++calls}`, name: "NoSuchTool" }
+      yield { type: "tool_use_input_delta", index: 0, partialJson: "{}" }
+      yield { type: "tool_use_stop", index: 0, input: {} }
+      yield* end("tool_use")
+      return
     case "retry":
       if (failures++ === 0) {
         throw new ProviderError("fixture: try again", STATUS_FIXTURE_PROVIDER, {

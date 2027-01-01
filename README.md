@@ -593,14 +593,14 @@ Syntax:
 
 Modes:
 
-- **remote**: Use the provider compact endpoint. Falls back to local on error. Shows the remote error in the notice.
+- **remote**: Use the provider compact endpoint. With no endpoint, an error or an empty answer, it does the same as local. The notice shows why. No built-in provider has the endpoint on at this time.
 - **tail**: Keep the last N messages verbatim. Makes no LLM call. Use it offline.
-- **local**: Blocking LLM summary plus tail. This is the default. Falls back to a stub checkpoint when the summary fails.
+- **local**: Blocking LLM summary plus tail. This is the default. It uses one model request (more if the request must be sent again). When the summary request fails, the history does not change. When a send policy denies the request, or the model is unknown, a short checkpoint with no summary replaces the older messages, and the notice shows why.
 - **fork**: Not implemented. It leaves history untouched and reports an error with branch guidance.
 
 Defaults: mode is `local`. Tail is `6`. Examples: `/compact`, `/compact remote`, `/compact tail tail=0`, `/compact local tail=10 focus="auth work"`.
 
-Auto compact runs on `context_length_exceeded`. It tries remote first, else local. It retries the failed turn once. It is on by default. Set `MINIMAL_AGENT_AUTO_COMPACT=0` to turn it off.
+Auto compact runs on `context_length_exceeded`. It tries the provider endpoint first. With no result from it, the last messages stay with no summary, and a warning tells you. It retries the failed turn once. It is on by default. Set `MINIMAL_AGENT_AUTO_COMPACT=0` to turn it off.
 
 Local summaries use a fixed 7-heading template: Goal, Constraints (verbatim), Decisions, Files and snippets, Errors and fixes, Pending tasks, Next step. The summarizer gets text only. It makes no tool calls.
 

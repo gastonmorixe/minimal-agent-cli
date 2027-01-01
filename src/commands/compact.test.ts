@@ -9,7 +9,11 @@ import { describe, expect, it } from "bun:test"
 import type { CompactStats } from "@minimal-agent/core/host/compact-contract"
 import type { CommandContext } from "@minimal-agent/core/plugin-api/types/plugin"
 
-import { createCompactHostCommand, registerCompactHostCommand } from "./compact.ts"
+import {
+  buildCompactNoticeBlock,
+  createCompactHostCommand,
+  registerCompactHostCommand,
+} from "./compact.ts"
 
 const noopLog = {
   emergency: () => {},
@@ -148,6 +152,23 @@ describe("createCompactHostCommand", () => {
         footer: "remote unavailable: boom",
       },
     })
+  })
+
+  it("the cause of a checkpoint with no summary comes before the remote cause", () => {
+    const stats: CompactStats = {
+      reason: "manual",
+      kind: "local",
+      messagesBefore: 20,
+      messagesAfter: 7,
+      remoteError: { code: "remote_unavailable" },
+      summaryError: { code: "send_denied", reason: "POLICY" },
+    }
+    const opts = { mode: "remote", keepTail: 6 }
+    expect(buildCompactNoticeBlock(stats, opts).footer).toBe(
+      "summary failed: the send policy hook denied the request: POLICY",
+    )
+    const done = { ...stats, summaryError: undefined, summaryText: "SUMMARY" }
+    expect(buildCompactNoticeBlock(done, opts).footer).toStartWith("remote unavailable: ")
   })
 
   it("invoke errors when agent has no compact method", async () => {

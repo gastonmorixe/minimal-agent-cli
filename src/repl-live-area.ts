@@ -50,7 +50,12 @@ import type {
 import { createCompactWiring, promptQueueItem, type ReplQueueItem } from "./repl-compact-wiring.ts"
 import { applyTurnWillStart, registerEditorPluginHooks } from "./repl-editor-hooks.ts"
 import { admitPrompt, installPromptInject } from "./repl-prompt-inject.ts"
-import { abortTurn, createTurnRecords, HistoryEditGuard } from "./repl-turn-record.ts"
+import {
+  abortTurn,
+  createTurnRecords,
+  HistoryEditGuard,
+  RecoveryGuard,
+} from "./repl-turn-record.ts"
 import { contextNoticeText, errorText } from "./startup/core-text.ts"
 import { turnEventRenderer } from "./turn-event-render.ts"
 import type { StepLive } from "./turn-render-pump.ts"
@@ -465,6 +470,7 @@ export async function runReplLiveArea(
   let running = false
   // The open turn. It opens when a prompt leaves the queue, so ESC reaches
   // the turn also while the `turn.willStart` hooks run (`repl-turn-record.ts`).
+  const recoveryGuard = new RecoveryGuard()
   const turns = createTurnRecords({ abortBus, editor })
   const historyEdit = new HistoryEditGuard()
   // The abort bus closes before formatter shutdown and possible history rollback.
@@ -1295,17 +1301,12 @@ export async function runReplLiveArea(
         pendingTrailingNewlines = ""
         formatter = spawnMainFormatter()
       }
+      const sinks = { thinkingStart, thinkingChunk, thinkingStop, textStop, notice: renderNotice }
       try {
         const gen = agent.run(text, {
           signal: turn.ctrl.signal,
           onTranscriptLine,
-          onEvent: turnEventRenderer({
-            thinkingStart,
-            thinkingChunk,
-            thinkingStop,
-            textStop,
-            notice: renderNotice,
-          }),
+          onEvent: recoveryGuard.watch(turnEventRenderer(sinks)),
           inputQueue: { take: takeQueuedText },
           ...(askUser ? { askUser } : {}),
           additionalContext: will.additionalContext,
@@ -1416,7 +1417,7 @@ export async function runReplLiveArea(
         // dim line under the error line.
         compositor.writeStream(formatTurnError(turnError))
         let recovered = false
-        if (parseContextLengthExceededError(msg)) {
+        if (parseContextLengthExceededError(msg) && recoveryGuard.canRecover(abortDeps, item)) {
           // Same live stream as `/compact`: a local auto-summary streams into
           // the live area instead of a silent pause.
           const autoStream = createCompactStream(compactRenderDeps)
@@ -1436,8 +1437,9 @@ export async function runReplLiveArea(
           if (recovery.shouldRetry && recovery.retryText) {
             recovered = true
             // Re-queue as a user submit so the live-area path reuses the
-            // normal turn pipeline (abort bus, formatters, scrollback).
-            enqueuePrompt(recovery.retryText, [], undefined, "recovery")
+            // normal turn pipeline (abort bus, formatters, scrollback). It runs
+            // before the prompts that wait, as they came after it.
+            enqueuePrompt(recovery.retryText, [], undefined, "recovery", undefined, 0)
           }
         }
         if (!recovered && agent.rollbackPendingTurn) agent.rollbackPendingTurn()

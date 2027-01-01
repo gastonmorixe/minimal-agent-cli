@@ -63,7 +63,7 @@ function seconds(ms: number | undefined): string {
  * engine wrote to the status bus before spec S23.
  */
 export function statusRowFor(fields: HostStatusFields, now: number = Date.now()): StatusRow {
-  const cause = fields.cause ?? "error"
+  const cause = fields.detail ? "the server sent an empty reply" : (fields.cause ?? "error")
   const attempt = fields.attempt ?? "?"
   switch (fields.phase) {
     case "sending":

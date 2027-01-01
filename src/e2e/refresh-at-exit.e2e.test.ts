@@ -48,8 +48,10 @@ const LOCALHOST_ONLY = [
   "(version 1)",
   "(allow default)",
   "(deny network*)",
-  '(allow network* (local ip "localhost:*"))',
-  '(allow network* (remote ip "localhost:*"))',
+  // Not `network*` with `local ip`: that also permits a connect to each address.
+  '(allow network-bind (local ip "localhost:*"))',
+  '(allow network-inbound (local ip "localhost:*"))',
+  '(allow network-outbound (remote ip "localhost:*"))',
 ].join("\n")
 const SANDBOX = process.platform === "darwin" ? ["/usr/bin/sandbox-exec", "-p", LOCALHOST_ONLY] : []
 /**
@@ -213,6 +215,19 @@ async function runCli(opts: RunOptions) {
 function noticeCounts(text: string): [number, number] {
   return [text.split(SLOW_LINE).length - 1, text.split(UNSAVED_LINE).length - 1]
 }
+
+/** The profile check needs macOS, and no sandbox around this run. */
+const SKIP_PROFILE = SANDBOX.length === 0 || SANDBOX_REFUSED
+
+describe.skipIf(SKIP_PROFILE)("the sandbox profile of the CLI", () => {
+  it("refuses a connect to an address that is not localhost", () => {
+    // 192.0.2.1 is a documentation address (RFC 5737). No host has it.
+    const cmd = [...SANDBOX, "/usr/bin/nc", "-v", "-z", "-G", "1", "192.0.2.1", "443"]
+    const run = Bun.spawnSync(cmd, { env: {}, stdin: "ignore", timeout: 5_000 })
+    expect(run.stderr.toString()).toContain("Operation not permitted")
+    expect(run.exitCode).toBe(1)
+  })
+})
 
 describe.skipIf(SANDBOX_REFUSED)("a token refresh that runs at the end of the CLI", () => {
   it("is saved after a successful run", async () => {

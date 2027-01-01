@@ -21,17 +21,22 @@
  * Rules:
  *
  * - One assistant message item holds all assistant text of the run. Text
- *   blocks after the first are joined with a blank line. Tool calls,
+ *   blocks after the first are joined with a blank line. The pieces of a
+ *   continued answer are joined with nothing between them. Tool calls,
  *   tool results, and thinking are hidden: the CLI runs its own tools, and
  *   a `function_call` item would tell the client to run a tool.
  * - Buffered mode (a schema run): no live deltas. At the end the message
- *   text is the final answer (the last model response of the last
- *   attempt), sent as one delta.
+ *   text is the final answer of the last attempt, sent as one delta. It is
+ *   the same text as in the `result` line: all pieces of a continued answer,
+ *   or the last reply alone when only that one matches the schema.
  * - Status: run outcome `completed` gives `completed`, unless the last stop
  *   reason is `max_tokens` (`incomplete`, reason `max_output_tokens`) or
  *   `content_filter` / `refusal` (`incomplete`, reason `content_filter`).
- *   Outcome `truncated` gives `incomplete` (`max_output_tokens` or
- *   `interrupted`). Any other outcome gives `failed` with `error` from the
+ *   Outcome `truncated` gives `incomplete` (`stream_interrupted` when a cut
+ *   model stream ended the run, the core reason for an incomplete reply, else
+ *   `max_output_tokens` or `interrupted`). An unknown stop reason stays
+ *   `completed`, with `metadata.notice` `stop_reason_unknown`.
+ *   Any other outcome gives `failed` with `error` from the
  *   last core `error` event.
  * - A failed schema check (after all retries) keeps the status and the
  *   text. The check message goes in `metadata.output_error` (OR
@@ -48,8 +53,8 @@
 import type { AgentEvent } from "@minimal-agent/core/sdk/events"
 import { retryBoundaryText } from "../logging/retry-boundary-text.ts"
 import { errorEventText } from "../startup/core-text.ts"
-import type { ResultAccumulator, SchemaOutcome } from "./result-line.ts"
-import { resultText } from "./result-line.ts"
+import type { ResultAccumulator, SchemaOutcome, TruncatedReason } from "./result-line.ts"
+import { continuationOf, resultText } from "./result-line.ts"
 
 /** Max length of an OR metadata value (`MetadataParam`). */
 const METADATA_VALUE_MAX = 512
@@ -169,6 +174,7 @@ export function orStatus(
   outcome: string | undefined,
   stopReason: string | null,
   lastError: OrError | undefined,
+  truncatedReason?: TruncatedReason,
 ): OrStatus {
   if (outcome === "completed") {
     if (stopReason === "max_tokens") return incomplete("max_output_tokens")
@@ -178,6 +184,8 @@ export function orStatus(
     return { status: "completed", incomplete_details: null, error: null }
   }
   if (outcome === "truncated") {
+    if (truncatedReason === "interrupted_text") return incomplete("stream_interrupted")
+    if (truncatedReason !== undefined) return incomplete(truncatedReason)
     return incomplete(stopReason === "max_tokens" ? "max_output_tokens" : "interrupted")
   }
   const fallback: OrError =
@@ -237,6 +245,10 @@ export class OrOutputWriter {
   private itemOpen = false
   /** The next text chunk starts a new text block. */
   private newBlock = true
+  /** The next round continues the answer. Valid for one round only. */
+  private continueNext = false
+  /** The next text chunk of this round continues the answer: no separator. */
+  private continued = false
   /** Text of the `item_completed` text items of the current turn. */
   private turnTexts: string[] = []
   /** A delta for the current turn was written. */
@@ -265,6 +277,8 @@ export class OrOutputWriter {
       case "turn_started":
         this.turnTexts = []
         this.turnStreamed = false
+        this.continued = this.continueNext
+        this.continueNext = false
         break
       case "block_started":
         if (event.itemType === "text") this.newBlock = true
@@ -292,17 +306,26 @@ export class OrOutputWriter {
         } else {
           // A tool call or thinking item ends the current text block.
           this.newBlock = true
+          // Text after a tool call is not a next piece of the answer. Text that
+          // came before the call can still wait here (SSE, no deltas): it is one.
+          const waiting = this.turnTexts.some((t) => t !== "")
+          if (event.itemType === "tool_use" && !waiting) this.continued = false
         }
         break
       case "turn_completed":
-        // A provider that sent no deltas: stream the turn text now.
-        if (this.live() && !this.turnStreamed) {
-          for (const t of this.turnTexts) {
-            this.newBlock = true
-            this.addText(t)
-          }
-        }
-        this.newBlock = true
+        this.endTurnText()
+        break
+      case "notice": {
+        // A reply that the next round continues gets no `turn_completed`.
+        const next = continuationOf(event)
+        if (next === undefined) break
+        this.endTurnText()
+        this.continueNext = next === "piece"
+        break
+      }
+      case "run_finished":
+        // The last reply of a truncated run gets no `turn_completed` too.
+        this.endTurnText()
         break
       case "error":
         this.lastError = { code: event.code ?? "agent_error", message: errorEventText(event) }
@@ -317,7 +340,7 @@ export class OrOutputWriter {
     const { acc } = final
     const status = final.failure
       ? { status: "failed" as const, incomplete_details: null, error: final.failure }
-      : orStatus(acc.outcome, acc.stopReason, this.lastError)
+      : orStatus(acc.outcome, acc.stopReason, this.lastError, acc.truncatedReason)
     if (this.opts.buffered && status.status !== "failed") {
       this.newBlock = false
       this.addText(resultText(acc))
@@ -332,10 +355,20 @@ export class OrOutputWriter {
       role: "assistant",
       content: [textPart(this.text)],
     }
-    const metadata: Record<string, string> =
-      final.schema !== undefined && !final.schema.ok
+    const notices = [...(acc.compactionNotices ?? [])]
+    if (acc.endNotice?.kind === "stop_reason_unknown") notices.push(acc.endNotice.kind)
+    const metadata: Record<string, string> = {
+      ...(final.schema !== undefined && !final.schema.ok
         ? { output_error: final.schema.outputError.message.slice(0, METADATA_VALUE_MAX) }
-        : {}
+        : {}),
+      ...(notices.length > 0 ? { notice: notices.join(",") } : {}),
+      ...(acc.summaryCut
+        ? {
+            omitted_messages: String(acc.summaryCut.omittedMessages),
+            missing_chars: String(acc.summaryCut.missingChars),
+          }
+        : {}),
+    }
     const response = this.response({
       ...status,
       output: hasMessage ? [item] : [],
@@ -367,10 +400,24 @@ export class OrOutputWriter {
     return this.opts.stream && !this.opts.buffered
   }
 
+  /** End the text of a reply. A provider that sent no deltas: stream it now. */
+  private endTurnText(): void {
+    if (this.live() && !this.turnStreamed) {
+      for (const t of this.turnTexts) {
+        this.newBlock = true
+        this.addText(t)
+      }
+    }
+    this.turnTexts = []
+    this.newBlock = true
+  }
+
   private addText(chunk: string): void {
     if (chunk === "") return
-    const delta = this.newBlock && this.text !== "" ? `${BLOCK_SEPARATOR}${chunk}` : chunk
+    const separate = this.newBlock && !this.continued && this.text !== ""
+    const delta = separate ? `${BLOCK_SEPARATOR}${chunk}` : chunk
     this.newBlock = false
+    this.continued = false
     this.text += delta
     if (!this.opts.stream) return
     if (!this.itemOpen) this.openItem()

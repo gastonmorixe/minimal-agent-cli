@@ -68,6 +68,6 @@ describe("turn.willStart entries pass through unchanged", () => {
     } finally {
       ;(process.stdout as unknown as { write: typeof orig }).write = orig
     }
-    expect(runs).toEqual([{ prompt: "go", opts: { additionalContext: ENTRIES } }])
+    expect(runs).toMatchObject([{ prompt: "go", opts: { additionalContext: ENTRIES } }])
   })
 })

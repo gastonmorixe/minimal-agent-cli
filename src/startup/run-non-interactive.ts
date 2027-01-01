@@ -70,6 +70,25 @@
  * schema check keeps the text, puts the message in `metadata.output_error`,
  * and exits 1 after the output.
  *
+ * **Cut model stream.** When a cut stream ended the last turn, each route
+ * writes {@link CUT_STREAM_MESSAGE} to stderr, sets exit code 1, and returns
+ * to its caller. There is no schema check and no schema retry after a cut.
+ * The `result` line has `truncatedReason`, and open-responses has the reason
+ * `stream_interrupted`. A reply that the provider ended before it was complete
+ * is the same, with its own text and reason. An unknown stop reason keeps exit
+ * code 0: the text route writes one warning to stderr, the other routes have a
+ * notice on stdout.
+ *
+ * **Failed run.** A run can also return the outcome `failed` with no throw
+ * (the repeat breaker, a `tool.didBatch` halt). Each route then sets exit
+ * code 1, with no schema check and no schema retry. The reason is the core
+ * `error` event: an `error` line in json and stream-json, `error` in
+ * open-responses, and one stderr line on the text route.
+ *
+ * **Exit code of a turn.** `oneshot/exit-code.ts` decides it, for each route.
+ * This module only applies it. A failed schema check, a dropped stray write
+ * and a SIGTERM set their code here, because they are not the end of a turn.
+ *
  * Split out of `src/index.ts` to keep the entry point under the `max-lines`
  * lint budget.
  *
@@ -81,9 +100,10 @@ import { fatalErrorFields } from "@minimal-agent/core/host/error-hint"
 import { getSessionId } from "@minimal-agent/core/host/session-id"
 import type { PluginLoader } from "@minimal-agent/core/host-kit/plugin-loader"
 import { PluginStream } from "@minimal-agent/core/host-kit/plugin-stream"
-import { AgentCore } from "@minimal-agent/core/sdk/agent-core"
+import { AgentCore, type TurnResult } from "@minimal-agent/core/sdk/agent-core"
 import {
   type AgentEvent,
+  type ErrorEvent,
   LEGACY_EVENT_KINDS,
   STREAM_JSON_EVENT_KINDS,
   serializeEvent,
@@ -93,23 +113,29 @@ import { extractPromptFromArgs } from "../cli/extract-prompt.ts"
 import { type OutputFormat, resolveStdioMode, type StdioMode } from "../cli/output-format.ts"
 import { retryBoundaryText } from "../logging/retry-boundary-text.ts"
 import { agentCoreOf, armOneShotRun, type OneShotRunOptions } from "../oneshot/arm-run.ts"
+import { oneShotExitCode } from "../oneshot/exit-code.ts"
 import { correctivePrompt } from "../oneshot/json-schema-check.ts"
 import { type OrError, OrOutputWriter } from "../oneshot/or-output.ts"
 import {
   accumulateResultEvent,
   buildResultLine,
-  checkResultOutput,
+  checkFinalAnswer,
   createResultAccumulator,
+  cutStreamReason,
+  type ReplyEndNotice,
   type ResultAccumulator,
   type ResultLine,
-  resultText,
+  replyEndNotice,
   type SchemaOutcome,
 } from "../oneshot/result-line.ts"
 import { enforceOutputSchema, PrintOutput, resolvePrintModeOptions } from "../print-output.ts"
 import type { ReplAgentLike } from "../repl.ts"
 import { applyTurnWillStart } from "../repl-editor-hooks.ts"
 import { Formatter } from "../ui/formatter/formatter.ts"
+import { stripAllTerminalControls } from "../ui/sanitize-scrollback.ts"
+import { errorEventText } from "./core-text.ts"
 import { DRY_RUN_DONE_MESSAGE, isDryRunHalt } from "./dry-run.ts"
+import { emptyReplyLines } from "./empty-reply-line.ts"
 import {
   type HeadlessWrapUp,
   type HeadlessWrapUpOptions,
@@ -125,11 +151,20 @@ import {
   writeStreamJsonFailure,
   writeStreamJsonSessionStarted,
 } from "./stream-json-writer.ts"
+import { compactionNoticeText, isCompactionNotice, replyEndText } from "./turn-notice-text.ts"
 
 export type { StreamInfo } from "./stream-json-writer.ts"
 
 /** The stderr text of a `turn.willStart` halt. */
 const TURN_BLOCKED_MESSAGE = "turn.willStart: prompt blocked by lifecycle policy hook."
+
+/**
+ * The stderr text of a run that a cut model stream ended. It is true after
+ * two cuts in sequence, and after one cut with no continue text. It never says
+ * that nothing was done: a tool can have changed files before the cut.
+ */
+const CUT_STREAM_MESSAGE =
+  "error: the model stream was cut and the run could not continue. The answer is incomplete. Completed tool calls and file changes remain."
 
 /**
  * The error for a prompt that a `turn.willStart` hook halted. Every host
@@ -326,6 +361,46 @@ function endsDryRun(input: RunNonInteractivePromptInput, err: unknown): boolean 
   return true
 }
 
+/** Write the one stderr line of a run that did not end well. */
+function writeRunError(input: RunNonInteractivePromptInput, line: string): void {
+  const stderr = input.stderr ?? ((chunk: string) => void process.stderr.write(chunk))
+  stderr(`${line}\n`)
+}
+
+/** The stderr line of a run that a cut stream or an incomplete reply ended. */
+function cutLine(notice: ReplyEndNotice | undefined): string {
+  if (notice === undefined) return CUT_STREAM_MESSAGE
+  return `error: ${replyEndText(notice)} Completed tool calls and file changes remain.`
+}
+
+/** The longest failure reason on stderr, as in the sub-agent status (`streamFailure`). */
+const MAX_REASON_CHARS = 220
+
+/**
+ * A failure reason as one line: no escape sequence or control code, one space
+ * for each whitespace sequence, and a `…` where a long text is cut.
+ */
+function reasonLine(reason: string): string {
+  const one = stripAllTerminalControls(reason).replace(/\s+/g, " ").trim()
+  if (one.length <= MAX_REASON_CHARS) return one
+  // Do not keep the first half of a surrogate pair.
+  const head = one.slice(0, MAX_REASON_CHARS - 1).replace(/[\uD800-\uDBFF]$/, "")
+  return `${head.trimEnd()}…`
+}
+
+/**
+ * The stderr line of a text run whose last turn was cut, was incomplete or
+ * returned `failed`, else `undefined`. It is only the text: the exit code
+ * comes from {@link oneShotExitCode}.
+ */
+function runErrorLine(result: TurnResult | undefined): string | undefined {
+  if (cutStreamReason(result) !== undefined) return cutLine(replyEndNotice(result))
+  if (result?.outcome !== "failed") return undefined
+  const error = result.error as ErrorEvent | undefined
+  const reason = error ? reasonLine(errorEventText(error)) : ""
+  return `error: ${reason || "the run failed"}`
+}
+
 /** The request asked for an SSE stream (`orStream` or `oneShotRunOptions.orStream`). */
 function wantsOrStream(input: RunNonInteractivePromptInput): boolean {
   return input.orStream === true || input.oneShotRunOptions?.orStream === true
@@ -448,10 +523,15 @@ async function runGuardedEventStream(
   const startedAt = Date.now()
   const acc = createResultAccumulator()
   let runOk = true
+  // The exit code that the last turn gives (oneShotExitCode).
+  let turnCode = 0
   // open-responses: the OR writer is the only stdout writer (no event lines).
   const or = input.outputFormat === "open-responses" ? openOrWriter(input, session, write) : null
   if (or !== null) or.begin()
 
+  const emptyReply = emptyReplyLines(
+    input.stderr ?? ((chunk: string) => void process.stderr.write(chunk)),
+  )
   // Only a sub-agent worker gets the SIGTERM wrap-up (headless-wrap-up.ts).
   let wrapUp: HeadlessWrapUp | undefined
   const out = {
@@ -461,7 +541,11 @@ async function runGuardedEventStream(
     isStreamJson,
     emitDeltas: isStreamJson || (or !== null && wantsOrStream(input)),
     acc,
-    ...(or !== null ? { onEvent: (event: AgentEvent) => or.event(event) } : {}),
+    onEvent: (event: AgentEvent) => {
+      or?.event(event)
+      // A stream-json line already has the status.
+      if (!isStreamJson) emptyReply(event)
+    },
     isDryRunEnd: (err: unknown) => endsDryRun(input, err),
   }
   // A resumed session never continues an unfinished turn by itself: only
@@ -478,7 +562,7 @@ async function runGuardedEventStream(
       wrapUp = installHeadlessWrapUp(input.wrapUp)
     }
     try {
-      const ok = await runEventStreamTurn(
+      turnCode = await runEventStreamTurn(
         session,
         {
           text: input.prompt,
@@ -487,9 +571,10 @@ async function runGuardedEventStream(
         },
         out,
       )
-      if (!ok) {
+      // A cut or incomplete reply sets its code after the result line.
+      if (turnCode !== 0 && acc.truncatedReason === undefined) {
         runOk = false
-        fail(1)
+        fail(turnCode)
       }
     } finally {
       wrapUp?.dispose()
@@ -498,16 +583,19 @@ async function runGuardedEventStream(
     // the run did its work. A wrap-up run ends `truncated` (or `aborted`).
     if (wrapUp?.started() === true && acc.outcome !== "completed") {
       runOk = false
+      // SIGTERM ended this run, also when its final reply was cut.
+      acc.truncatedReason = undefined
       fail(SIGTERM_EXIT_CODE)
     }
   }
   // R11: one final `result` line after run_finished, then the exit code.
-  // The schema check runs on a run that did not fail. A failed check
-  // writes `outputError` on the line, the diagnostics to stderr, exit 1.
+  // The schema check runs on a run that did not fail and was not cut. A
+  // failed check writes `outputError` on the line, the diagnostics to
+  // stderr, exit 1.
   const stderr = input.stderr ?? ((chunk: string) => void process.stderr.write(chunk))
   let schema: SchemaOutcome | undefined =
-    runOk && input.outputSchema !== undefined
-      ? checkResultOutput(resultText(acc), input.outputSchema)
+    runOk && acc.truncatedReason === undefined && input.outputSchema !== undefined
+      ? checkFinalAnswer(acc, input.outputSchema)
       : undefined
   // R12 --schema-retries: a failed check on a completed turn runs one more
   // turn in the same session with a corrective user message. Each attempt
@@ -524,13 +612,17 @@ async function runGuardedEventStream(
     }
     armRunOutputSchema(session, outputSchema)
     const text = correctivePrompt(schema.reason)
-    const ok = await runEventStreamTurn(session, { text }, out)
-    if (!ok) {
+    turnCode = await runEventStreamTurn(session, { text }, out)
+    if (acc.truncatedReason !== undefined) {
       schema = undefined
-      fail(1)
       break
     }
-    schema = checkResultOutput(resultText(acc), outputSchema)
+    if (turnCode !== 0) {
+      schema = undefined
+      fail(turnCode)
+      break
+    }
+    schema = checkFinalAnswer(acc, outputSchema)
   }
   const line = buildResultLine(acc, {
     model: input.streamInfo?.model ?? null,
@@ -540,6 +632,10 @@ async function runGuardedEventStream(
   })
   if (or !== null) or.end({ acc, ...(schema !== undefined ? { schema } : {}) })
   else writeResultLine(line, { write, isStreamJson, sessionId: session.id })
+  if (acc.truncatedReason !== undefined) {
+    writeRunError(input, cutLine(acc.endNotice))
+    if (turnCode !== 0) fail(turnCode)
+  }
   if (schema !== undefined && !schema.ok) {
     for (const d of schema.diagnostics) stderr(`${d}\n`)
     fail(1)
@@ -620,7 +716,8 @@ function writeResultLine(
 
 /**
  * Run one turn of the event-stream route and write its kept entries.
- * Returns false when the turn paused or failed (exit 1).
+ * Returns the exit code that the turn gives ({@link oneShotExitCode}). A turn
+ * that a cut stream or an incomplete reply ended also sets `acc.truncatedReason`.
  */
 async function runEventStreamTurn(
   session: Session,
@@ -644,8 +741,11 @@ async function runEventStreamTurn(
     /** True for the expected send halt of a `--dry-run` run (not a failure). */
     isDryRunEnd?: (err: unknown) => boolean
   },
-): Promise<boolean> {
+): Promise<number> {
   const { write, keep, entryLines, isStreamJson, acc } = out
+  // Only the last turn decides.
+  acc.truncatedReason = undefined
+  acc.endNotice = undefined
   try {
     const run = session.run(turn.text, {
       emitDeltas: out.emitDeltas,
@@ -683,27 +783,53 @@ async function runEventStreamTurn(
       }
     }
     const result = await run.result
-    // A paused run (permanent error) already emitted its `error` event.
-    // Nobody can answer a one-shot run, so exit non-zero like a failure.
-    return result.outcome !== "waiting"
+    acc.truncatedReason = cutStreamReason(result)
+    acc.endNotice = replyEndNotice(result)
+    // After a cut or at the output limit, the last reply gets no `turn_completed`,
+    // so `acc` has the stop reason of an earlier reply. An incomplete reply and the
+    // reply of a SIGTERM wrap-up get one. A cut reply has no stop reason of its own
+    // (core gives it `end_turn`).
+    if (result.outcome === "truncated" && turn.signal?.aborted !== true) {
+      acc.stopReason = acc.truncatedReason === "interrupted_text" ? null : result.stopReason
+    }
+    // A paused run (permanent error) and a failed run (repeat breaker, hook
+    // halt) already emitted their `error` event.
+    return oneShotExitCode(result)
   } catch (err) {
     // The core already surfaced the fatal error on the stream as an `error`
     // event (with code/hint). Keep stdout a clean JSONL document (no stack
     // trace), but exit non-zero so scripts see the failure. An abort is not
     // a failure of the run itself. A `--dry-run` send halt is the expected
     // end: the core error and run_finished lines stay, the exit code is 0.
-    if (out.isDryRunEnd?.(err) === true) return true
-    return !fatalErrorFields(err)
+    if (out.isDryRunEnd?.(err) === true) return 0
+    return oneShotExitCode({ outcome: fatalErrorFields(err) ? "failed" : "aborted" })
   }
 }
 
-/** Run a buffered retry turn to its end and return its text. */
-async function drainRun(gen: ReturnType<ReplAgentLike["run"]>): Promise<string> {
+/** Run a buffered retry turn to its end. Returns its text, and how the turn ended. */
+async function drainRun(
+  gen: ReturnType<ReplAgentLike["run"]>,
+): Promise<{ text: string; result: TurnResult | undefined }> {
   let text = ""
   while (true) {
     const { done, value } = await gen.next()
-    if (done) return text
+    if (done) return { text, result: value }
     text += value
+  }
+}
+
+/**
+ * The run option of the text route that writes each compaction notice to
+ * stderr. Stdout holds only the answer. The JSON routes carry the notice.
+ */
+function compactionWarnings(jsonMode: boolean): { onEvent?: (event: AgentEvent) => void } {
+  if (jsonMode) return {}
+  return {
+    onEvent: (event) => {
+      if (event.type !== "notice") return
+      if (!isCompactionNotice(event.notice)) return
+      process.stderr.write(`warning: ${compactionNoticeText(event.notice)}\n`)
+    },
   }
 }
 
@@ -722,7 +848,8 @@ function writeTurnBlocked(input: RunNonInteractivePromptInput): void {
 /**
  * Run one non-interactive prompt to completion and print its answer per the
  * selected output mode. Returns when the run is done; may call `exit(1)` on a
- * schema-validation failure.
+ * schema-validation failure. After a cut model stream or a failed run it sets
+ * `process.exitCode` to 1 and returns.
  */
 export async function runNonInteractivePrompt(input: RunNonInteractivePromptInput): Promise<void> {
   const { agent, formatterCmd, outputSchema, loader } = input
@@ -803,6 +930,8 @@ export async function runNonInteractivePrompt(input: RunNonInteractivePromptInpu
   const pluginStream = loader ? new PluginStream(baseSink, loader, input.cwd) : null
 
   let finalText = ""
+  // How the last turn ended.
+  let result: TurnResult | undefined
   try {
     const emit = async (value: string): Promise<void> => {
       if (pluginStream) {
@@ -818,13 +947,16 @@ export async function runNonInteractivePrompt(input: RunNonInteractivePromptInpu
       if (input.oneShotRunOptions !== undefined) {
         armOneShotRun(agentCoreOf(agent), input.oneShotRunOptions)
       }
-      const gen = agent.run(
-        prompt,
-        turnContext.length > 0 ? { additionalContext: [...turnContext] } : undefined,
-      )
+      const gen = agent.run(prompt, {
+        ...(turnContext.length > 0 ? { additionalContext: [...turnContext] } : {}),
+        ...compactionWarnings(jsonMode),
+      })
       while (true) {
         const { done, value } = await gen.next()
-        if (done) break
+        if (done) {
+          result = value
+          break
+        }
         finalText += value
         await emit(value)
       }
@@ -841,8 +973,10 @@ export async function runNonInteractivePrompt(input: RunNonInteractivePromptInpu
 
   // --output-schema validate-and-exit: the final answer must be valid JSON
   // matching the schema, else a diagnostic to stderr + exit 1. Runs BEFORE any
-  // stdout write so a failing run never leaks a non-conforming answer.
-  if (outputSchema !== undefined) {
+  // stdout write so a failing run never leaks a non-conforming answer. The
+  // answer of a cut or failed run gets no check and no retry, and it does not
+  // reach stdout.
+  if (outputSchema !== undefined && runErrorLine(result) === undefined) {
     let enforcement = enforceOutputSchema(finalText, outputSchema)
     // R12 --schema-retries: more turns in the same session with a corrective
     // user message. The schema run is buffered, so no attempt reaches stdout.
@@ -852,20 +986,34 @@ export async function runNonInteractivePrompt(input: RunNonInteractivePromptInpu
       if (input.oneShotRunOptions !== undefined) {
         armOneShotRun(agentCoreOf(agent), input.oneShotRunOptions)
       }
-      finalText = await drainRun(agent.run(correctivePrompt(enforcement.reason ?? "")))
+      const retry = await drainRun(
+        agent.run(correctivePrompt(enforcement.reason ?? ""), compactionWarnings(jsonMode)),
+      )
+      finalText = retry.text
+      result = retry.result
+      if (runErrorLine(result) !== undefined) break
       enforcement = enforceOutputSchema(finalText, outputSchema)
     }
-    if (!enforcement.ok) {
+    if (runErrorLine(result) === undefined && !enforcement.ok) {
       for (const line of enforcement.diagnostics) process.stderr.write(`${line}\n`)
       exit(1)
     }
   }
 
-  if (jsonMode) {
+  const runError = runErrorLine(result)
+  if (outputSchema !== undefined && runError !== undefined) {
+    // Nothing on stdout: the answer was not checked.
+  } else if (jsonMode) {
     printOut.finish(finalText)
   } else if (outputSchema !== undefined) {
     process.stdout.write(finalText.endsWith("\n") ? finalText : `${finalText}\n`)
   } else {
     process.stdout.write("\n")
   }
+  const end = replyEndNotice(result)
+  if (runError !== undefined) writeRunError(input, runError)
+  else if (end !== undefined) process.stderr.write(`warning: ${replyEndText(end)}\n`)
+  // No `exit` here: the caller still has work to do at its end.
+  const code = oneShotExitCode(result)
+  if (code !== 0) process.exitCode = code
 }

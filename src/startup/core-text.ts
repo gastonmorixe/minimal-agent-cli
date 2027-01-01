@@ -170,6 +170,24 @@ export function compactSendPolicyText(err: CoreErrorJson): string {
 /** CLI text of a `CompactSummaryStreamError` (15e.3 row c8), from its fields. */
 export function compactSummaryStreamText(err: CoreErrorJson): string {
   const f = err.fields
+  // The compaction threw this error, so the history is unchanged.
+  if (f.category === "incomplete_summary" || f.category === "request_failed") {
+    const type = optText(f.upstreamType)
+    if (type === "empty_input") {
+      return (
+        "the history has no text to summarize, so no request was sent. The history did not change. " +
+        "Use /compact tail (no model call, keeps only the last messages)."
+      )
+    }
+    const what =
+      f.category === "incomplete_summary"
+        ? `the model gave no complete summary (${type ?? "unknown"})`
+        : `the summary request failed (${optText(f.detail) ?? type ?? "unknown"})`
+    return (
+      `${what}. The history did not change. Try /compact again, use /compact tail ` +
+      "(no model call, keeps only the last messages), or change the model."
+    )
+  }
   const facts = [`retryable: ${f.retryable === true ? "yes" : "no"}`]
   const category = optText(f.category)
   if (category !== undefined) facts.push(`category: ${category}`)
@@ -406,6 +424,11 @@ export function contextExceededAdviceText(a: ContextExceededAdvice): string {
     "Resuming the same oversized transcript will fail again."
   )
 }
+
+/** Text of a prompt that overflows again after its recovery, with no progress. */
+export const CONTEXT_STILL_FULL_TEXT =
+  "The context is still full after a compaction. The prompt is back in the editor, and it is not sent again. " +
+  "Use /compact tail, or /compact tail tail=0 to keep no old message, or change the model."
 
 /** Old text of one recovery notice. */
 export function contextNoticeText(n: ContextExceededNotice): string {

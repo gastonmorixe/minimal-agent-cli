@@ -15,6 +15,9 @@ import {
 } from "./key-codec.ts"
 import { LineBuffer } from "./line-buffer.ts"
 
+/** Ctrl+C as a plain byte, and as the Kitty and the xterm key sequence. */
+const CTRL_C = ["\x03", "\x1b[99;5u", "\x1b[27;5;99~"]
+
 type ReadOutcome = { kind: "continue" } | { kind: "submit"; value: string | null }
 
 type EscapeToken =
@@ -77,6 +80,8 @@ export class RawInput {
   private continuationPromptDisplayWidth: number
   private cycleForward: (() => void) | null = null
   private cycleBackward: (() => void) | null = null
+  /** Ctrl+C while no prompt is open. Null, or a false result: Ctrl+C raises SIGINT. */
+  onInterrupt: (() => boolean) | null = null
   /**
    * Lifecycle state. The input has three modes:
    *
@@ -236,6 +241,11 @@ export class RawInput {
     let i = 0
     while (i < s.length) {
       const ch = s[i]
+      const ctrlC = CTRL_C.find((key) => s.startsWith(key, i))
+      if (ctrlC && this.onInterrupt?.()) {
+        i += ctrlC.length
+        continue
+      }
       if (ch === "\x03") {
         // Ctrl+C: forward as SIGINT so `process.on('SIGINT')` (or default
         // termination) handles it as it would in cooked mode.

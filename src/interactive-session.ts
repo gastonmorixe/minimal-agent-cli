@@ -497,6 +497,13 @@ export class InteractiveSession implements ReplAgentLike {
     return this.session.agentCore().compact(opts)
   }
 
+  /** Get each event of the session, also outside a run. Returns the stop function. */
+  watchEvents(listener: (event: AgentEvent) => void): () => void {
+    return this.session.subscribe((entry) => entry.ch === "event" && listener(entry.data), {
+      channels: ["event"],
+    })
+  }
+
   /**
    * Run a host render write in turn order. During a run, the write waits
    * for the rows and text the log emitted before it (S36). With no run in
@@ -515,6 +522,8 @@ export class InteractiveSession implements ReplAgentLike {
    * every other event goes to `opts.onEvent`. A {@link TurnRenderPump}
    * keeps the text, the events, and the tool transcript rows in log order.
    * With no `onEvent`, a `notice` is written as a plain transcript line.
+   * A result with the outcome `failed` gets the last `error` event of the run
+   * as its `error`: core gives the reason only in that event.
    */
   async *run(
     userText: string,
@@ -539,10 +548,12 @@ export class InteractiveSession implements ReplAgentLike {
       (target) => (line) => pump.step(() => target(line)),
     )
     const onEvent = opts?.onEvent
+    let lastError: AgentEvent | undefined
     const unsubscribe = this.session.subscribe(
       (entry) => {
         if (entry.ch !== "event") return
         const event = entry.data
+        if (event.type === "error") lastError = event
         // The model asked for a tool call: it waits for a run slot (the
         // live tool tree shows it as queued). The burst comes at the end of
         // a round, before any call runs.
@@ -595,7 +606,7 @@ export class InteractiveSession implements ReplAgentLike {
       // it the way it shows any failed turn; the session stays open and the
       // user's next prompt is the next run on the same history.
       if (result.outcome === "waiting") throw result.error
-      return result
+      return result.outcome === "failed" ? { ...result, error: lastError } : result
     } finally {
       if (!settled && entries) {
         // The consumer closed the generator before the turn settled (e.g. a

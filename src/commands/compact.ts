@@ -27,6 +27,7 @@ import {
   type ResolvedCommand,
 } from "@minimal-agent/core/plugin-api/types/plugin"
 import { compactArgsErrorText, compactFailureText, errorText } from "../startup/core-text.ts"
+import { summaryCutText } from "../startup/turn-notice-text.ts"
 
 /** Minimal agent surface the host command needs. */
 export interface CompactAgentLike {
@@ -96,8 +97,19 @@ export function createCompactHostCommand(agent: CompactAgentLike): ResolvedComma
 }
 
 /**
+ * Why a compaction did not do what it was asked, or `undefined`. The cause of
+ * a checkpoint with no summary comes first: then the older messages are gone.
+ */
+export function compactCauseText(stats: CompactStats): string | undefined {
+  if (stats.kind !== "local") return undefined
+  if (stats.summaryError) return `summary failed: ${compactFailureText(stats.summaryError)}`
+  return stats.remoteError && `remote unavailable: ${compactFailureText(stats.remoteError)}`
+}
+
+/**
  * Build the framed `/compact` result block. Body is the full checkpoint
- * markdown (no line/width clamp). Host markdown rendering happens later.
+ * markdown (no line/width clamp), or what is lost and the full summary when
+ * the summary does not have all messages. Host markdown rendering happens later.
  */
 export function buildCompactNoticeBlock(
   stats: CompactStats,
@@ -113,7 +125,10 @@ export function buildCompactNoticeBlock(
   }
   if (opts.focus) infoParts.push(`focus: ${opts.focus}`)
   if (infoParts.length > 0) block.info = infoParts.join(" · ")
-  const summary = (stats.checkpointText ?? stats.summaryText)?.trim()
+  // The checkpoint tells the model about the loss, and the line below tells the
+  // user. So with a loss, the block has the summary only: one line for the user.
+  const text = stats.summaryCut ? stats.summaryText : (stats.checkpointText ?? stats.summaryText)
+  const summary = text?.trim()
   if (summary && summary.length > 0) {
     block.body = summary.split("\n")
   } else if (opts.mode === "tail") {
@@ -123,14 +138,13 @@ export function buildCompactNoticeBlock(
       `Summary unavailable (stub checkpoint). ${stats.messagesAfter} messages kept verbatim.`,
     ]
   }
+  // First, so that a long checkpoint does not hide it.
+  if (stats.summaryCut) block.body = [summaryCutText(stats.summaryCut), "", ...(block.body ?? [])]
   // Make silent remote→local fallback visible in the TUI (plan-auth
   // wrong-host 401 used to look like a successful "local" compact).
   // The cause is facts (CompactFailure); the CLI owns the text.
-  if (stats.kind === "local" && stats.remoteError !== undefined) {
-    block.footer = `remote unavailable: ${compactFailureText(stats.remoteError)}`
-  } else if (stats.kind === "local" && stats.summaryError !== undefined) {
-    block.footer = `summary failed: ${compactFailureText(stats.summaryError)}`
-  }
+  const cause = compactCauseText(stats)
+  if (cause !== undefined) block.footer = cause
   return block
 }
 

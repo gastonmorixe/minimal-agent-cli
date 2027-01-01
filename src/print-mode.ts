@@ -209,7 +209,11 @@ function renderStatusLine(event: StatusEvent): string {
   // A heartbeat repeats an open wait every 30 s (SPEC-FLEET-8). It keeps a
   // stream-json watcher alive. A human line for each one only adds noise.
   if (event.heartbeat === true) return ""
-  const cause = event.cause ? ` (${event.cause})` : ""
+  const cause = event.detail
+    ? " (the server sent an empty reply)"
+    : event.cause
+      ? ` (${event.cause})`
+      : ""
   switch (event.phase) {
     case "sending":
       return "· sending…"

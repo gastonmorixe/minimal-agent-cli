@@ -16,7 +16,7 @@
  */
 
 import type { AuthResult } from "@minimal-agent/core/host/auth"
-import type { CompactRequestOpts } from "@minimal-agent/core/host/compact-contract"
+import type { CompactRequestOpts, CompactStats } from "@minimal-agent/core/host/compact-contract"
 import { tryRecoverContextExceeded } from "@minimal-agent/core/host/context-exceeded-recovery"
 import { listLiveModelsForPicker } from "@minimal-agent/core/host/list-models"
 import {
@@ -41,11 +41,14 @@ import type { InputQueuePort } from "@minimal-agent/core/sdk/ports"
 import type { ModelInfo } from "@minimal-agent/core/sdk/transport-types"
 import type { TurnNotice } from "@minimal-agent/core/sdk/turn-notice"
 import type { ProxyFlagForm } from "./cli/parse-argv.ts"
+import { compactCauseText } from "./commands/compact.ts"
 import { isExitCommand } from "./commands/exit.ts"
 import type { QueueKeyHandler } from "./editor/types.ts"
 import { RawInput } from "./input/input.ts"
+import { renderHumanProgressLine } from "./print-mode.ts"
 import { runReplLiveArea } from "./repl-live-area.ts"
 import { contextNoticeText, errorText } from "./startup/core-text.ts"
+import { summaryCutText } from "./startup/turn-notice-text.ts"
 import { turnEventRenderer } from "./turn-event-render.ts"
 import type { StepLive } from "./turn-render-pump.ts"
 import { Formatter } from "./ui/formatter/formatter.ts"
@@ -162,12 +165,9 @@ export interface ReplAgentLike {
    * checkpoint). Used for `/compact` and auto-recovery on
    * `context_length_exceeded`. Implemented by AgentCore.
    */
-  compact?(opts?: CompactRequestOpts): Promise<{
-    reason: "manual" | "auto" | "exceeded"
-    kind: "remote" | "local"
-    messagesBefore: number
-    messagesAfter: number
-  }>
+  compact?(opts?: CompactRequestOpts): Promise<CompactStats>
+  /** Optional: get each event, also outside a run (the wait of `/compact`). */
+  watchEvents?(listener: (event: AgentEvent) => void): () => void
   /** Optional: snapshot of conversation history (for re-queue after compact). */
   history?(): import("@minimal-agent/core/sdk/messages").Message[]
   /** Optional: underlying core for host-owned live history replacement. */
@@ -568,14 +568,35 @@ export async function runRepl(
           errOutput.write(`  ${c.boldRed("error")} /compact unavailable on this agent\n`)
           continue
         }
+        // A quota wait can take hours: name it one time, and let Ctrl+C end it.
+        const unwatch = agent.watchEvents?.((event) => {
+          if (event.type !== "status" || event.phase !== "waiting_for_quota") return
+          const line = renderHumanProgressLine(event)
+          if (line) errOutput.write(`  ${line}. Ctrl+C stops it and keeps the history.\n`)
+        })
+        const stop = () => agent.agentCore?.().abortCompact() === true
+        if (input instanceof RawInput) input.onInterrupt = stop
         try {
           errOutput.write(`  ${c.dim("compacting context…")}\n`)
           const stats = await agent.compact({ reason: "manual" })
           errOutput.write(
             `  ${c.boldGreen("ok")} compact (${stats.kind}): ${stats.messagesBefore} → ${stats.messagesAfter} messages\n`,
           )
+          if (stats.summaryCut) errOutput.write(`  ${summaryCutText(stats.summaryCut)}\n`)
+          const cause = compactCauseText(stats)
+          if (!stats.summaryText && cause !== undefined) {
+            const kept = stats.messagesAfter - 1
+            const last = `The model now gets only the last ${kept} message${kept === 1 ? "" : "s"}.`
+            const loss = stats.messagesBefore > kept ? ` ${last}` : ""
+            errOutput.write(`  There is no summary.${loss} ${cause}\n`)
+          }
         } catch (e) {
-          errOutput.write(`  ${c.boldRed("error")} compact failed: ${errorText(e)}\n`)
+          const stopped = e instanceof Error && e.name === "AbortError"
+          const why = stopped ? "you stopped it. The history did not change." : errorText(e)
+          errOutput.write(`  ${c.boldRed("error")} compact failed: ${why}\n`)
+        } finally {
+          unwatch?.()
+          if (input instanceof RawInput) input.onInterrupt = null
         }
         continue
       }
