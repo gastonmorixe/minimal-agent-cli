@@ -133,175 +133,181 @@ const setData = (data: unknown) => (row: Row) => {
 const changedRows = (live: string[]): string[] =>
   live.filter((r) => /^\s*\d+ [-+]|^\+\d+ −\d+$/.test(r)).map((r) => r.trimStart())
 
-describe("a resumed Edit shows the changed lines with the numbers of the live preview", () => {
-  it("(a) edits on lines 2 and 4", async () => {
-    const { dir, live } = await runLive(TEXT, [edit("two", "TWO"), edit("four", "FOUR")])
-    const rows = ["+1 −1", "2 -two", "2 +TWO", "+1 −1", "4 -four", "4 +FOUR"]
-    expect(changedRows(live)).toEqual(rows)
-    expect(await resume(dir)).toEqual(rows)
-  })
+describe.skipIf(!textFixturesPresent())(
+  "a resumed Edit shows the changed lines with the numbers of the live preview",
+  () => {
+    it("(a) edits on lines 2 and 4", async () => {
+      const { dir, live } = await runLive(TEXT, [edit("two", "TWO"), edit("four", "FOUR")])
+      const rows = ["+1 −1", "2 -two", "2 +TWO", "+1 −1", "4 -four", "4 +FOUR"]
+      expect(changedRows(live)).toEqual(rows)
+      expect(await resume(dir)).toEqual(rows)
+    })
 
-  it("(d) unchanged first and last lines of old_string are not changes", async () => {
-    const { dir, live } = await runLive("a\n[b]\ntimeout = 10\nend\n", [
-      edit("[b]\ntimeout = 10\nend", "[b]\ntimeout = 25\nend"),
-    ])
-    expect(live).toEqual([
-      "+1 −1",
-      "1  a",
-      "2  [b]",
-      "3 -timeout = 10",
-      "3 +timeout = 25",
-      "4  end",
-    ])
-    expect(await resume(dir)).toEqual(["+1 −1", "3 -timeout = 10", "3 +timeout = 25"])
-  })
+    it("(d) unchanged first and last lines of old_string are not changes", async () => {
+      const { dir, live } = await runLive("a\n[b]\ntimeout = 10\nend\n", [
+        edit("[b]\ntimeout = 10\nend", "[b]\ntimeout = 25\nend"),
+      ])
+      expect(live).toEqual([
+        "+1 −1",
+        "1  a",
+        "2  [b]",
+        "3 -timeout = 10",
+        "3 +timeout = 25",
+        "4  end",
+      ])
+      expect(await resume(dir)).toEqual(["+1 −1", "3 -timeout = 10", "3 +timeout = 25"])
+    })
 
-  it("(e) replace_all with two matches on one line, and lines that move", async () => {
-    const { dir, live } = await runLive("top\nx x\nmid\nx\n", [edit("x", "y\nz", true)])
-    expect(changedRows(live)).toEqual([
-      "+5 −2",
-      "2 -x x",
-      "2 +y",
-      "3 +z y",
-      "4 +z",
-      "4 -x",
-      "6 +y",
-      "7 +z",
-    ])
-    // The first two matches are on one line: no hidden line, so no gap row between them.
-    const rows = ["2 -x", "2 +y", "3 +z", "2 -x", "3 +y", "4 +z", "⋯", "4 -x", "6 +y", "7 +z"]
-    // Each match counts, so the summary agrees with the rows below it.
-    expect(await resume(dir)).toEqual(["+6 −3", ...rows])
-  })
+    it("(e) replace_all with two matches on one line, and lines that move", async () => {
+      const { dir, live } = await runLive("top\nx x\nmid\nx\n", [edit("x", "y\nz", true)])
+      expect(changedRows(live)).toEqual([
+        "+5 −2",
+        "2 -x x",
+        "2 +y",
+        "3 +z y",
+        "4 +z",
+        "4 -x",
+        "6 +y",
+        "7 +z",
+      ])
+      // The first two matches are on one line: no hidden line, so no gap row between them.
+      const rows = ["2 -x", "2 +y", "3 +z", "2 -x", "3 +y", "4 +z", "⋯", "4 -x", "6 +y", "7 +z"]
+      // Each match counts, so the summary agrees with the rows below it.
+      expect(await resume(dir)).toEqual(["+6 −3", ...rows])
+    })
 
-  it("(e) replace_all with matches that touch, and with matches far apart", async () => {
-    for (const [before, from, to] of [
-      ["top\nx\nx\nend\n", "x\n", "y\n"],
-      ["k\nx\nk\nx\n", "k\nx\n", "k\ny\ny\n"],
-      ["x\n1\n2\n3\n4\n5\n6\n7\n8\nx\n", "x", "y\ny"],
-    ] as const) {
-      const { dir, live } = await runLive(before, [edit(from, to, true)])
-      const rows = await resume(dir)
-      expect(rows.filter((r) => r.trim() !== "⋯").map((r) => r.trimStart())).toEqual(
-        changedRows(live),
-      )
-    }
-  })
-
-  it("keeps CRLF text and text that looks like a patch or the EOF marker", async () => {
-    const marker = "\\ No newline at end of file"
-    for (const [before, from, to] of [
-      ["a\r\nb\r\nc\r\n", "b\r\n", "B\r\nB\r\n"],
-      ["a\nb", "b", "b!"],
-      [`a\n${marker}\nb\n`, `${marker}\nb`, `b\n${marker}`],
-      ["top\n-- a\n++ b\n@@ -9 +9 @@\n", "-- a\n++ b\n@@ -9 +9 @@", "++ b\n@@ -7 +7 @@"],
-    ] as const) {
-      const { dir, live } = await runLive(before, [edit(from, to)])
-      expect(await resume(dir)).toEqual(changedRows(live))
-    }
-  })
-
-  it("gives each row the number of a line that holds its text, for many small edits", () => {
-    const pieces = ["a", "b", "a\n", "b\r\n", "\n", "a\nb", "a\nb\na"]
-    const texts = pieces.flatMap((p) => pieces.flatMap((q) => pieces.map((r) => p + q + r)))
-    const wrong: string[] = []
-    for (const before of texts) {
-      for (const from of pieces) {
-        const parts = before.split(from)
-        if (parts.length === 1) continue
-        const lines = parts.slice(1).map(
-          (_, i) =>
-            parts
-              .slice(0, i + 1)
-              .join(from)
-              .split("\n").length,
+    it("(e) replace_all with matches that touch, and with matches far apart", async () => {
+      for (const [before, from, to] of [
+        ["top\nx\nx\nend\n", "x\n", "y\n"],
+        ["k\nx\nk\nx\n", "k\nx\n", "k\ny\ny\n"],
+        ["x\n1\n2\n3\n4\n5\n6\n7\n8\nx\n", "x", "y\ny"],
+      ] as const) {
+        const { dir, live } = await runLive(before, [edit(from, to, true)])
+        const rows = await resume(dir)
+        expect(rows.filter((r) => r.trim() !== "⋯").map((r) => r.trimStart())).toEqual(
+          changedRows(live),
         )
-        for (const to of ["", ...pieces]) {
-          if (from === to) continue
-          const now = parts.join(to).split("\n")
-          const old = before.split("\n")
-          const display = deriveDisplayFallback({
-            toolName: "Edit",
-            input: { file_path: "a", old_string: from, new_string: to, replace_all: true },
-            content: "ok",
-            outcome: {
-              v: 1,
-              bodyEnd: 2,
-              annotations: [],
-              data: { v: 1, matches: lines.length, lines },
-            },
-            isError: false,
-          })?.display
-          const rows = formatToolPreview("ok", false, display, { tool: "Edit" })
-            .map((r) => /^ *(\d+) ([-+])([^]*)$/.exec(stripAnsi(r).slice(4)))
-            .filter((m) => m !== null)
-          const fits = rows.every((m) =>
-            (m[2] === "-" ? old : now)[Number(m[1]) - 1]?.includes(m[3]!.replace("␍", "\r")),
+      }
+    })
+
+    it("keeps CRLF text and text that looks like a patch or the EOF marker", async () => {
+      const marker = "\\ No newline at end of file"
+      for (const [before, from, to] of [
+        ["a\r\nb\r\nc\r\n", "b\r\n", "B\r\nB\r\n"],
+        ["a\nb", "b", "b!"],
+        [`a\n${marker}\nb\n`, `${marker}\nb`, `b\n${marker}`],
+        ["top\n-- a\n++ b\n@@ -9 +9 @@\n", "-- a\n++ b\n@@ -9 +9 @@", "++ b\n@@ -7 +7 @@"],
+      ] as const) {
+        const { dir, live } = await runLive(before, [edit(from, to)])
+        expect(await resume(dir)).toEqual(changedRows(live))
+      }
+    })
+
+    it("gives each row the number of a line that holds its text, for many small edits", () => {
+      const pieces = ["a", "b", "a\n", "b\r\n", "\n", "a\nb", "a\nb\na"]
+      const texts = pieces.flatMap((p) => pieces.flatMap((q) => pieces.map((r) => p + q + r)))
+      const wrong: string[] = []
+      for (const before of texts) {
+        for (const from of pieces) {
+          const parts = before.split(from)
+          if (parts.length === 1) continue
+          const lines = parts.slice(1).map(
+            (_, i) =>
+              parts
+                .slice(0, i + 1)
+                .join(from)
+                .split("\n").length,
           )
-          if (!fits || rows.length < lines.length) wrong.push(JSON.stringify([before, from, to]))
+          for (const to of ["", ...pieces]) {
+            if (from === to) continue
+            const now = parts.join(to).split("\n")
+            const old = before.split("\n")
+            const display = deriveDisplayFallback({
+              toolName: "Edit",
+              input: { file_path: "a", old_string: from, new_string: to, replace_all: true },
+              content: "ok",
+              outcome: {
+                v: 1,
+                bodyEnd: 2,
+                annotations: [],
+                data: { v: 1, matches: lines.length, lines },
+              },
+              isError: false,
+            })?.display
+            const rows = formatToolPreview("ok", false, display, { tool: "Edit" })
+              .map((r) => /^ *(\d+) ([-+])([^]*)$/.exec(stripAnsi(r).slice(4)))
+              .filter((m) => m !== null)
+            const fits = rows.every((m) =>
+              (m[2] === "-" ? old : now)[Number(m[1]) - 1]?.includes(m[3]!.replace("␍", "\r")),
+            )
+            if (!fits || rows.length < lines.length) wrong.push(JSON.stringify([before, from, to]))
+          }
         }
       }
-    }
-    expect(wrong).toEqual([])
-  })
-})
+      expect(wrong).toEqual([])
+    })
+  },
+)
 
-describe("a record with no usable line data shows no line number", () => {
-  const calls = [edit("two\nthree", "two\nTHREE"), edit("four", "FOUR")]
-  const unnumbered = ["+1 −1", "-three", "+THREE", "+1 −1", "-four", "+FOUR"]
+describe.skipIf(!textFixturesPresent())(
+  "a record with no usable line data shows no line number",
+  () => {
+    const calls = [edit("two\nthree", "two\nTHREE"), edit("four", "FOUR")]
+    const unnumbered = ["+1 −1", "-three", "+THREE", "+1 −1", "-four", "+FOUR"]
 
-  it("(b) an old record", async () => {
-    const { dir } = await runLive(TEXT, calls)
-    expect(await resume(dir, (row) => delete row.outcome)).toEqual(unnumbered)
-  })
+    it("(b) an old record", async () => {
+      const { dir } = await runLive(TEXT, calls)
+      expect(await resume(dir, (row) => delete row.outcome)).toEqual(unnumbered)
+    })
 
-  it("(c) damaged data", async () => {
-    const good = { v: 1, matches: 1, lines: [2] }
-    const bad: unknown[] = [
-      null,
-      7,
-      "lines",
-      [],
-      {},
-      { patch: "--- a/a\n+++ b/a\n@@ -2,1 +2,1 @@\n-a\n+b" },
-      { ...good, v: 2 },
-      { ...good, v: "1" },
-      { ...good, matches: 2 },
-      { ...good, matches: undefined },
-      { ...good, lines: undefined },
-      { ...good, lines: 2 },
-      { ...good, lines: { 0: 2, length: 1 } },
-      { ...good, lines: [] },
-      { ...good, lines: [0] },
-      { ...good, lines: [-2] },
-      { ...good, lines: [2.5] },
-      { ...good, lines: ["2"] },
-      { ...good, lines: [null] },
-      { ...good, lines: [1e10] },
-      // One match only, because the call has no replace_all.
-      { v: 1, matches: 2, lines: [2, 4] },
-    ]
-    const { dir } = await runLive(TEXT, calls)
-    for (const data of bad) expect(await resume(dir, setData(data))).toEqual(unnumbered)
-  })
+    it("(c) damaged data", async () => {
+      const good = { v: 1, matches: 1, lines: [2] }
+      const bad: unknown[] = [
+        null,
+        7,
+        "lines",
+        [],
+        {},
+        { patch: "--- a/a\n+++ b/a\n@@ -2,1 +2,1 @@\n-a\n+b" },
+        { ...good, v: 2 },
+        { ...good, v: "1" },
+        { ...good, matches: 2 },
+        { ...good, matches: undefined },
+        { ...good, lines: undefined },
+        { ...good, lines: 2 },
+        { ...good, lines: { 0: 2, length: 1 } },
+        { ...good, lines: [] },
+        { ...good, lines: [0] },
+        { ...good, lines: [-2] },
+        { ...good, lines: [2.5] },
+        { ...good, lines: ["2"] },
+        { ...good, lines: [null] },
+        { ...good, lines: [1e10] },
+        // One match only, because the call has no replace_all.
+        { v: 1, matches: 2, lines: [2, 4] },
+      ]
+      const { dir } = await runLive(TEXT, calls)
+      for (const data of bad) expect(await resume(dir, setData(data))).toEqual(unnumbered)
+    })
 
-  it("(c) damaged data of replace_all: order, overlap and limit", async () => {
-    const { dir } = await runLive("a\nb\na\nb\n", [edit("a\nb\n", "c\n", true)])
-    expect(await resume(dir)).toContain("3 -a")
-    const many = Array.from({ length: 101 }, (_, i) => 1 + i * 2)
-    for (const lines of [[3, 1], [1, 1], [1, 2], many]) {
-      const rows = await resume(dir, setData({ v: 1, matches: lines.length, lines }))
-      expect(rows).toEqual(["+1 −2", "-a", "-b", "+c"])
-    }
-  })
+    it("(c) damaged data of replace_all: order, overlap and limit", async () => {
+      const { dir } = await runLive("a\nb\na\nb\n", [edit("a\nb\n", "c\n", true)])
+      expect(await resume(dir)).toContain("3 -a")
+      const many = Array.from({ length: 101 }, (_, i) => 1 + i * 2)
+      for (const lines of [[3, 1], [1, 1], [1, 2], many]) {
+        const rows = await resume(dir, setData({ v: 1, matches: lines.length, lines }))
+        expect(rows).toEqual(["+1 −2", "-a", "-b", "+c"])
+      }
+    })
 
-  it("(f) more matches than the limit", async () => {
-    const { dir } = await runLive("x\n".repeat(101), [edit("x", "y", true)])
-    expect(await resume(dir)).toEqual(["+1 −1", "-x", "+y"])
-  })
-})
+    it("(f) more matches than the limit", async () => {
+      const { dir } = await runLive("x\n".repeat(101), [edit("x", "y", true)])
+      expect(await resume(dir)).toEqual(["+1 −1", "-x", "+y"])
+    })
+  },
+)
 
-describe("a resumed Write", () => {
+describe.skipIf(!textFixturesPresent())("a resumed Write", () => {
   const write = (content: string): Call => ({ name: "Write", input: { content } })
   const body = ["1  one", "2  two", "3  new"]
 

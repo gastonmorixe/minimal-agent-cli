@@ -16,7 +16,10 @@ import { displayWidth, stripAnsi } from "@minimal-agent/core/plugin-api/utils/te
 import { buildTestCore } from "@minimal-agent/core/testing/test-core"
 import { replayToScrollback, toolDisplaysFromRecords } from "../../session-replay.ts"
 import { renderUnifiedDiff } from "../../terminal-kit/unified-diff.ts"
-import { fixtureSyntheticTextProviders } from "../../test-utils/text-fixture-providers.ts"
+import {
+  fixtureSyntheticTextProviders,
+  textFixturesPresent,
+} from "../../test-utils/text-fixture-providers.ts"
 import type { TestSendResult, TestTransport } from "../../test-utils/transport-types.ts"
 import type { CodeHighlighter } from "../formatter/mdstream-code-highlighter.ts"
 import { highlightUnifiedDiff } from "./code-highlight-render.ts"
@@ -111,7 +114,7 @@ async function views(before: string, calls: Call[], codeHighlighter: CodeHighlig
 
 const plainRows = (rows: string): string[] => stripAnsi(rows).split("\n")
 
-describe("control characters of file text", () => {
+describe.skipIf(!textFixturesPresent())("control characters of file text", () => {
   const cases: [string, string, Call[]][] = [
     ["Read", `${EVIL}\n`, [{ name: "Read", input: {} }]],
     ["Grep", `${EVIL}\n`, [{ name: "Grep", input: { pattern: "a", output_mode: "content" } }]],
@@ -198,7 +201,7 @@ describe("control characters of file text", () => {
   })
 })
 
-describe("CRLF files", () => {
+describe.skipIf(!textFixturesPresent())("CRLF files", () => {
   const CR_FILE = "one\r\ntwo\r\nthree\r\n"
   it("show no mark for the CR at the line end", async () => {
     const calls = [
