@@ -25,9 +25,11 @@ export interface QueryRecord {
   offset: number
 }
 
-/** `CSI 22;2t` saves the title, `CSI 23;2t` restores it. */
+/** `CSI 22` saves the title, `CSI 23` restores it. */
 export interface TitleStackRecord {
   op: "save" | "restore"
+  /** 0: the title of the tab and the window. 2: only of the window. */
+  code: 0 | 2
   offset: number
 }
 
@@ -55,8 +57,12 @@ export function recordOsc(log: string | Uint8Array): OscLog {
         out.queries.push({ name: "fence", offset })
       } else if (final === "q" && (params === ">" || params === ">0")) {
         out.queries.push({ name: "name", offset })
-      } else if (final === "t" && (params === "22;2" || params === "23;2")) {
-        out.titleStack.push({ op: params === "22;2" ? "save" : "restore", offset })
+      } else if (final === "t" && /^2[23];[02]$/.test(params ?? "")) {
+        out.titleStack.push({
+          op: params?.startsWith("22") ? "save" : "restore",
+          code: params?.endsWith("0") ? 0 : 2,
+          offset,
+        })
       }
       continue
     }

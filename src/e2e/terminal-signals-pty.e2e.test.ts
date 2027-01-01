@@ -88,7 +88,7 @@ async function quit(t: Run): Promise<number | null> {
 function expectClean(t: Run): void {
   const log = t.osc()
   expect(log.broken).toEqual([])
-  expect(log.titleStack.map((r) => r.op)).toEqual(["save", "restore"])
+  expect(log.titleStack.map(({ op, code }) => `${op} ${code}`)).toEqual(["save 2", "restore 2"])
   expect(oscPayloads(log, 2).filter((p) => p === "")).toHaveLength(1)
   expect(oscPayloads(log, 2).at(-1)).toBe("")
   expect(oscPayloads(log, 7501).filter((p) => p === "state=clear")).toHaveLength(1)

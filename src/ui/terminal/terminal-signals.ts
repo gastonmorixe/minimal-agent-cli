@@ -14,6 +14,14 @@
  * time). The host sends the last state again at `attach` and after SIGCONT. It
  * never sends an event again.
  *
+ * iTerm2 reads a directory (OSC 7) as a new shell prompt, and the status
+ * (OSC 7501) of a program that works or waits ends at a prompt. So the present
+ * status goes out after a directory, in the same write. Two exceptions:
+ * - `done` and `error` stay at a prompt, so they do not go out again after a
+ *   directory or after SIGCONT;
+ * - the release of a directory slot sends its reset, and then the status in a
+ *   second write.
+ *
  * The checks prevent errors of a plugin. They are not a security boundary,
  * because a plugin runs in the same process.
  *
@@ -107,6 +115,13 @@ const STATUS_TEXT_LIMITS: ReadonlyMap<string, number> = new Map([
   ["title", 192],
 ])
 
+/**
+ * The states that stay after a shell prompt. The host does not send them
+ * again: after a key press, a terminal can read the same record as a new
+ * result and notify the user a second time.
+ */
+const STAYS_AFTER_PROMPT = /^state=(?:done|error)(?::|$)/
+
 type PayloadType = "state" | "event"
 
 interface CodeRule {
@@ -163,18 +178,23 @@ function isStatusRecord(payload: string): boolean {
   return true
 }
 
+/**
+ * Title. `CSI 22` saves the title of the shell and `CSI 23` restores it, with
+ * the number of the code. The empty title is for a terminal with no title stack.
+ */
+function titleRule(code: 0 | 2): CodeRule {
+  return {
+    classify: (p) => (p.length > 0 ? "state" : null),
+    rawText: true,
+    open: `\x1b[22;${code}t`,
+    reset: () => `${frame(code, "")}\x1b[23;${code}t`,
+  }
+}
+
 const RULES: ReadonlyMap<number, CodeRule> = new Map<number, CodeRule>([
-  // Title. `CSI 22;2t` saves the title of the shell and `CSI 23;2t` restores
-  // it. The empty title is for a terminal that has no title stack.
-  [
-    2,
-    {
-      classify: (p) => (p.length > 0 ? "state" : null),
-      rawText: true,
-      open: "\x1b[22;2t",
-      reset: () => `${frame(2, "")}\x1b[23;2t`,
-    },
-  ],
+  // 0: the tab and the window. 2: only the window, in a terminal that has both.
+  [0, titleRule(0)],
+  [2, titleRule(2)],
   // Directory.
   [
     7,
@@ -222,7 +242,13 @@ const RULES: ReadonlyMap<number, CodeRule> = new Map<number, CodeRule>([
 ])
 
 /** The order of the resets. */
-const RESET_ORDER = [9, 7501, 7, 2] as const
+const RESET_ORDER = [9, 7501, 7, 2, 0] as const
+
+/** Codes 0 and 2 set the same title, so they have one owner. */
+const SAME_TITLE: ReadonlyMap<number, number> = new Map([
+  [0, 2],
+  [2, 0],
+])
 
 /** The type of a correct payload, or the reason to reject it. The reason never has the payload. */
 function checkPayload(
@@ -318,12 +344,23 @@ export function createTerminalSignalHost(deps: TerminalSignalDeps = REAL_DEPS): 
     }
   }
 
-  const sendState = (slot: Slot, payload: string): boolean => {
+  /** The frame of a state. Call it only to send the result: a reset is then due. */
+  const stateBytes = (slot: Slot, payload: string): string => {
     const open = slot.written ? "" : (slot.rule.open ?? "")
     // Set it before the write: a write that throws possibly sent some bytes.
     slot.written = true
-    return send(open + frame(slot.code, payload))
+    return open + frame(slot.code, payload)
   }
+
+  /** The present status, or nothing if the terminal still shows it after a prompt. */
+  const statusBytes = (): string => {
+    const slot = slots.get(7501)
+    if (slot === undefined || slot.last === null) return ""
+    return slot.written && STAYS_AFTER_PROMPT.test(slot.last) ? "" : stateBytes(slot, slot.last)
+  }
+
+  const sendState = (slot: Slot, payload: string): boolean =>
+    send(stateBytes(slot, payload) + (slot.code === 7 ? statusBytes() : ""))
 
   const sendReset = (slot: Slot): void => {
     if (!slot.written || slot.first === null) return
@@ -335,8 +372,12 @@ export function createTerminalSignalHost(deps: TerminalSignalDeps = REAL_DEPS): 
   const resendStates = (): void => {
     if (hungUp) return
     for (const slot of slots.values()) {
-      if (slot.last !== null) sendState(slot, slot.last)
+      if (slot.last !== null && slot.code !== 7501) sendState(slot, slot.last)
     }
+    // A directory has the status in its write.
+    if (typeof slots.get(7)?.last === "string") return
+    const status = statusBytes()
+    if (status !== "") send(status)
   }
 
   const tell = (listener: ProbeListener): void => {
@@ -410,8 +451,12 @@ export function createTerminalSignalHost(deps: TerminalSignalDeps = REAL_DEPS): 
   const releaseSlot = (slot: Slot): void => {
     // After SIGHUP the slot stays, so that `detach` sends its reset.
     if (hungUp || slots.get(slot.code) !== slot) return
+    const isDirectory = slot.code === 7 && slot.written
     sendReset(slot)
     slots.delete(slot.code)
+    // The reset of a directory is also a directory.
+    const status = isDirectory && output !== null ? statusBytes() : ""
+    if (status !== "") send(status)
   }
 
   const makeSlot = (slot: Slot, warnRejected: (reason: string) => void): TerminalSlot => {
@@ -446,9 +491,11 @@ export function createTerminalSignalHost(deps: TerminalSignalDeps = REAL_DEPS): 
         claim(code, opts) {
           const rule = RULES.get(code)
           if (rule === undefined || !permissions.includes(`ui:osc:${code}`)) return null
-          const current = slots.get(code)
+          const current = slots.get(code) ?? slots.get(SAME_TITLE.get(code) ?? code)
           if (current !== undefined) {
-            warn(`ctx.terminal: OSC ${code} is already claimed by plugin "${current.owner}"`)
+            warn(
+              `ctx.terminal: OSC ${current.code} is already claimed by plugin "${current.owner}"`,
+            )
             return null
           }
           let crash: string | null = null

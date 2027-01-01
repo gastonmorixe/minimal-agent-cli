@@ -35,7 +35,7 @@ import { isolatedCliEnv } from "../../../test-utils/isolated-cli-env.ts"
 import { type OscLog, recordOsc } from "../../../test-utils/osc-recorder.ts"
 import { SIBLING_REPO_ROOT } from "../../../test-utils/sibling-repo.ts"
 import { waitFor } from "../../../test-utils/wait-for.ts"
-import { STATUS_FIXTURE_MODEL, STATUS_FIXTURE_PROVIDER } from "./index.ts"
+import { STATUS_FIXTURE_DIR, STATUS_FIXTURE_MODEL, STATUS_FIXTURE_PROVIDER } from "./index.ts"
 
 const CLI_ROOT = join(import.meta.dir, "..", "..", "..", "..")
 /** The agent home and the project of each run are below this folder. */
@@ -241,6 +241,54 @@ function readStatus(payload: string): string {
   return `${fields.get("state")}${kind}: ${text}`
 }
 
+/** What a tab of iTerm2 shows, see {@link iterm2Tab}. */
+export interface Iterm2Tab {
+  /** Each status that the tab showed, or null for none. An equal one counts one time. */
+  shown: (string | null)[]
+  /** The records that can notify the user: a `done` or `error` that is new. */
+  results: string[]
+  tab: string
+  window: string
+}
+
+/**
+ * A small model of iTerm2 3.7.11, from the live test and from its source:
+ *
+ * - OSC 7 is also a shell prompt. It removes each record that is not `done` or
+ *   `error`. A record that comes directly after it stays.
+ * - OSC 1 sets the title of the tab, OSC 2 of the window, and OSC 0 both.
+ *   `CSI 22` and `CSI 23` have the same numbers.
+ *
+ * https://github.com/gnachman/iTerm2/blob/master/sources/VT100/iTermProgramStatus.swift
+ */
+export function iterm2Tab(log: string): Iterm2Tab {
+  const titles = { tab: "shell", window: "shell" }
+  const stacks: Record<keyof typeof titles, string[]> = { tab: [], window: [] }
+  const targets = (code: string): (keyof typeof titles)[] =>
+    code === "0" ? ["tab", "window"] : code === "1" ? ["tab"] : ["window"]
+  const shown: (string | null)[] = []
+  const results: string[] = []
+  let status: string | null = null
+  const sequence = /\x1b(?:\](0|1|2|7|7501);([^\x07\x1b]*)(?:\x07|\x1b\\)|\[(22|23);([012])t)/g
+  for (const match of log.matchAll(sequence)) {
+    const [raw, code, payload = "", operation, which = ""] = match
+    if (operation === "22") for (const key of targets(which)) stacks[key].push(titles[key])
+    else if (operation === "23") {
+      for (const key of targets(which)) titles[key] = stacks[key].pop() ?? titles[key]
+    } else if (code === "7") {
+      if (status !== null && !/^(?:done|error)/.test(status)) status = null
+    } else if (code === "7501") {
+      if (payload.startsWith("?")) continue
+      const next = payload.startsWith("state=clear") ? null : readStatus(payload)
+      if (next !== null && next !== status && /^(?:done|error)/.test(next)) results.push(next)
+      status = next
+    } else for (const key of targets(code ?? "")) titles[key] = payload
+    const isReplaced = log.startsWith("\x1b]7501;state=", match.index + raw.length)
+    if (!isReplaced && status !== (shown.at(-1) ?? null)) shown.push(status)
+  }
+  return { shown, results, ...titles }
+}
+
 interface Stoppable {
   /** Throw if the run used real data. */
   check(): void
@@ -276,7 +324,7 @@ export function startCli(options: RunOptions = {}) {
   const authFile = join(agentHome, "auth.jsonc")
   const requestLog = join(home, "requests.jsonl")
   const sid = randomUUID()
-  mkdirSync(project)
+  mkdirSync(join(project, STATUS_FIXTURE_DIR), { recursive: true })
   mkdirSync(agentHome)
   new AuthStore({ path: authFile }).set(STATUS_FIXTURE_PROVIDER, "fixture", {
     tokenType: "api-key",

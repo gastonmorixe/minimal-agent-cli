@@ -41,7 +41,7 @@ const SIGNALS = {
   title: [`${AGENT_NAME} · project`, `${STATUS_FIXTURE_TITLE} · ${AGENT_NAME}`, ""],
   bar: ["4;3;0", "4;0;0", "4;0;0"],
   queries: ["status", "name", "fence"],
-  titleStack: ["save", "restore"],
+  titleStack: ["save 0", "restore 0"],
 }
 const NO_SIGNALS = { status: [], title: [], bar: [], queries: [], titleStack: [] }
 
@@ -49,10 +49,10 @@ function signals(t: CliRun): Record<keyof typeof SIGNALS, string[]> {
   const log = t.osc()
   return {
     status: t.statuses().map((status) => status.text),
-    title: oscPayloads(log, 2),
+    title: oscPayloads(log, 0),
     bar: oscPayloads(log, 9),
     queries: log.queries.map((query) => query.name),
-    titleStack: log.titleStack.map((record) => record.op),
+    titleStack: log.titleStack.map(({ op, code }) => `${op} ${code}`),
   }
 }
 
@@ -171,7 +171,7 @@ describe.skipIf(!HAVE_PLUGINS)("the terminal plugin and the rex plugin", () => {
       const t = await session(options)
       expect(signals(t)).toEqual(NO_SIGNALS)
       const codes = new Set(t.osc().osc.map((record) => record.code))
-      for (const code of [2, 7, 9, 99, 777, 7501]) expect(codes.has(code)).toBe(false)
+      for (const code of [0, 1, 2, 7, 9, 99, 777, 7501]) expect(codes.has(code)).toBe(false)
       expect(t.rex.calls()).toEqual([])
     },
     TIMEOUT,

@@ -9,6 +9,8 @@
  * - `think:<ms>`: no byte for a third of the time, then an open thinking block
  *   with no content for the rest, then a text.
  * - `tool:<ms>`: a `Bash` call that sleeps, then a text.
+ * - `cd:<ms>`: a `Bash` call that changes to {@link STATUS_FIXTURE_DIR}, then no
+ *   byte for this time, then a text.
  * - `loop`: a call of a tool that does not exist, again and again.
  * - `retry`: the first try fails with an error that permits a retry.
  * - `fatal`: an error that permits no retry.
@@ -52,6 +54,9 @@ export const STATUS_FIXTURE_TITLE = "Fix the login page"
 export const STATUS_FIXTURE_QUESTION = "Which branch must I use?"
 /** The text of each normal reply. */
 export const STATUS_FIXTURE_REPLY = "REPLY-COMPLETE"
+
+/** The folder in the project that `cd` changes to. */
+export const STATUS_FIXTURE_DIR = "other"
 
 const USAGE = { inputTokens: 1, outputTokens: 1 }
 
@@ -130,9 +135,14 @@ async function* play(
       yield* text(1, STATUS_FIXTURE_REPLY)
       yield* end("end_turn")
       return
+    case "cd":
     case "tool": {
-      if (hasToolResult(req)) break
-      const input = { command: `sleep ${ms / 1000}` }
+      if (hasToolResult(req)) {
+        if (name === "cd") await wait(ms, signal)
+        break
+      }
+      const command = name === "cd" ? `cd ${STATUS_FIXTURE_DIR}` : `sleep ${ms / 1000}`
+      const input = { command }
       yield start(name)
       yield { type: "tool_use_start", index: 0, id: "toolu_status", name: "Bash" }
       yield { type: "tool_use_input_delta", index: 0, partialJson: JSON.stringify(input) }

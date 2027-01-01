@@ -65,6 +65,13 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Fixed
 
+- 2027-01-01: **The status of the agent stays in iTerm2 after a `cd`.** iTerm2 removes
+  `idle`, `working` and `blocked` when a directory (OSC 7) comes. The CLI now sends the
+  present status directly after each directory: at the start, after a `cd` and after SIGCONT.
+  It does not send `done` or `error` a second time. `ctx.terminal` has the new code 0, the
+  title of the tab and the window. At exit, after a signal and after a crash, both titles
+  come back in a terminal with a title stack. In a terminal without one, the CLI sends an
+  empty title, and the shell sets its title again. Codes 0 and 2 have one owner.
 - 2026-12-31: **`/compact remote`, and `/compact` in the plain REPL, no longer lose the old
   context with no message.** With an OpenAI model the context was lost, and with each other
   provider only the last messages stayed. Now the model writes a summary, as with

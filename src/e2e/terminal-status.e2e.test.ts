@@ -19,6 +19,7 @@ import { join } from "node:path"
 import { oscPayloads } from "../test-utils/osc-recorder.ts"
 import { siblingPluginOrSkip } from "../test-utils/sibling-repo.ts"
 import {
+  STATUS_FIXTURE_DIR,
   STATUS_FIXTURE_QUESTION,
   STATUS_FIXTURE_REPLY,
   STATUS_FIXTURE_TITLE,
@@ -29,6 +30,7 @@ import {
   type CliRun,
   changedModes,
   FAKE_BLOCK,
+  iterm2Tab,
   PROBE,
   REAL_AGENT_HOME,
   RUN_ROOT,
@@ -55,7 +57,7 @@ const REFUSED = "error: Stopped by the provider"
 const CLEAR = "clear: "
 const CRASHED = "error: Closed unexpectedly"
 /** The codes of the terminal plugin. */
-const CODES = [2, 7, 9, 99, 777, 7501]
+const CODES = [0, 1, 2, 7, 9, 99, 777, 7501]
 
 /** The title plugin makes no title for a very short prompt. */
 const ask = (script: string): string => `fix the login page bug please case:${script}`
@@ -71,8 +73,10 @@ function requestTime(t: CliRun): number {
 /** Wait until the title is in the tab and in the pane. */
 async function titled(t: CliRun): Promise<void> {
   await t.until("the title in the tab", () =>
-    oscPayloads(t.osc(), 2).includes(`${STATUS_FIXTURE_TITLE} · ${AGENT_NAME}`),
+    oscPayloads(t.osc(), 0).includes(`${STATUS_FIXTURE_TITLE} · ${AGENT_NAME}`),
   )
+  const title = `${STATUS_FIXTURE_TITLE} · ${AGENT_NAME}`
+  expect(iterm2Tab(t.out())).toMatchObject({ tab: title, window: title })
   await t.until("the name of the pane", () => t.rex.label() === STATUS_FIXTURE_TITLE)
 }
 
@@ -82,8 +86,9 @@ function expectClean(t: CliRun, last: readonly string[] = [CLEAR]): void {
   expect(log.broken).toEqual([])
   expect(texts(t).slice(-last.length)).toEqual([...last])
   expect(texts(t).filter((text) => text === CLEAR)).toHaveLength(1)
-  expect(log.titleStack.map((record) => record.op)).toEqual(["save", "restore"])
-  expect(oscPayloads(log, 2).at(-1)).toBe("")
+  expect(log.titleStack.map(({ op, code }) => `${op} ${code}`)).toEqual(["save 0", "restore 0"])
+  expect(oscPayloads(log, 0).at(-1)).toBe("")
+  expect(iterm2Tab(t.out())).toMatchObject({ tab: "shell", window: "shell" })
   if (bars(t).length > 0) expect(bars(t).at(-1)).toBe("4;0;0")
   const directories = oscPayloads(log, 7)
   expect(directories.at(-1)).toBe(directories[0])
@@ -230,6 +235,52 @@ describe.skipIf(!HAVE_PLUGINS)("working has no gap", () => {
       await t.until("the end of the bar", () => bars(t).at(-1) === "4;0;0")
       expect(texts(t)).toEqual([READY, WORKING, BLOCKED, WORKING, ENDED])
       expect(bars(t)).toEqual(["4;3;0", "4;4;100", "4;3;0", "4;0;0"])
+    },
+    TIMEOUT,
+  )
+})
+
+describe.skipIf(!HAVE_PLUGINS)("a terminal that removes the status at a directory", () => {
+  const directories = (t: CliRun): string[] => oscPayloads(t.osc(), 7)
+
+  test(
+    "a cd in a turn: working shows until the end of the turn",
+    async () => {
+      const t = startCli()
+      await t.ready()
+      await t.status(READY)
+      await t.until("the answer", t.answered)
+      expect(iterm2Tab(t.out()).shown).toEqual([READY])
+      await t.submit(ask("cd:1500"))
+      await t.until("the new directory", () => directories(t).length === 2)
+      expect(directories(t)[1]).toEndWith(`/project/${STATUS_FIXTURE_DIR}`)
+      await t.status(ENDED)
+      expect(iterm2Tab(t.out())).toMatchObject({ shown: [READY, WORKING, ENDED], results: [ENDED] })
+      expect(await t.quit()).toBe(0)
+      expect(iterm2Tab(t.out()).shown).toEqual([READY, WORKING, ENDED, null])
+      expectClean(t)
+    },
+    TIMEOUT,
+  )
+
+  test(
+    "SIGCONT: working comes again, and done does not",
+    async () => {
+      const t = startCli()
+      await t.ready()
+      await t.submit(ask("think:3000"))
+      await t.until("the request", () => !Number.isNaN(requestTime(t)))
+      await t.status(WORKING)
+      t.proc.kill("SIGCONT")
+      await t.until("the directory again", () => directories(t).length === 2)
+      await t.status(ENDED)
+      expect(iterm2Tab(t.out()).shown).toEqual([READY, WORKING, ENDED])
+      t.proc.kill("SIGCONT")
+      await t.until("the directory again", () => directories(t).length === 3)
+      // The states go out in one tick. This is time for a record that must not come.
+      await Bun.sleep(200)
+      expect(texts(t)).toEqual([READY, WORKING, WORKING, ENDED])
+      expect(iterm2Tab(t.out()).shown).toEqual([READY, WORKING, ENDED])
     },
     TIMEOUT,
   )
@@ -401,7 +452,8 @@ describe.skipIf(!HAVE_PLUGINS)("the probe", () => {
       await t.ready()
       await t.until("the answer", t.answered)
       // The prompt was on the screen before the first signal.
-      const first = Math.min(...t.osc().titleStack.map((record) => record.offset))
+      const first = t.out().indexOf("\x1b[22;0t")
+      expect(first).toBeGreaterThan(-1)
       expect(t.out().indexOf("❯")).toBeGreaterThan(-1)
       expect(t.out().indexOf("❯")).toBeLessThan(first)
       expect(t.out().split(PROBE)).toHaveLength(2)

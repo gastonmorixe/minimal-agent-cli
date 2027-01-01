@@ -22,9 +22,11 @@ describe("recordOsc", () => {
   })
 
   test("finds the title stack operations", () => {
-    expect(recordOsc("\x1b[22;2t\x1b[23;2t\x1b[18t").titleStack).toEqual([
-      { op: "save", offset: 0 },
-      { op: "restore", offset: 7 },
+    expect(recordOsc("\x1b[22;2t\x1b[23;2t\x1b[18t\x1b[22;0t\x1b[23;0t").titleStack).toEqual([
+      { op: "save", code: 2, offset: 0 },
+      { op: "restore", code: 2, offset: 7 },
+      { op: "save", code: 0, offset: 19 },
+      { op: "restore", code: 0, offset: 26 },
     ])
   })
 

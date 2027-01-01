@@ -3,74 +3,16 @@ import { join } from "node:path"
 
 import { FakeTerminal } from "../../test-utils/fake-terminal.ts"
 import { oscPayloads, recordOsc } from "../../test-utils/osc-recorder.ts"
+import { ALL, osc, setup, slotOf, TTY } from "../../test-utils/terminal-signals-bench.ts"
 import { Compositor } from "../compositor.ts"
 import { StdioInterceptor } from "../stdio-interceptor.ts"
 import type { TerminalProbe } from "./probe-types.ts"
-import { cliTerminalSignals, createTerminalSignalHost } from "./terminal-signals.ts"
+import { cliTerminalSignals } from "./terminal-signals.ts"
 
-const ALL = [2, 7, 9, 99, 777, 7501].map((code) => `ui:osc:${code}`)
-const TTY = { env: { TERM: "xterm-256color" }, isTTY: true }
 const PROBE = "\x1b]7501;?\x1b\\\x1b[>0q\x1b[c"
 const CRASH = "state=error:app=minimal-agent:msg=Q2xvc2VkIHVuZXhwZWN0ZWRseQ=="
 
 const b64 = (text: string | Uint8Array): string => Buffer.from(text).toString("base64")
-const osc = (code: number, payload: string): string => `\x1b]${code};${payload}\x1b\\`
-
-/** Process events in memory, with the order of the real emitter. */
-class FakeEvents {
-  readonly list: { event: string; listener: () => void }[] = []
-  on(event: string, listener: () => void): void {
-    this.list.push({ event, listener })
-  }
-  prependListener(event: string, listener: () => void): void {
-    this.list.unshift({ event, listener })
-  }
-  off(event: string, listener: () => void): void {
-    const at = this.list.findIndex((item) => item.event === event && item.listener === listener)
-    if (at !== -1) this.list.splice(at, 1)
-  }
-  emit(event: string): void {
-    for (const item of this.list.filter((each) => each.event === event)) item.listener()
-  }
-}
-
-function setup() {
-  const events = new FakeEvents()
-  const timers = new Set<{ fn: () => void; ms: number }>()
-  const host = createTerminalSignalHost({
-    events,
-    schedule: (fn, ms) => {
-      const timer = { fn, ms }
-      timers.add(timer)
-      return () => timers.delete(timer)
-    },
-  })
-  const writes: string[] = []
-  const warnings: string[] = []
-  const plugin = (id = "p", permissions: readonly string[] = ALL) =>
-    host.forPlugin(id, permissions, (message) => warnings.push(message))
-  return {
-    host,
-    events,
-    timers,
-    writes,
-    warnings,
-    plugin,
-    attach: (facts = TTY) => host.attach({ ...facts, write: (s) => writes.push(s) }),
-    runTimers: () => {
-      for (const timer of timers) {
-        timers.delete(timer)
-        timer.fn()
-      }
-    },
-  }
-}
-
-function slotOf(s: ReturnType<typeof setup>, code: number, opts?: { crash?: string }) {
-  const slot = s.plugin().claim(code, opts)
-  if (slot === null) throw new Error(`no slot for ${code}`)
-  return slot
-}
 
 /** Write one payload to an attached host. */
 function tryPayload(code: number, payload: string) {
@@ -83,8 +25,12 @@ function tryPayload(code: number, payload: string) {
 
 const kitty = (text: string, part = "title"): string => `i=ma:d=0:e=1:o=unfocused:p=${part};${text}`
 
+/** The bytes that save a title before its first write. */
+const OPEN: Record<number, string> = { 0: "\x1b[22;0t", 2: "\x1b[22;2t" }
+
 describe("accepted payloads", () => {
   const cases: [number, string][] = [
+    [0, "Fix login · Juan"],
     [2, "Fix login · Juan"],
     [2, "Año 日本 “x”"],
     [2, "4;1;50"],
@@ -109,13 +55,14 @@ describe("accepted payloads", () => {
     const result = tryPayload(code, payload)
     expect(result.ok).toBe(true)
     expect(result.warnings).toEqual([])
-    expect(result.bytes).toBe((code === 2 ? "\x1b[22;2t" : "") + osc(code, payload))
+    expect(result.bytes).toBe((OPEN[code] ?? "") + osc(code, payload))
   })
 })
 
 describe("rejected payloads", () => {
   const escape = "\x1b]52;c;QUJD\x07"
   const samples: [number, string][] = [
+    [0, "title@"],
     [2, "title@"],
     [7, "file:///tmp/@"],
     [9, "Text@"],
@@ -156,6 +103,7 @@ describe("rejected payloads", () => {
 
   test("each direction character, raw and encoded", () => {
     for (const mark of directions) {
+      expect(tryPayload(0, `a${mark}b`).ok).toBe(false)
       expect(tryPayload(2, `a${mark}b`).ok).toBe(false)
       expect(tryPayload(9, `a${mark}b`).ok).toBe(false)
       expect(tryPayload(777, `notify;a${mark};b`).ok).toBe(false)
@@ -168,6 +116,7 @@ describe("rejected payloads", () => {
 
   const forms: [string, number, string][] = [
     ["an empty title", 2, ""],
+    ["an empty title of the tab and the window", 0, ""],
     ["a relative path", 7, "file:tmp"],
     ["another scheme", 7, "http://host/tmp"],
     ["a host with a bad character", 7, "file://ho_st/tmp"],
@@ -303,6 +252,23 @@ describe("claim", () => {
     expect(s.warnings[0]).toContain('"first"')
     first?.release()
     expect(s.plugin("second").claim(2)).not.toBeNull()
+  })
+
+  test("codes 0 and 2 set the same title, so they have one owner", () => {
+    for (const [mine, other] of [
+      [0, 2],
+      [2, 0],
+    ] as const) {
+      const s = setup()
+      const first = s.plugin("first").claim(mine)
+      expect(s.plugin("second").claim(other)).toBeNull()
+      expect(s.plugin("first").claim(other)).toBeNull()
+      expect(s.warnings).toHaveLength(2)
+      // The warning names the code that is owned, not the code of the claim.
+      expect(s.warnings[0]).toContain(`OSC ${mine} is already claimed by plugin "first"`)
+      first?.release()
+      expect(s.plugin("second").claim(other)).not.toBeNull()
+    }
   })
 
   test("release sends the reset one time, and an old slot cannot touch the new owner", () => {
@@ -537,6 +503,20 @@ describe("cleanup", () => {
     expect(s.events.list).toEqual([])
   })
 
+  test("the reset of code 0 is the last one, as the reset of code 2", () => {
+    const s = setup()
+    const title = slotOf(s, 0)
+    const others = [7, 9, 7501].map((code) => slotOf(s, code))
+    s.attach()
+    title.write("title")
+    for (const [at, payload] of ["file:///start", "4;3;0", "state=working"].entries()) {
+      others[at]?.write(payload)
+    }
+    s.writes.length = 0
+    s.host.detach()
+    expect(s.writes).toEqual([...RESETS.slice(0, -1), `${osc(0, "")}\x1b[23;0t`])
+  })
+
   test("no reset for a code that was not written, or that had only a text", () => {
     const s = setup()
     const nine = slotOf(s, 9)
@@ -555,6 +535,30 @@ describe("cleanup", () => {
     s.slots.get(9)?.release()
     s.events.emit("SIGCONT")
     expect(s.writes).toEqual(RESETS)
+  })
+
+  test("code 0 saves and restores the title of the tab and of the window", () => {
+    const title = `\x1b[22;0t${osc(0, "x")}`
+    const reset = `${osc(0, "")}\x1b[23;0t`
+    const ends: ((s: ReturnType<typeof setup>) => void)[] = [
+      (s) => s.host.detach(),
+      (s) => s.host.detach({ crash: true }),
+      (s) => s.events.emit("exit"),
+      (s) => {
+        s.events.emit("SIGHUP")
+        s.events.emit("exit")
+      },
+      (s) => s.host.releasePlugin("p"),
+    ]
+    for (const end of ends) {
+      const s = setup()
+      const slot = slotOf(s, 0)
+      s.attach()
+      slot.write("x")
+      slot.write("y")
+      end(s)
+      expect(s.writes).toEqual([title, osc(0, "y"), reset])
+    }
   })
 
   test("a new attach after detach saves the title again and has its own cleanup", () => {
@@ -690,9 +694,8 @@ describe("cleanup", () => {
     s.events.emit("SIGCONT")
     expect(s.writes).toEqual([
       osc(2, "title"),
-      osc(7, "file:///later"),
+      osc(7, "file:///later") + osc(7501, "state=working"),
       osc(9, "4;3;0"),
-      osc(7501, "state=working"),
     ])
   })
 })
