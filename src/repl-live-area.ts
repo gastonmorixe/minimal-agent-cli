@@ -30,9 +30,7 @@ import {
   promptSubmittedPayload,
   type SubmitLine,
 } from "./commands/dispatch-submit.ts"
-import { formatRestoredMessages } from "./editor/queue-restore.ts"
 import { registerExitGuard } from "./editor/signal-exit.ts"
-import type { QueueKeyHandler } from "./editor/types.ts"
 import type {
   ReplAgentLike,
   ReplCompositor,
@@ -43,14 +41,12 @@ import type {
 } from "./repl.ts"
 import { createCompactWiring, promptQueueItem, type ReplQueueItem } from "./repl-compact-wiring.ts"
 import { applyTurnWillStart, registerEditorPluginHooks } from "./repl-editor-hooks.ts"
+import { originOfItem } from "./repl-origin.ts"
 import { handleTurnFailure } from "./repl-overflow.ts"
 import { admitPrompt, installPromptInject } from "./repl-prompt-inject.ts"
-import {
-  abortTurn,
-  createTurnRecords,
-  HistoryEditGuard,
-  RecoveryGuard,
-} from "./repl-turn-record.ts"
+import { createQueueNav } from "./repl-queue-nav.ts"
+import { createRewindWiring } from "./repl-rewind-wiring.ts"
+import { createTurnRecords, RecoveryGuard } from "./repl-turn-record.ts"
 import { turnEventRenderer } from "./turn-event-render.ts"
 import type { StepLive } from "./turn-render-pump.ts"
 import { printGoodbye } from "./ui/chrome/goodbye-banner.ts"
@@ -268,9 +264,15 @@ export async function runReplLiveArea(
   //
   // Plugin → editor bridge (buffer.set, footer overlay, buffer.styles,
   // modal overlay open/close). Extracted so this file stays under max-lines.
-  registerEditorPluginHooks(loader ?? null, editor, resolveBasePrompt, (next) => {
-    promptOverride = next
-  })
+  registerEditorPluginHooks(
+    loader ?? null,
+    editor,
+    resolveBasePrompt,
+    (next) => {
+      promptOverride = next
+    },
+    { onRewindMarker: (data) => rewind.onMarker(data) },
+  )
 
   // Build the askUser callback for the agent's preflight pipeline.
   //
@@ -466,31 +468,46 @@ export async function runReplLiveArea(
   // the turn also while the `turn.willStart` hooks run (`repl-turn-record.ts`).
   const recoveryGuard = new RecoveryGuard()
   const turns = createTurnRecords({ abortBus, editor })
-  const historyEdit = new HistoryEditGuard()
   // The abort bus closes before formatter shutdown and possible history rollback.
   let turnOwnsHistory = false
+  // The hold, the stale gate, the turn stop and the host of a rewind.
+  const rewind = createRewindWiring({
+    agent,
+    loader: loader ?? null,
+    editor,
+    abortBus,
+    queue,
+    sessionId: opts.sessionId,
+    turnOwnsHistory: () => turnOwnsHistory,
+    compacting: () => compact.gate.active(),
+    columns: () => liveCols(),
+    persistQueue,
+    renderDecoration: () => renderDecoration(),
+    writeNoticeLines: (lines) => writeNoticeLines(lines),
+    wakeWaiter,
+    closeQueueNav: () => queueNav.close(),
+    repaintFooter: () => liveAreaScheduler?.notifyResize(),
+  })
+  const { historyEdit } = rewind
   // True from the dequeue to the start of `agent.run`.
   const turnOpening = (): boolean => turns.current() !== null && !running
-
-  // Selected row in the submit-queue navigation overlay, or null when the
-  // overlay is closed. Driven by `queueKeyHandler` (↑ opens it / moves the
-  // selection); read by `renderDecoration` to paint the highlight bar +
-  // action hints. Always reset to null when a turn ends so a new turn's
-  // queue starts in the plain (non-interactive) display.
-  let queueNavIndex: number | null = null
 
   /**
    * Paint the queued-message decoration block between the live-area
    * status row and the editor prompt. Only rendered while a turn is in
    * flight : at idle the main loop drains items immediately so there
-   * would be nothing to queue. Byte-exact layout lives in the pure
+   * would be nothing to queue. Rows that wait for the user (a rewind hold, a
+   * stale session) also show at idle. Byte-exact layout lives in the pure
    * builder `buildQueueDecorationLines` in `src/ui/chrome/queue-decoration.ts`.
    */
   const renderDecoration = (): void => {
     // The compact status row carries the queued count (L8).
     compact.gate.refresh()
     if (typeof editor.setDecorationLines !== "function") return
-    if (!running && !compact.gate.active()) {
+    const cols = liveCols()
+    const band = rewind.band(cols ?? 80)
+    const working = running || compact.gate.active()
+    if (!working && band === null) {
       // Even when no turn is in flight, a mode toggle made WHILE no turn
       // was running has no pending state to render : the next user submit
       // ships the attachment and `consumePendingAttachment` clears the
@@ -508,7 +525,7 @@ export async function runReplLiveArea(
     // delivers (the next renderDecoration call sees peek === null).
     // Sits ABOVE the queued-user-text widget so the two stacks read
     // top-to-bottom by "salience": mode > queued text.
-    if (modeManager != null) {
+    if (modeManager != null && working) {
       const row = buildPendingModeChangeDecoration(
         modeManager.peekPendingAttachment(),
         (id) => (id == null ? "default" : (modeManager.modeById(id)?.label ?? id.toUpperCase())),
@@ -516,15 +533,7 @@ export async function runReplLiveArea(
       )
       if (row != null) lines.push(row)
     }
-    // Clamp / clear the nav selection against the LIVE queue so a
-    // mid-turn drain (takeQueuedText) or any out-of-band mutation
-    // can't leave a stale or out-of-range highlight.
-    if (queueNavIndex !== null) {
-      if (queue.length === 0) queueNavIndex = null
-      else queueNavIndex = Math.max(0, Math.min(queue.length - 1, queueNavIndex))
-    }
-    const cols = opts.output?.columns ?? process.stdout.columns
-    const opt = { selectedIndex: queueNavIndex, cols, display: displayText }
+    const opt = { selectedIndex: queueNav.selected(), cols, display: displayText, band }
     for (const ql of buildQueueDecorationLines(queue, opt)) lines.push(ql)
     editor.setDecorationLines(lines)
   }
@@ -548,105 +557,23 @@ export async function runReplLiveArea(
     flushLine: (item) => flushQueueItemToScrollback(item),
     enqueuePrompt: (...args) => enqueuePrompt(...args),
     dispatch: (text, lines, at, enq) =>
-      historyEdit.dispatch(text, () => dispatchCommandAndApply(text, lines, at, enq), wakeWaiter),
+      rewind.dispatch(text, enq, (admit) => dispatchCommandAndApply(text, lines, at, admit)),
   })
   compact.markRestored()
   // SIGTERM and SIGHUP wait for a running compact (`editor/signal-exit.ts`).
   const disposeExitGuard = registerExitGuard(() => compact.gate.whenIdle())
 
-  // Submit-queue navigation overlay. Wired into the editor via
-  // `setQueueKeyHandler`; the editor consults this BEFORE its default
-  // handling of ↑ / ↓ / Enter / Esc / printable keys. The handler is the
-  // single source of truth for "is the overlay open" (`queueNavIndex`),
-  // so when it's closed every key but an opening ↑ passes straight
-  // through (`handled: false`).
-  //
-  // Gestures (all only meaningful while a turn is in flight, which is the
-  // only time items sit queued):
-  //   ↑ on an empty prompt      → 1 item: dequeue it back to the input;
-  //                                >1 items: open the overlay (select last)
-  //   ↑ / ↓ (overlay open)      → move the selection
-  //   d / Enter (overlay open)  → dequeue the selected item to the input
-  //   x (overlay open)          → remove (discard) the selected item
-  //   k (overlay open)          → dequeue ALL to the input (numbered)
-  //   Esc (overlay open)        → close the overlay, queue untouched
-  //
-  // Every queue mutation calls persistQueue() so the on-disk <sid>.queue
-  // snapshot stays in lockstep (a dequeue clears it from persistence).
-  const drop = (index: number, notice?: string) => {
-    persistQueue()
-    if (queueNavIndex !== null && queueNavIndex > index) queueNavIndex--
-    renderDecoration()
-    if (notice) writeNoticeLines([notice])
-  }
-  const queueKeyHandler: QueueKeyHandler = (key, ctx) => {
-    // The queue is stable while a turn opens: no hidden navigation then.
-    if (turnOpening()) return { handled: false }
-    if (key === "ArrowUp") {
-      if (queueNavIndex === null) {
-        // Opening gesture: only from an empty prompt with the cursor at
-        // the top, so ↑ inside a draft still moves the cursor / recalls
-        // history.
-        if (!ctx.atTop || ctx.buffer.length > 0) return { handled: false }
-        if (queue.length === 0) return { handled: false }
-        if (queue.length === 1) {
-          const item = queue.shift()
-          persistQueue()
-          renderDecoration()
-          return { handled: true, buffer: item ? item.text : "" }
-        }
-        // >1: open the overlay on the most-recently-queued (bottom) row,
-        // matching the "↑ = reach back" mental model.
-        queueNavIndex = queue.length - 1
-        renderDecoration()
-        return { handled: true }
-      }
-      queueNavIndex = Math.max(0, queueNavIndex - 1)
-      renderDecoration()
-      return { handled: true }
-    }
-    // Everything below is overlay-only.
-    if (queueNavIndex === null) return { handled: false }
-    const idx = Math.max(0, Math.min(queue.length - 1, queueNavIndex))
-    switch (key) {
-      case "ArrowDown":
-        queueNavIndex = Math.min(queue.length - 1, queueNavIndex + 1)
-        renderDecoration()
-        return { handled: true }
-      case "Enter":
-      case "d": {
-        const item = queue.splice(idx, 1)[0]
-        queueNavIndex = null
-        persistQueue()
-        renderDecoration()
-        return { handled: true, buffer: item ? item.text : "" }
-      }
-      case "x": {
-        const job = queue.splice(idx, 1)[0]?.schedule
-        drop(idx, job && `${job.id}: discarded pending check. Timer unchanged.`)
-        return { handled: true }
-      }
-      case "k": {
-        const texts = queue.splice(0).map((q) => q.text)
-        queueNavIndex = null
-        persistQueue()
-        renderDecoration()
-        return { handled: true, buffer: formatRestoredMessages(texts) }
-      }
-      case "Escape":
-        queueNavIndex = null
-        renderDecoration()
-        return { handled: true }
-      default:
-        // Any other printable while open: swallow so the overlay stays
-        // modal (the hint row teaches the real keys). Of the control keys,
-        // only Backspace/Delete on an empty prompt reach this handler (the
-        // mode-clear gesture). Swallowing them blocks the clear.
-        return { handled: true }
-    }
-  }
+  // The submit-queue navigation overlay (`repl-queue-nav.ts`). It closes when
+  // a turn ends, so the queue of a new turn starts in the plain display.
+  const queueNav = createQueueNav({
+    queue,
+    persistQueue,
+    renderDecoration,
+    writeNoticeLines: (lines) => writeNoticeLines(lines),
+    turnOpening,
+  })
   if (typeof editor.setQueueKeyHandler === "function") {
-    editor.setQueueKeyHandler(queueKeyHandler)
+    editor.setQueueKeyHandler(queueNav.handler)
   }
 
   /**
@@ -686,7 +613,7 @@ export async function runReplLiveArea(
     afterCommit: async ({ backupSid, droppedRecordCount }) => {
       if (!historyEdit.apply()) return
       queue.splice(0)
-      queueNavIndex = null
+      queueNav.close()
       try {
         persistQueue()
         renderDecoration()
@@ -704,11 +631,12 @@ export async function runReplLiveArea(
 
   const retryOrigins = new WeakMap<QueueItem, QueueItem>()
   const enqueuePrompt = (
-    ...[text, lines, submittedAt, source = "user", inj, at, origin]: [
+    ...[text, lines, submittedAt, source = "user", inj, pos, origin]: [
       ...Parameters<EnqueuePrompt>,
       QueueItem?,
     ]
   ): void => {
+    const at = rewind.admitAt(source, inj, pos)
     const pending = promptQueueItem(text, lines, submittedAt, inj, source)
     if (origin) {
       retryOrigins.set(pending, origin)
@@ -775,7 +703,9 @@ export async function runReplLiveArea(
     // submit event never blocks. While a compact runs, the slash line
     // queues FIFO with the prompts (`repl-compact-wiring.ts`).
     const from = source === "inject" ? (inj?.injectSource ?? "") : source
-    if (compact.submitSlash(text, commitLines, submittedAt, from, inj)) return
+    const slash = () => compact.submitSlash(text, commitLines, submittedAt, from, inj)
+    if (source === "user" ? rewind.userLine(slash) : slash()) return
+    if (source === "user" && rewind.refuseSend(text)) return
     enqueuePrompt(text, commitLines, submittedAt, source, source === "inject" ? inj : undefined)
   }
   const onCancel = (reason?: string): void => {
@@ -804,7 +734,13 @@ export async function runReplLiveArea(
   let disposeCommandRun: (() => void) | null = null
   let disposeNotification: (() => void) | null = null
   if (loader) {
-    disposePromptInject = installPromptInject(loader.bus(), onSubmit, opts.sessionId, queue, drop)
+    disposePromptInject = installPromptInject(
+      loader.bus(),
+      onSubmit,
+      opts.sessionId,
+      queue,
+      queueNav.drop,
+    )
 
     // Async, between-turns USER notification (a framed scrollback toast),
     // NOT a model turn. Any plugin emits `notification.emit` with a
@@ -841,7 +777,7 @@ export async function runReplLiveArea(
       if (line.length === 0) return
       const parsed = parseCommandLine(line)
       if (!parsed || !loader.hasCommand(parsed.name)) return
-      compact.submitSlash(line, [])
+      rewind.userLine(() => compact.submitSlash(line, []))
     })
   }
 
@@ -918,7 +854,9 @@ export async function runReplLiveArea(
       turns.close(turns.current())
       turnOwnsHistory = false
       // Both compaction and rewind can replace history. Wait for the owner to wake us.
-      if (queue.length === 0 || compact.gate.active() || historyEdit.active()) {
+      // A row that waits for the user (a hold, a stale session) is not the next row.
+      const next = rewind.nextIndex()
+      if (next < 0 || compact.gate.active() || historyEdit.active()) {
         await compact.idle(
           new Promise<void>((resolve) => {
             resolveWaiter = resolve
@@ -926,7 +864,7 @@ export async function runReplLiveArea(
         )
         continue
       }
-      const item = queue.shift()
+      const item = queue.splice(next, 1)[0]
       if (item === undefined) continue
       if (item.kind === "command") {
         // A slash line queued while a compact ran: run it now, in order.
@@ -962,10 +900,10 @@ export async function runReplLiveArea(
       // same moment look the same here. Accepted for first-party keyboard use.
       if (turns.current() !== turn) continue
       // An abort and a halt close the turn before its run: no queue overlay row stays.
-      if (turn.ctrl.signal.aborted || will.halted) queueNavIndex = null
+      if (turn.ctrl.signal.aborted || will.halted) queueNav.close()
       if (turn.ctrl.signal.aborted) {
         turns.close(turn)
-        abortTurn(abortDeps, item)
+        rewind.finishStopped(abortDeps, { turn, item })
         renderDecoration()
         continue
       }
@@ -1238,9 +1176,10 @@ export async function runReplLiveArea(
       const takeQueuedText = (): string | null => {
         // A queued slash line or an `ownTurn` inject (and what follows it)
         // waits for the turn end, so it gets its own turn.
-        const n = compact.takeable()
+        const n = rewind.takeable(compact.takeable())
         if (n === 0) return null
         const drained = queue.splice(0, n)
+        rewind.drained(drained)
         // Persist the now-empty queue. Same micro-race-window caveat as
         // the turn-start shift above; agent.ts's `appendUser` for the
         // injected text follows on the same synchronous tick.
@@ -1314,7 +1253,8 @@ export async function runReplLiveArea(
           signal: turn.ctrl.signal,
           onTranscriptLine,
           onEvent: recoveryGuard.watch(turnEventRenderer(sinks)),
-          inputQueue: { take: takeQueuedText },
+          inputQueue: { take: takeQueuedText, lastOrigin: rewind.lastOrigin },
+          origin: originOfItem(item),
           ...(askUser ? { askUser } : {}),
           additionalContext: will.additionalContext,
           ...(item.injectSource ? { source: item.injectSource } : {}),
@@ -1343,7 +1283,7 @@ export async function runReplLiveArea(
         running = false
         // Close any open queue-nav overlay : the next turn's queue (if
         // any) starts in the plain display, never with a stale selection.
-        queueNavIndex = null
+        queueNav.close()
         renderDecoration()
         turnStatus.clear()
         // Flush the PluginStream on EVERY turn-exit path (B-104). Previously
@@ -1382,7 +1322,9 @@ export async function runReplLiveArea(
       // orphan user turn.
       const isAbortError =
         turn.aborted || (turnError instanceof Error && (turnError as Error).name === "AbortError")
-      if (isAbortError) {
+      // Another process rewound the session: the turn stops as for a user stop.
+      const stale = rewind.isStaleError(turnError)
+      if (isAbortError || stale) {
         // Clear the stale `api.retry` / `api.stream-stalled` banner left by
         // the aborted attempt. An aborted retry never reaches its
         // `api.retry-success` recovery Notice, so the TuiDiagnosticSurface
@@ -1395,8 +1337,9 @@ export async function runReplLiveArea(
         // model has no trace it was interrupted and may silently resume the
         // old plan (the "model can't tell it was aborted" gap from the
         // abort recording). Alt+M mode-interrupt is excluded: that abort is
-        // an internal delivery mechanism, not a user "stop".
-        if (!turn.modeInterrupt) agent.notePreviousTurnAborted?.()
+        // an internal delivery mechanism, not a user "stop". The stop for a
+        // rewind is excluded too: the act removes that turn.
+        if (!turn.modeInterrupt && !turn.rewindStop) agent.notePreviousTurnAborted?.()
         // Make sure the abort echo starts on its own line. We separate
         // whenever ANY response text was written this turn, not only when
         // `lastChunkEndedWithNewline` is false: the trailing-newline flag can
@@ -1416,8 +1359,9 @@ export async function runReplLiveArea(
         // re-submission. No separate "prompt restored to editor" line is
         // needed : the editor's own redraw is the proof.
         // Put the typed text back (`abortTurn`). A queued command or inject stays
-        // in the queue and runs next.
-        abortTurn(abortDeps, item, () => agent.rollbackPendingTurn?.())
+        // in the queue and runs next. A stop for a rewind keeps the full queue.
+        const rollback = () => agent.rollbackPendingTurn?.()
+        rewind.finishStopped(abortDeps, { turn, item, rollback, stale })
       } else if (turnError) {
         const original = retryOrigins.get(item) ?? item
         await handleTurnFailure(turnError, item, {
@@ -1425,9 +1369,7 @@ export async function runReplLiveArea(
           original,
           guard: recoveryGuard,
           deps: abortDeps,
-          closeOverlay: () => {
-            queueNavIndex = null
-          },
+          closeOverlay: () => queueNav.close(),
           gate: compact.gate,
           stream: compactRenderDeps,
           write: (line) => compositor.writeStream(line),
@@ -1454,6 +1396,7 @@ export async function runReplLiveArea(
     disposePromptInject?.()
     disposeCommandRun?.()
     disposeNotification?.()
+    rewind.dispose()
     compact.gate.dispose()
     disposeExitGuard()
     liveAreaScheduler?.stop()

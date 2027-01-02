@@ -23,6 +23,7 @@ import type { FileTrackingStore } from "@minimal-agent/core/host-kit/file-tracki
 import { defaultSessionsDir, SessionStore } from "@minimal-agent/core/host-kit/session-store"
 import { recordedAgentVersion } from "../cli/build-info.ts"
 import { redactArgv } from "../cli/redact-argv.ts"
+import { rewindUxWish } from "../repl-rewind-flag.ts"
 import {
   renderLiveSessionWarning,
   renderSessionDriftWarning,
@@ -148,33 +149,29 @@ export async function bootSessionStores(
   const agentVersion = recordedAgentVersion(AGENT_VERSION)
   let store: SessionStore | null = null
   let storeError: string | undefined
+  // With the rewind switch on, the store refuses an append after another
+  // process rewound the same session.
+  const staleCheck = rewindUxWish()
+  const target = {
+    model: selectedModel,
+    cwd: process.cwd(),
+    systemHash,
+    toolsHash,
+    agentVersion,
+    argv: redactArgv(process.argv),
+    provider: providerId,
+    ...(credentialName ? { credentialName } : {}),
+  }
   try {
-    store =
-      resumeSid && !resumeSame
-        ? SessionStore.fork({
-            srcSid: resumeSid,
-            dstSid: sid,
-            model: selectedModel,
-            cwd: process.cwd(),
-            systemHash,
-            toolsHash,
-            agentVersion,
-            argv: redactArgv(process.argv),
-            provider: providerId,
-            ...(credentialName ? { credentialName } : {}),
-          })
-        : SessionStore.open({
-            sid,
-            model: selectedModel,
-            cwd: process.cwd(),
-            systemHash,
-            toolsHash,
-            agentVersion,
-            argv: redactArgv(process.argv),
-            provider: providerId,
-            ...(credentialName ? { credentialName } : {}),
-            existsOk: resumeSame,
-          })
+    if (resumeSid && !resumeSame) {
+      const forked = SessionStore.fork({ srcSid: resumeSid, dstSid: sid, ...target })
+      // A fork has no stale check of its own. An open of the new file has one.
+      store = staleCheck
+        ? SessionStore.open({ sid, ...target, existsOk: true, staleCheck })
+        : forked
+    } else {
+      store = SessionStore.open({ sid, ...target, existsOk: resumeSame, staleCheck })
+    }
   } catch (err) {
     // Persistence is best-effort; never block startup on it. The agent
     // will work without a store (just no resume for THIS session).

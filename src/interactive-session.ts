@@ -33,6 +33,7 @@ import type { ModeManager } from "@minimal-agent/core/host-kit/modes"
 import type { PluginLoader } from "@minimal-agent/core/host-kit/plugin-loader"
 import { PromptContributorAdapter } from "@minimal-agent/core/host-kit/prompt-contributor-adapter"
 import { SessionPersistenceAdapter } from "@minimal-agent/core/host-kit/session-persistence-adapter"
+import type { UserRecordOrigin } from "@minimal-agent/core/host-kit/session-store"
 import { ToolExecutorAdapter } from "@minimal-agent/core/host-kit/tool-executor-adapter"
 import { ToolRegistryAdapter } from "@minimal-agent/core/host-kit/tool-registry-adapter"
 import type { ManifestMode } from "@minimal-agent/core/plugin-api/types/plugin"
@@ -165,6 +166,7 @@ class RunPortState {
   /** The `inputQueue` port: reads the queue of the run in progress. */
   readonly inputQueuePort: InputQueuePort = {
     take: () => this.inputQueue?.take() ?? null,
+    lastOrigin: () => this.inputQueue?.lastOrigin?.(),
     injected: (text) => this.inputQueue?.injected?.(text),
   }
 }
@@ -417,6 +419,7 @@ export class InteractiveSession implements ReplAgentLike {
     private readonly modeManager: ModeManager | null,
     private readonly transcript: TranscriptRouter,
     private readonly runPorts: RunPortState,
+    private readonly store: InteractiveSessionDeps["store"],
   ) {}
 
   /**
@@ -432,7 +435,14 @@ export class InteractiveSession implements ReplAgentLike {
     if (typeof modes?.bindSyntheticText === "function") {
       modes.bindSyntheticText(session.agentCore().syntheticText)
     }
-    return new InteractiveSession(session, deps.loader, deps.modeManager, transcript, runPorts)
+    return new InteractiveSession(
+      session,
+      deps.loader,
+      deps.modeManager,
+      transcript,
+      runPorts,
+      deps.store,
+    )
   }
 
   /**
@@ -483,6 +493,11 @@ export class InteractiveSession implements ReplAgentLike {
 
   notePreviousTurnAborted(): void {
     this.session.agentCore().notePreviousTurnAborted()
+  }
+
+  /** True when another process replaced the session file. See `SessionStore.isStale`. */
+  isSessionStale(): boolean {
+    return this.store?.isStale() === true
   }
 
   noteSessionResumed(): void {
@@ -539,6 +554,8 @@ export class InteractiveSession implements ReplAgentLike {
       additionalContext?: HookContextEntry[]
       /** The raw plugin source of a `prompt.inject` turn, passed unchanged to the core. */
       source?: string
+      /** Who wrote `userText`, for the session record. Passed unchanged to the core. */
+      origin?: UserRecordOrigin
     },
   ): AsyncGenerator<string, TurnResult, undefined> {
     const pump = new TurnRenderPump(opts?.signal)
@@ -587,6 +604,7 @@ export class InteractiveSession implements ReplAgentLike {
           ? { additionalContext: opts.additionalContext }
           : {}),
         ...(opts?.source ? { source: opts.source } : {}),
+        ...(opts?.origin ? { origin: opts.origin } : {}),
       })
       // The entry stream ends when the turn ends, and throws on a run
       // failure. The pump gets the same entries through the subscription.

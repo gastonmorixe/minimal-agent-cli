@@ -30,6 +30,7 @@ import { GLOBAL_STATUS_BUS, StatusBus } from "@minimal-agent/core/host/status-bu
 import { ModeManager } from "@minimal-agent/core/host-kit/modes"
 import { PluginLoader } from "@minimal-agent/core/host-kit/plugin-loader"
 import { PluginStream } from "@minimal-agent/core/host-kit/plugin-stream"
+import type { UserRecordOrigin } from "@minimal-agent/core/host-kit/session-store"
 import type {
   ManifestMode,
   ResolvedLiveAreaSlot,
@@ -137,6 +138,11 @@ export interface ReplAgentLike {
        * example `memory-summary`). The core puts it on the turn facts.
        */
       source?: string
+      /**
+       * Optional. Who wrote `userText`. It goes to the session record only,
+       * never to the model.
+       */
+      origin?: UserRecordOrigin
     },
   ): AsyncGenerator<string, TurnResult, undefined>
   /** Optional: current model id (for diagnostics/recovery prompts). */
@@ -152,6 +158,12 @@ export interface ReplAgentLike {
    * mode-interrupt aborts (Alt+M).
    */
   notePreviousTurnAborted?(): void
+  /**
+   * Optional: true when another process replaced the session file with a rewind
+   * or an undo. Then the REPL sends nothing. Always false when the store was
+   * opened with no stale check.
+   */
+  isSessionStale?(): boolean
   /** Optional: schedule one model-visible session-resume marker for the next run. */
   noteSessionResumed?(): void
   /**

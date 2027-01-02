@@ -100,6 +100,7 @@ import { fatalErrorFields } from "@minimal-agent/core/host/error-hint"
 import { getSessionId } from "@minimal-agent/core/host/session-id"
 import type { PluginLoader } from "@minimal-agent/core/host-kit/plugin-loader"
 import { PluginStream } from "@minimal-agent/core/host-kit/plugin-stream"
+import type { UserRecordOrigin } from "@minimal-agent/core/host-kit/session-store"
 import { AgentCore, type TurnResult } from "@minimal-agent/core/sdk/agent-core"
 import {
   type AgentEvent,
@@ -571,6 +572,7 @@ async function runGuardedEventStream(
         session,
         {
           text: input.prompt,
+          origin: { source: "user" },
           additionalContext: turnContext,
           ...(wrapUp ? { signal: wrapUp.signal } : {}),
         },
@@ -728,6 +730,8 @@ async function runEventStreamTurn(
   session: Session,
   turn: {
     text: string
+    /** Who wrote `text`, for the session record. Absent: not known. */
+    origin?: UserRecordOrigin
     additionalContext?: readonly HookContextEntry[]
     /** Aborts the run (the SIGTERM wrap-up signal). */
     signal?: AbortSignal
@@ -756,6 +760,7 @@ async function runEventStreamTurn(
     const run = session.run(turn.text, {
       emitDeltas: out.emitDeltas,
       ...(turn.signal !== undefined ? { signal: turn.signal } : {}),
+      ...(turn.origin !== undefined ? { origin: turn.origin } : {}),
       ...(turn.additionalContext !== undefined && turn.additionalContext.length > 0
         ? { additionalContext: [...turn.additionalContext] }
         : {}),
@@ -958,6 +963,7 @@ export async function runNonInteractivePrompt(input: RunNonInteractivePromptInpu
         armOneShotRun(agentCoreOf(agent), input.oneShotRunOptions)
       }
       const gen = agent.run(prompt, {
+        origin: { source: "user" },
         ...(turnContext.length > 0 ? { additionalContext: [...turnContext] } : {}),
         ...compactionWarnings(jsonMode),
       })
