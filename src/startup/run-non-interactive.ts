@@ -151,7 +151,12 @@ import {
   writeStreamJsonFailure,
   writeStreamJsonSessionStarted,
 } from "./stream-json-writer.ts"
-import { compactionNoticeText, isCompactionNotice, replyEndText } from "./turn-notice-text.ts"
+import {
+  compactionNoticeText,
+  isCompactionNotice,
+  replyEndText,
+  turnNoticePlainText,
+} from "./turn-notice-text.ts"
 
 export type { StreamInfo } from "./stream-json-writer.ts"
 
@@ -746,6 +751,7 @@ async function runEventStreamTurn(
   // Only the last turn decides.
   acc.truncatedReason = undefined
   acc.endNotice = undefined
+  acc.emptyReply = false
   try {
     const run = session.run(turn.text, {
       emitDeltas: out.emitDeltas,
@@ -827,6 +833,10 @@ function compactionWarnings(jsonMode: boolean): { onEvent?: (event: AgentEvent) 
   return {
     onEvent: (event) => {
       if (event.type !== "notice") return
+      if (event.notice.kind === "reply_empty") {
+        process.stderr.write(`warning: ${turnNoticePlainText(event.notice)}\n`)
+        return
+      }
       if (!isCompactionNotice(event.notice)) return
       process.stderr.write(`warning: ${compactionNoticeText(event.notice)}\n`)
     },

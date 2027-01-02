@@ -38,6 +38,7 @@
       "export": "createSyntheticText",
       "kinds": [
         "continue.max_tokens",
+        "continue.reply_empty",
         "continue.stream_interrupted",
         "continue.tool_calls_not_run",
         "assistant.placeholder",

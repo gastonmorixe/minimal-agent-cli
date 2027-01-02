@@ -564,6 +564,7 @@ export class InteractiveSession implements ReplAgentLike {
         else if (event.type === "retry-boundary") pump.text(retryBoundaryText(event))
         else if (onEvent) pump.step((live) => onEvent(event, live))
         else if (event.type === "notice") {
+          if (event.notice.kind === "reply_empty" && event.notice.severity === "info") return
           this.transcript.write(`\n  ${turnNoticePlainText(event.notice)}`)
         }
       },

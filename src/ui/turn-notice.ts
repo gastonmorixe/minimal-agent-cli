@@ -19,6 +19,7 @@ import {
   compactionNoticeText,
   replyEndText,
   targetChangeText,
+  turnNoticePlainText,
 } from "../startup/turn-notice-text.ts"
 
 import { c } from "./style/ansi.ts"
@@ -118,6 +119,9 @@ export function renderTurnNotice(notice: TurnNotice): string {
       return `\n  ${c.boldYellow("!")} ${c.yellow(
         `Model "${notice.model}" rejected media input. Replaced ${notice.count} media block(s) with text and resent the turn.`,
       )}`
+    case "reply_empty":
+      if (notice.severity === "info") return ""
+      return `\n  ${c.boldYellow("!")} ${c.yellow(turnNoticePlainText(notice))}`
     case "reply_incomplete":
     case "stop_reason_unknown":
       return `\n  ${c.boldYellow("!")} ${c.yellow(replyEndText(notice))}`

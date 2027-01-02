@@ -138,6 +138,10 @@ export function compactionNoticeText(notice: CompactionNotice): string {
 /** One plain line for a notice. No ANSI, no trailing newline. */
 export function turnNoticePlainText(notice: TurnNotice): string {
   switch (notice.kind) {
+    case "reply_empty":
+      return notice.afterTools
+        ? "The model ended the turn after its tool calls with no final answer. Completed tool calls and file changes remain."
+        : "The model ended its reply with no answer. Send the message again, or change it."
     case "refusal":
     case "content_filter": {
       const label = notice.kind === "refusal" ? "refusal" : "content filter"

@@ -93,6 +93,7 @@ export interface ResultLine {
   readonly stopReason: string | null
   /** The run outcome (`run_finished`), or `failed` when none was seen. */
   readonly outcome: string
+  readonly emptyReply?: true
   /**
    * Set only when a cut model stream or an incomplete reply ended the run
    * (outcome `truncated`, exit 1): `text` is incomplete. Completed tool calls and file changes
@@ -123,6 +124,7 @@ export interface ResultAccumulator {
   truncatedReason: TruncatedReason | undefined
   /** Set by the host from the turn result: the notice about the last reply. */
   endNotice?: ReplyEndNotice | undefined
+  emptyReply?: boolean
   /** The kinds of the compaction notices of the run, each one time. */
   compactionNotices?: string[]
   /** What the compaction summaries of the run do not have, added up. */
@@ -207,6 +209,7 @@ export function accumulateResultEvent(acc: ResultAccumulator, event: AgentEvent)
       break
     case "notice": {
       const { notice } = event
+      if (notice.kind === "reply_empty") acc.emptyReply = true
       if (continuationOf(event) === "piece") acc.continued = true
       if (!isCompactionNotice(notice)) break
       acc.compactionNotices = [...new Set([...(acc.compactionNotices ?? []), notice.kind])]
@@ -299,6 +302,7 @@ export function buildResultLine(acc: ResultAccumulator, ctx: ResultLineContext):
     usage,
     stopReason: acc.stopReason,
     outcome: acc.outcome ?? "failed",
+    ...(acc.emptyReply ? { emptyReply: true as const } : {}),
     ...(acc.truncatedReason !== undefined ? { truncatedReason: acc.truncatedReason } : {}),
     model: ctx.model ?? null,
     provider: ctx.provider ?? null,

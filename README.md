@@ -118,6 +118,11 @@ echo "summarize stdin" | bun run src/index.ts -
 bun run src/index.ts -p "hi" --output-format stream-json
 ```
 
+If the model completes a turn without an answer, text mode writes a warning to stderr.
+`json` and `stream-json` emit a `reply_empty` notice and set `emptyReply: true` on the final result.
+`open-responses` includes `reply_empty` in `metadata.notice`. The notice does not change the exit code.
+The terminal UI stays quiet after tool calls.
+
 Other commands (`--help` anywhere prints the full help):
 
 - **Resume:** `resume <sid|last>` (alias `--resume`), `resume-same <sid|last>`

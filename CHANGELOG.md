@@ -21,6 +21,11 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ### Added
 
+1. 2027-01-01: **Report a completed turn with no answer.** Text mode warns on stderr.
+   `json` and `stream-json` emit `reply_empty` and set `emptyReply: true` on the result.
+   `open-responses` includes `reply_empty` in `metadata.notice`. Exit codes stay the same.
+   The terminal UI shows the warning only when no tool ran.
+
 - 2027-01-01: **A busy session keeps the newest pending check per recurring schedule.**
   The `latest` policy keeps the original queue position and counts repeated triggers.
   Use `--delivery all` to queue every check in order. Cancellation removes only the

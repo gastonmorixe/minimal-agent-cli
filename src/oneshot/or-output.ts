@@ -356,6 +356,7 @@ export class OrOutputWriter {
       content: [textPart(this.text)],
     }
     const notices = [...(acc.compactionNotices ?? [])]
+    if (acc.emptyReply) notices.push("reply_empty")
     if (acc.endNotice?.kind === "stop_reason_unknown") notices.push(acc.endNotice.kind)
     const metadata: Record<string, string> = {
       ...(final.schema !== undefined && !final.schema.ok

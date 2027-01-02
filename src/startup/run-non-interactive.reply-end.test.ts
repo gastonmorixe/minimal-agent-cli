@@ -257,11 +257,50 @@ for (const route of ROUTES) {
       })
     }
 
+    for (const afterTools of [false, true]) {
+      it(`empty reply, afterTools=${afterTools}: exit 0 with one notice`, async () => {
+        const empty = answer("end_turn", null, "")
+        const r = await runRoute(route, afterTools ? [toolRound(), empty] : [empty])
+        expect(r.exitCode).toBe(0)
+        if (route === "text") {
+          expect(r.stderr).toStartWith("warning: The model ended")
+          expect(r.stderr).toContain(afterTools ? "no final answer" : "no answer")
+          expect(r.stderr.trimEnd().split("\n")).toHaveLength(1)
+          return
+        }
+        expect(r.stderr).toBe("")
+        const lines = linesOf(r.stdout)
+        if (route === "open-responses") {
+          expect(lines.at(-1)).toMatchObject({
+            status: "completed",
+            metadata: { notice: "reply_empty" },
+          })
+          return
+        }
+        expect(lines.at(-1)).toMatchObject({ outcome: "completed", emptyReply: true, text: "" })
+        expect(lines.filter((l) => l.type === "notice")).toMatchObject([
+          { notice: { kind: "reply_empty", afterTools, severity: afterTools ? "info" : "warn" } },
+        ])
+      })
+    }
+
     it("control: end_turn: exit 0, no sign", async () => {
       const r = await runRoute(route, [answer("end_turn")])
       expect([r.exitCode, r.stderr]).toEqual([0, ""])
       expect(r.stdout).not.toContain("notice")
     })
+
+    if (route === "json" || route === "stream-json") {
+      it("does not mark a valid schema retry as empty", async () => {
+        const replies = [answer("end_turn", null, ""), answer("end_turn", null, '{"answer":"ok"}')]
+        const r = await runRoute(route, replies, {
+          outputSchema: SCHEMA,
+          oneShotRunOptions: { schemaRetries: 1 },
+        })
+        expect([r.exitCode, r.requests]).toEqual([0, 2])
+        expect(linesOf(r.stdout).at(-1)).not.toHaveProperty("emptyReply")
+      })
+    }
 
     it("an incomplete reply gets no schema check and no schema retry", async () => {
       const r = await runRoute(route, [answer("pause_turn", null, '{"answer":"ok"}')], {

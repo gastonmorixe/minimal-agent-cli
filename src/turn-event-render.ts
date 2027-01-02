@@ -47,6 +47,8 @@ export function turnEventRenderer(
       case "block_stopped":
         return event.itemType === "thinking" ? handlers.thinkingStop() : handlers.textStop(live)
       case "notice":
+        if (event.notice.kind === "reply_empty" && event.notice.severity === "info")
+          return undefined
         return handlers.notice(event.notice)
       default:
         return undefined

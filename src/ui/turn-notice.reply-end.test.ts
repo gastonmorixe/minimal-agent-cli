@@ -4,6 +4,13 @@ import type { TurnNotice } from "@minimal-agent/core/sdk/turn-notice"
 import { turnNoticePlainText } from "../startup/turn-notice-text.ts"
 import { renderTurnNotice } from "./turn-notice.ts"
 
+it("shows an empty reply warning only before any tools run", () => {
+  expect(renderTurnNotice({ kind: "reply_empty", severity: "warn", afterTools: false })).toContain(
+    "The model ended its reply with no answer.",
+  )
+  expect(renderTurnNotice({ kind: "reply_empty", severity: "info", afterTools: true })).toBe("")
+})
+
 const CASES: readonly (readonly [TurnNotice, string])[] = [
   [
     { kind: "reply_incomplete", severity: "warn", reason: "context_window_exceeded", detail: null },

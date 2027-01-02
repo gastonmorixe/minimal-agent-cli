@@ -212,8 +212,10 @@ const OUTPUT_FLAGS: readonly FlagSpec[] = [
     valueName: "text|json|stream-json",
     choices: ["text", "json", "stream-json"],
     default: "text",
-    summary: "Non-interactive output format, --json is short for json",
+    summary:
+      "Non-interactive output format, --json is short for json. Check emptyReply on JSON results.",
     description: [
+      "An empty reply gives a warning on stderr in text mode. JSON modes emit a reply_empty notice and set emptyReply: true on the result. The notice does not change the exit code.",
       "text is human output. json is buffered JSONL. stream-json writes JSONL events live.",
       "--json is an alias for --output-format json.",
       "With json and stream-json, stdout carries only JSON lines. A stray write fails the run.",

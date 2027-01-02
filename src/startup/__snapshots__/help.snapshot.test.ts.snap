@@ -94,7 +94,8 @@ exports[`root help snapshot COLUMNS=80, NO_COLOR=1: wrapped to 80, no color 1`] 
       -p, --prompt <text>         Non-interactive: send the prompt, print, exit
       --output-format <text|json|stream-json>
                                   Non-interactive output format, --json is short
-                                  for json (default: text)
+                                  for json. Check emptyReply on JSON results.
+                                  (default: text)
       --diagnostics               With --output-format json, also write
                                   diagnostics
       --output-schema <file>      Constrain the final answer to a JSON Schema
@@ -433,7 +434,8 @@ exports[`root help snapshot COLUMNS=120, NO_COLOR=1: wrapped to 120, no color 1`
       --proxy-speedup-surface <id>    Delta proxy wire surface override (env: MINIMAL_AGENT_PROXY_SPEEDUP_SURFACE)
     Output
       -p, --prompt <text>                      Non-interactive: send the prompt, print, exit
-      --output-format <text|json|stream-json>  Non-interactive output format, --json is short for json (default: text)
+      --output-format <text|json|stream-json>  Non-interactive output format, --json is short for json. Check emptyReply
+                                               on JSON results. (default: text)
       --diagnostics                            With --output-format json, also write diagnostics
       --output-schema <file>                   Constrain the final answer to a JSON Schema
       -f, --formatter <cmd>                    Pipe output through a formatter command (default: mdstream)
