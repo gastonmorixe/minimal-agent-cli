@@ -19,7 +19,7 @@ function stripAnsi(s: string): string {
 }
 
 /** One Bash card. No presentation map is passed, so the header draws the default icon. */
-const CARD = [`  ╭ ${DEFAULT_TOOL_ICON} Bash  $ ls`, "  │", "  ╰ a.txt"]
+const CARD = [` ╭ ${DEFAULT_TOOL_ICON} Bash  $ ls`, " │", " ╰ a.txt"]
 
 const prompt = (text: string): Message => ({ role: "user", content: [{ type: "text", text }] })
 

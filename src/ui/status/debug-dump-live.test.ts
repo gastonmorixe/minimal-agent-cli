@@ -142,8 +142,8 @@ describe("attachRequestDumpRenderer", () => {
     verbose = true
     publish(inspector, VERBOSE_REQUEST)
     expect(strip(writes[0])).not.toMatch(/\d │ /)
-    expect(strip(writes[0])).toContain("  │       #1 user: fix this: ⏎ indented line")
-    expect(strip(writes[1])).toContain("  │          1 │ fix this:")
+    expect(strip(writes[0])).toContain(" │       #1 user: fix this: ⏎ indented line")
+    expect(strip(writes[1])).toContain(" │          1 │ fix this:")
     handle.dispose()
   })
 

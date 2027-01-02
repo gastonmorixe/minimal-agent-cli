@@ -73,12 +73,12 @@ function enumView() {
 function check(rows: string[], width: number): void {
   const body = rows.slice(2, -1)
   for (const r of rows) expect(displayWidth(plain(r))).toBeLessThanOrEqual(width)
-  for (const r of body) expect(plain(r).startsWith("  │")).toBe(true)
+  for (const r of body) expect(plain(r).startsWith(" │")).toBe(true)
 }
 
 /** The text of a gutter row after its `│ ` or `┆ ` column, else undefined. */
 function textOf(row: string): string | undefined {
-  const m = /^ {2}│ +(?:\d+ +)?[│┆] (.*)$/.exec(plain(row))
+  const m = /^ │ +(?:\d+ +)?[│┆] (.*)$/.exec(plain(row))
   return m?.[1]
 }
 

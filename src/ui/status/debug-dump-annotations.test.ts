@@ -78,7 +78,7 @@ function render(content: string, outcome?: unknown): string[] {
   return renderDumpBlock(view, undefined, { sideband: sb, enabled: true }).map(strip)
 }
 
-const REF = "  │          ↳ "
+const REF = " │          ↳ "
 const PREVIEW = {
   kind: "output-preview",
   attrs: { shown: 10, total: 14, tool: "Bash" },

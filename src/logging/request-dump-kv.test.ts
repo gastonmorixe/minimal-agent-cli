@@ -101,6 +101,6 @@ describe("REPL block", () => {
 
   it("verbose: pretty JSON lines with the gutter", () => {
     const lines = renderDumpBlock(dumpView(snap(), { lines: true }), undefined, { enabled: true })
-    expect(lines.map(strip)).toContain('  │         ┆   "disable_parallel_tool_use": true')
+    expect(lines.map(strip)).toContain(' │         ┆   "disable_parallel_tool_use": true')
   })
 })

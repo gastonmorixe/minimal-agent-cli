@@ -36,8 +36,8 @@ const stripAnsi = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, "")
 const bodyRows = (text: string): string[] =>
   stripAnsi(text)
     .split("\n")
-    .filter((l) => /^ {2}[│╰]/.test(l))
-    .map((l) => l.slice(4))
+    .filter((l) => /^ [│╰]/.test(l))
+    .map((l) => l.slice(3))
     .filter((l) => l !== "")
 
 type Call = { name?: "Edit" | "Write"; input: Record<string, unknown> }
@@ -235,7 +235,7 @@ describe.skipIf(!textFixturesPresent())(
               isError: false,
             })?.display
             const rows = formatToolPreview("ok", false, display, { tool: "Edit" })
-              .map((r) => /^ *(\d+) ([-+])([^]*)$/.exec(stripAnsi(r).slice(4)))
+              .map((r) => /^ *(\d+) ([-+])([^]*)$/.exec(stripAnsi(r).slice(3)))
               .filter((m) => m !== null)
             const fits = rows.every((m) =>
               (m[2] === "-" ? old : now)[Number(m[1]) - 1]?.includes(m[3]!.replace("␍", "\r")),
