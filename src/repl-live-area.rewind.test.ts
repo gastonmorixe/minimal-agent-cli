@@ -266,6 +266,87 @@ describe("the editor facts", () => {
   })
 })
 
+describe("live recovery", () => {
+  const overflow = () => new Error("context_length_exceeded: too long")
+  async function retry(t: Repl): Promise<void> {
+    await until(() => t.runs.length === 1)
+    t.runs[0]?.fail(overflow())
+    await until(() => t.runs.length === 2)
+    expect(t.runs[1]?.text).toBe("expanded")
+  }
+
+  it("restores a failed retry and waiting prompts before the saved panel draft", async () => {
+    const t = await start({ recovery: {} })
+    t.submit("typed")
+    await retry(t)
+    t.submit("waiting")
+    await settle()
+    t.editor.setBuffer("draft")
+    t.editor.openOverlay("history-edit", { mode: "panel", keys: "editor" })
+    t.editor.setBuffer("staged")
+    t.runs[1]?.fail(overflow())
+    await until(() => t.screen().includes("The prompt is back in the editor"))
+    const staged = t.buffer()
+    t.editor.closeOverlay("history-edit")
+    expect(t.buffer()).toBe("1. typed\n2. waiting\ndraft")
+    expect(staged).toBe("staged")
+  })
+
+  it.each([true, false])("Esc returns the typed retry (switch on: %p)", async (on) => {
+    const t = await start({ on, recovery: {} })
+    t.submit("typed")
+    await retry(t)
+    t.editor.setBuffer("draft")
+    t.stdin.send(ESC)
+    await until(() => t.log.includes("noteAborted"))
+    expect(t.buffer()).toBe("typed\ndraft")
+  })
+
+  it("a failed rewind returns the typed retry", async () => {
+    const t = await start({ recovery: {}, failWrite: true })
+    t.submit("typed")
+    await retry(t)
+    t.command(STOP)
+    await until(() => t.log.includes("refused:write"))
+    await settle()
+    expect(t.buffer()).toBe("typed")
+  })
+
+  it.each([true, false])("Esc excludes a report retry (scheduled: %p)", async (scheduled) => {
+    const t = await start({ recovery: {} })
+    const schedule = { id: "a", instanceKey: "job:a", delivery: "latest", triggeredAt: 1 } as const
+    t.bus.emit("prompt.inject", {
+      text: "report",
+      ...(scheduled ? { sessionId: t.sid, schedule, source: "cron:a" } : {}),
+    })
+    await retry(t)
+    t.editor.setBuffer("draft")
+    t.stdin.send(ESC)
+    await until(() => t.log.includes("noteAborted"))
+    expect(t.buffer()).toBe("draft")
+  })
+
+  it.each([true, false])("saves retry metadata after progress (keyed: %p)", async (keyed) => {
+    const meta = keyed ? { injectSource: "intercom", coalesceKey: "mail" } : { retryDraft: "typed" }
+    let stale = false
+    const t = await start({
+      saved: [{ text: "expanded", commitLines: [], source: "recovery", ...meta }],
+      recovery: {
+        progress: true,
+        onCompact: () => {
+          stale = true
+        },
+      },
+      isStale: () => stale,
+    })
+    await until(() => t.runs.length === 1)
+    t.runs[0]?.fail(overflow())
+    await until(() => t.band().includes("not sent"))
+    await until(() => loadQueue(t.sid, t.root)[0]?.ownTurn === true)
+    expect(loadQueue(t.sid, t.root)[0]).toMatchObject({ source: "recovery", ...meta })
+  })
+})
+
 describe("a recovery row of the queue file", () => {
   it.each([true, false])("goes back to the editor after a stop (switch on: %p)", async (on) => {
     const t = await start({ on, saved: [{ text: "big", commitLines: [], source: "recovery" }] })

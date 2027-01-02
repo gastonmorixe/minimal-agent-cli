@@ -46,7 +46,7 @@ import { handleTurnFailure } from "./repl-overflow.ts"
 import { admitPrompt, installPromptInject } from "./repl-prompt-inject.ts"
 import { createQueueNav } from "./repl-queue-nav.ts"
 import { createRewindWiring } from "./repl-rewind-wiring.ts"
-import { createTurnRecords, RecoveryGuard } from "./repl-turn-record.ts"
+import { createTurnRecords, goesToEditor, RecoveryGuard } from "./repl-turn-record.ts"
 import { turnEventRenderer } from "./turn-event-render.ts"
 import type { StepLive } from "./turn-render-pump.ts"
 import { printGoodbye } from "./ui/chrome/goodbye-banner.ts"
@@ -643,7 +643,11 @@ export async function runReplLiveArea(
       if (origin.schedule) pending.schedule = origin.schedule
       if (origin.source === "inject" || origin.injectSource !== undefined) {
         pending.injectSource = origin.injectSource || "plugin"
-      } else if (origin.text !== text) pending.retryDraft = origin.text
+        if (!origin.schedule && origin.coalesceKey) pending.coalesceKey = origin.coalesceKey
+      } else if (!origin.schedule) {
+        const draft = origin.retryDraft ?? origin.text
+        if (draft !== text) pending.retryDraft = draft
+      }
     }
     const added = admitPrompt(queue, pending, at)
     persistQueue()
@@ -884,6 +888,8 @@ export async function runReplLiveArea(
       // in the queue (`turnOpening`).
       turnOwnsHistory = true
       const turn = turns.open(item)
+      const origin = retryOrigins.get(item)
+      const stoppedItem = origin && goesToEditor(origin) ? origin : item
       // Model-facing rewrite (e.g. intercom at-mentions → peer XML).
       // Scrollback still uses item.commitLines (human form).
       const will = await applyTurnWillStart(
@@ -903,7 +909,7 @@ export async function runReplLiveArea(
       if (turn.ctrl.signal.aborted || will.halted) queueNav.close()
       if (turn.ctrl.signal.aborted) {
         turns.close(turn)
-        rewind.finishStopped(abortDeps, { turn, item })
+        rewind.finishStopped(abortDeps, { turn, item: stoppedItem })
         renderDecoration()
         continue
       }
@@ -1361,15 +1367,16 @@ export async function runReplLiveArea(
         // Put the typed text back (`abortTurn`). A queued command or inject stays
         // in the queue and runs next. A stop for a rewind keeps the full queue.
         const rollback = () => agent.rollbackPendingTurn?.()
-        rewind.finishStopped(abortDeps, { turn, item, rollback, stale })
+        rewind.finishStopped(abortDeps, { turn, item: stoppedItem, rollback, stale })
       } else if (turnError) {
-        const original = retryOrigins.get(item) ?? item
+        const original = origin ?? item
         const restoreNotes = rewind.keepNotes()
         await handleTurnFailure(turnError, item, {
           agent,
           original,
           guard: recoveryGuard,
-          deps: abortDeps,
+          // Only send restored prompts. The panel can own the draft until it closes.
+          deps: { ...abortDeps, editor: { setBuffer: rewind.putBack } },
           closeOverlay: () => queueNav.close(),
           gate: compact.gate,
           stream: compactRenderDeps,

@@ -72,6 +72,8 @@ export interface StartOptions {
   saved?: ReplQueueItem[]
   /** The wait for the second `Esc`. Default 0: no wait. */
   doubleEscapeMs?: number
+  /** Let the fake agent recover with model text that differs from the typed text. */
+  recovery?: { progress?: boolean; onCompact?(): void }
   /** A real session in place of the fake agent. It gets the loader and the sessions folder. */
   agent?: (loader: PluginLoader, sessionsDir: string, sid: string) => Promise<ReplAgentLike>
 }
@@ -155,7 +157,15 @@ export async function startRepl(o: StartOptions = {}) {
       staleCalls++
       return o.isStale?.() ?? false
     },
+    ...(o.recovery && {
+      history: () => [{ role: "user" as const, content: "expanded" }],
+      compact: async () => {
+        o.recovery?.onCompact?.()
+        return { reason: "exceeded", kind: "local", messagesBefore: 4, messagesAfter: 1 } as const
+      },
+    }),
     async *run(text, opts) {
+      if (o.recovery?.progress) await opts?.onEvent?.({ type: "tool_result" } as never, {} as never)
       const gate = Promise.withResolvers<void>()
       const aborted = () => gate.reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
       opts?.signal?.addEventListener("abort", aborted)

@@ -45,7 +45,7 @@ function isUserRetry(item: ReplQueueItem): boolean {
 }
 
 /** Never treat an injected report as typed, even without a source label. */
-function goesToEditor(item: ReplQueueItem): boolean {
+export function goesToEditor(item: ReplQueueItem): boolean {
   if (!savedRows.has(item)) return isTypedItem(item)
   if (item.source === "inject" || item.schedule) return false
   return isUserRetry(item) || isTypedItem({ ...item, source: undefined })

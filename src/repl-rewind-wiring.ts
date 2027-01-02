@@ -144,6 +144,8 @@ export interface RewindWiring {
    * result after it: a rewind note that the model did not answer stays.
    */
   keepNotes(): () => void
+  /** Prepend restored prompts to the saved draft or the current editor draft. */
+  putBack(text: string): void
   /** Finish a stopped turn: the echo, the rollback, and where its prompt goes. */
   finishStopped(deps: AbortDeps, stopped: StoppedTurn): void
   dispose(): void
@@ -348,6 +350,7 @@ export function createRewindWiring(deps: RewindWiringDeps): RewindWiring {
     },
     isStaleError: (err) => on && stale.isStaleError(err),
     keepNotes: keep,
+    putBack,
     finishStopped(abort, { turn, item, rollback: undo, stale: staleStop }) {
       const rollback =
         undo &&
