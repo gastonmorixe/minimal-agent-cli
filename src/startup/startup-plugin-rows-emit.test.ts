@@ -160,27 +160,43 @@ describe("closeStartupTreeWithToolsAndPluginRows", () => {
     else process.env[key] = v
   }
 
-  const tools = [{ name: "Bash" }]
+  const tools = [{ name: "Fetch" }]
+  /** Only the plugin tool: no built-in group in the output. */
+  const policy = { kind: "allow-list", tools: ["Fetch"] } as const
 
-  test("tools then hooks, the hooks group closes the tree", async () => {
+  function fakeLoader(hooks: () => StartupRowsHooks) {
+    return {
+      hooks,
+      loadedPackages: () => [{ id: "ma-fetch", name: "Fetch" }],
+      toolOwners: () => new Map([["Fetch", { pluginId: "ma-fetch" }]]),
+    }
+  }
+
+  test("plugins then hooks, the hooks group closes the tree", async () => {
     await closeStartupTreeWithToolsAndPluginRows(
-      { hooks: () => fakeHooks([HOOKS_ROW]) },
+      fakeLoader(() => fakeHooks([HOOKS_ROW])),
       tools,
-      null,
+      policy,
       { cwd: "/w" },
     )
-    expect(lines.length).toBe(3)
-    expect(lines[0]).toMatch(/^ {2}│ tools {6}.*Bash/)
-    expect(lines[1]).toBe("  ╰ hooks      1 active")
-    expect(lines[2]).toBe("      └ turn.willStart  timestamp.sh")
+    expect(lines).toEqual([
+      "  │ plugins    1 loaded · 1 tool",
+      "  │   └ Fetch  ⤓ Fetch",
+      "  ╰ hooks      1 active",
+      "      └ turn.willStart  timestamp.sh",
+    ])
   })
 
-  test("no plugin rows keeps tools as the closer", async () => {
-    await closeStartupTreeWithToolsAndPluginRows({ hooks: () => fakeHooks([]) }, tools, null, {
-      cwd: "/w",
-    })
-    expect(lines.length).toBe(1)
-    expect(lines[0]).toMatch(/^ {2}╰ tools {6}.*Bash/)
+  test("no plugin rows keeps plugins as the closer", async () => {
+    await closeStartupTreeWithToolsAndPluginRows(
+      fakeLoader(() => fakeHooks([])),
+      tools,
+      policy,
+      {
+        cwd: "/w",
+      },
+    )
+    expect(lines).toEqual(["  ╰ plugins    1 loaded · 1 tool", "      └ Fetch  ⤓ Fetch"])
   })
 
   test("unknown tone in color mode renders as default, no throw", async () => {
@@ -194,11 +210,16 @@ describe("closeStartupTreeWithToolsAndPluginRows", () => {
         { text: "w", tone: "warn" },
       ],
     }
-    await closeStartupTreeWithToolsAndPluginRows({ hooks: () => fakeHooks([row]) }, tools, null, {
-      cwd: "/w",
-    })
-    expect(lines[1]).toBe("  ╰ x          r · w")
-    expect(raw[1]).toContain(`  r${c.dim(" · ")}${c.yellow("w")}`)
+    await closeStartupTreeWithToolsAndPluginRows(
+      fakeLoader(() => fakeHooks([row])),
+      tools,
+      policy,
+      {
+        cwd: "/w",
+      },
+    )
+    expect(lines[2]).toBe("  ╰ x          r · w")
+    expect(raw[2]).toContain(`  r${c.dim(" · ")}${c.yellow("w")}`)
   })
 
   test("ANSI and newlines in plugin text are stripped in plain mode", async () => {
@@ -208,47 +229,53 @@ describe("closeStartupTreeWithToolsAndPluginRows", () => {
       summary: [{ text: "a\x1b[31mRED\nb" }],
       children: [{ label: "k", value: [{ text: "v\x1b]0;t\x07\r" }] }],
     }
-    await closeStartupTreeWithToolsAndPluginRows({ hooks: () => fakeHooks([row]) }, tools, null, {
-      cwd: "/w",
-    })
-    expect(raw.slice(1)).toEqual(["  ╰ h          aRED b", "      └ k  v "])
-    for (const line of raw.slice(1)) expect(line.includes("\x1b")).toBe(false)
-  })
-
-  test("empty tools: the plugin group still closes the tree", async () => {
     await closeStartupTreeWithToolsAndPluginRows(
-      { hooks: () => fakeHooks([HOOKS_ROW]) },
-      [],
-      null,
+      fakeLoader(() => fakeHooks([row])),
+      tools,
+      policy,
       {
         cwd: "/w",
       },
     )
-    expect(lines).toEqual(["  ╰ hooks      1 active", "      └ turn.willStart  timestamp.sh"])
+    expect(raw.slice(2)).toEqual(["  ╰ h          aRED b", "      └ k  v "])
+    for (const line of raw.slice(2)) expect(line.includes("\x1b")).toBe(false)
   })
 
-  test("a throwing renderer falls back to the old closer, printed once", async () => {
+  test("no tools: the plugin is listed and the hooks group closes the tree", async () => {
+    await closeStartupTreeWithToolsAndPluginRows(
+      fakeLoader(() => fakeHooks([HOOKS_ROW])),
+      [],
+      policy,
+      {
+        cwd: "/w",
+      },
+    )
+    expect(lines).toEqual([
+      "  │ plugins    1 loaded · 0 tools",
+      "  │   └ no tools  Fetch",
+      "  ╰ hooks      1 active",
+      "      └ turn.willStart  timestamp.sh",
+    ])
+  })
+
+  test("a throwing renderer leaves plugins as the closer, printed once", async () => {
     startupPluginRowsSeam.render = () => {
       throw new Error("boom")
     }
     await closeStartupTreeWithToolsAndPluginRows(
-      { hooks: () => fakeHooks([HOOKS_ROW]) },
+      fakeLoader(() => fakeHooks([HOOKS_ROW])),
       tools,
-      null,
+      policy,
       { cwd: "/w" },
     )
-    expect(lines.length).toBe(1)
-    expect(lines[0]).toMatch(/^ {2}╰ tools {6}.*Bash/)
+    expect(lines).toEqual(["  ╰ plugins    1 loaded · 1 tool", "      └ Fetch  ⤓ Fetch"])
   })
 
-  test("a throwing hooks() falls back to the old closer", async () => {
-    const loader = {
-      hooks(): StartupRowsHooks {
-        throw new Error("boom")
-      },
-    }
-    await closeStartupTreeWithToolsAndPluginRows(loader, tools, null, { cwd: "/w" })
-    expect(lines.length).toBe(1)
-    expect(lines[0]).toMatch(/^ {2}╰ tools {6}.*Bash/)
+  test("a throwing hooks() leaves plugins as the closer", async () => {
+    const loader = fakeLoader(() => {
+      throw new Error("boom")
+    })
+    await closeStartupTreeWithToolsAndPluginRows(loader, tools, policy, { cwd: "/w" })
+    expect(lines).toEqual(["  ╰ plugins    1 loaded · 1 tool", "      └ Fetch  ⤓ Fetch"])
   })
 })

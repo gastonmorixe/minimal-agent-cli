@@ -807,17 +807,9 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   // we don't duplicate it here. Modes that exist but aren't active are
   // intentionally not surfaced — discoverable via Shift+Tab.
   //
-  // The tools row is deferred — it will be printed last, as the closer
-  // row (with `╰` gutter), via `closeStartupTreeWithTools` right before
-  // the REPL boots. Deferring avoids the fragile cursor-up rewrite math
-  // that broke on terminal resize when the full tool inventory wrapped
-  // across many continuation lines.
-  //
-  // Plugins that contribute only prompt fragments / live-area slots /
-  // modes still get a quiet acknowledgement row here.
-  if (loadedTools.length === 0 && (hasPromptBlock || loadedModes.length > 0)) {
-    printStartupRow("plugins", c.dim("loaded"))
-  }
+  // The `plugins` row prints last, as the closer of the tree, right before
+  // the REPL boots. It lists the tools of each plugin, and also the plugins
+  // that give only prompt fragments, live-area slots or modes.
   // Plugin setup phase: binary provisioning. Each plugin's optional `setup()`
   // declares the external binaries it needs (hardcoded url/sha256/version); the
   // host installs/updates any that are missing or outdated into the managed
@@ -976,7 +968,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
     // bookkeeping is rehydrated here.
     primeModeFromHistory(modeManager, initialMessages, sidebandOf(loader))
   }
-  // The `tools` row: the advertised tools with their CLI icons (S41).
+  // The `plugins` row: the advertised tools with their CLI icons (S41), by plugin.
   await closeStartupTreeWithToolsAndPluginRows(loader, loadedTools, opts.cliToolFilter, { cwd })
 
   // Flush any diagnostics that fired during the banner draw. The

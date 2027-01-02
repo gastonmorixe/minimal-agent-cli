@@ -6,7 +6,7 @@
  * maps the semantic tones onto the CLI theme and lays the rows out as
  * tree lines that line up with the rows `ui/startup/tree.ts` prints:
  *
- *     │ tools      ± ShowDiff · MemoryTool · WebSearch
+ *     │ plugins    3 loaded · 2 tools
  *     │ hooks      3 active · 1 untrusted
  *     │   ├ turn.willStart   timestamp.sh  before
  *     │   ├ tool.willInvoke  Bash → guard.sh  claude

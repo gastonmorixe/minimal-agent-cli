@@ -3,7 +3,7 @@
  *
  * Draws the rounded `╭ │ │ ╰` tree on stderr at boot: the wordmark
  * header (with cat mascot), one row per startup fact (session, auth,
- * model, …), the wrapping `tools` row, the animated spinner row, and
+ * model, …), the `plugins` row with its tools, the animated spinner row, and
  * the in-place `╰` closer.
  *
  * Stateful by design: the module tracks the last printed logical row so
@@ -21,7 +21,7 @@ import { AGENT_VERSION } from "@minimal-agent/core/host/build-info"
 import { displayWidth, truncateDisplayWidth } from "@minimal-agent/core/plugin-api/utils/term-width"
 import { wrapRows } from "../../terminal-kit/cursor.ts"
 import { catRows, DEFAULT_CAT } from "../chrome/mascot.ts"
-import { formatStartupToolsRow, wrapStartupToolsRows } from "../chrome/startup-tools-row.ts"
+import { renderStartupPluginsRow, type StartupPluginsView } from "../chrome/startup-plugins-row.ts"
 import { BREATHING_DOT } from "../spinner/library/frames.ts"
 import { ANSI_PALETTE_RAINBOW } from "../spinner/library/palettes.ts"
 import { c } from "../style/ansi.ts"
@@ -85,8 +85,7 @@ function fitRowValue(value: string): string {
 /**
  * The last logical startup row, stored as the exact physical line strings
  * that were printed (each already includes the `│` gutter + label column).
- * A row is usually one physical line, but the `tools` row can span several
- * (it wraps instead of truncating). {@link closeStartupTree} rewrites this
+ * {@link closeStartupTree} rewrites this
  * block in place to swap the final line's `│` gutter for the closing `╰`.
  */
 let lastStartupRow: { lines: string[] } | null = null
@@ -147,67 +146,28 @@ export function printStartupRow(label: string, value: string): void {
 }
 
 /**
- * Print the `tools` row, wrapping the tool list across as many physical
- * lines as the terminal width needs instead of truncating it with `…`.
- * Continuation lines repeat the `│` gutter and leave the label column
- * blank so the names line up under the first row's value column.
- *
- * Why this is its own function: the generic {@link printStartupRow}
- * truncates to a single line (fine for `model`, `session`, etc.), but the
- * tools row is the one place users want the full inventory visible. The
- * wrap also keeps {@link closeStartupTree}'s cursor math honest — every
- * emitted line fits within the terminal width, so the "one logical row =
- * one physical line" assumption that used to break on the over-long,
- * emoji-containing tools row holds again.
+ * Print the `plugins` row and its sub-rows. Every line fits the terminal
+ * width. With `last`, the row closes the tree with `╰` directly: no cursor
+ * motion, so a terminal resize cannot misplace the closer. A view with no
+ * plugin and no tool prints nothing, and with `last` it closes the tree on
+ * the row before.
  */
-export function printStartupToolsRow(
-  tools: ReadonlyArray<{ name: string; icon?: string; color?: string }>,
+export function printStartupPluginsRow(
+  view: StartupPluginsView,
+  { last }: { readonly last: boolean },
 ): void {
   if (!SHOW_HEADER) return
-  const cols = stderrCols()
-  const maxWidth = Math.max(1, cols - STARTUP_ROW_OVERHEAD)
-  const valueLines = wrapStartupToolsRows(tools, maxWidth)
-  if (valueLines.length === 0) return
-  const blankLabel = " ".repeat(9)
-  const printed: string[] = []
-  valueLines.forEach((value, i) => {
-    const label = i === 0 ? c.sky("tools".padEnd(9)) : blankLabel
-    const row = `  ${TREE_BODY_GUTTER} ${label}  ${value}`
-    console.error(row)
-    printed.push(row)
-  })
-  lastStartupRow = { lines: printed }
+  const lines = renderStartupPluginsRow(view, { cols: stderrCols(), last })
+  if (lines.length === 0) {
+    if (last) closeStartupTree()
+    return
+  }
+  for (const line of lines) console.error(line)
+  lastStartupRow = null
 }
 
 /** Forget the last printed row (the tree was closed by other lines). */
 export function resetStartupTreeRow(): void {
-  lastStartupRow = null
-}
-
-/**
- * Close the startup tree with the tools list as the final row, using the
- * `╰` closer directly. No cursor-up rewrite, no manual wrapping — the
- * value is printed as a single line and the terminal handles any overflow.
- *
- * Because there is no cursor math, terminal resize between frame draw and
- * close cannot misplace the closer. This replaces the previous pattern of
- * printing a multiline `printStartupToolsRow` + `closeStartupTree()`, where
- * the cursor-up math broke when the terminal width changed.
- *
- * When tools is empty this delegates to {@link closeStartupTree} so the
- * tree still closes on whatever row was printed last.
- */
-export function closeStartupTreeWithTools(
-  tools: ReadonlyArray<{ name: string; icon?: string; color?: string }>,
-): void {
-  if (!SHOW_HEADER) return
-  const value = formatStartupToolsRow(tools)
-  if (value === null) {
-    closeStartupTree()
-    return
-  }
-  const row = `  ${TREE_CLOSE_GUTTER} ${c.sky("tools".padEnd(9))}  ${value}`
-  console.error(row)
   lastStartupRow = null
 }
 
@@ -231,8 +191,7 @@ export function closeStartupTree(): void {
   lastStartupRow = null
   if (lines.length === 0) return
   // The closer swaps the body gutter (`│`) for the rounded corner (`╰`) on
-  // the FINAL physical line of the last logical row. Continuation lines of
-  // a wrapped tools row keep their `│` so the tree stays connected.
+  // the FINAL physical line of the last logical row.
   const closedLines = lines.slice()
   const lastIdx = closedLines.length - 1
   closedLines[lastIdx] = closedLines[lastIdx]!.replace(TREE_BODY_GUTTER, TREE_CLOSE_GUTTER)

@@ -1,5 +1,5 @@
 /**
- * Decorate the loaded tool list for the startup tree `tools` row.
+ * Decorate the loaded tool list for the startup tree `plugins` row.
  *
  * Core tool definitions carry no cosmetic fields (S29, S31). The CLI owns
  * tool presentation in its static map (S41). The transcript header and the
@@ -12,10 +12,7 @@
  * @module plugins-ui/startup-tool-entries
  */
 
-import { applyToolNamePolicy, type ToolNamePolicy } from "@minimal-agent/core/sdk/tool-filter"
-
 import type { StartupToolEntry } from "../ui/chrome/startup-tools-row.ts"
-import { closeStartupTree, closeStartupTreeWithTools } from "../ui/startup/tree.ts"
 import { type ToolPresentation, toolIcon } from "../ui/tool-transcript/format.ts"
 import { TOOL_PRESENTATION } from "./tool-presentation.ts"
 
@@ -36,18 +33,4 @@ export function startupToolEntries(
     const icon = toolIcon(p)
     return p?.color ? { name, icon, color: p.color } : { name, icon }
   })
-}
-
-/**
- * Close the startup tree with the `tools` row. The row lists the tools the
- * model sees (same pure SDK policy helper as AgentCore request assembly),
- * each with its CLI icon. With no tool left, close on the last row.
- */
-export function closeStartupTreeWithLoadedTools(
-  tools: ReadonlyArray<{ readonly name: string }>,
-  policy: ToolNamePolicy,
-): void {
-  const entries = startupToolEntries(applyToolNamePolicy(tools, policy))
-  if (entries.length > 0) closeStartupTreeWithTools(entries)
-  else closeStartupTree()
 }

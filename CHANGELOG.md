@@ -6,7 +6,7 @@ status: living
 scope: cli
 working-dir: "."
 created-at: "2026-08-07T13:45:26-0400"
-updated-at: "2027-01-01T16:17:47-05:00"
+updated-at: "2027-01-02T06:18:59-05:00"
 format: "Keep a Changelog (pragmatic, date-stamped)"
 ---
 
@@ -18,6 +18,10 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 (cutover lands at Program 3B).
 
 ## [Unreleased]
+
+### Changed: startup header
+
+2027-01-02: The startup header shows `plugins` and not `tools`. Each plugin that gives tools has a sub-row with its tools. Core tools are in the group `built-in`, and the tools of a skill are in a group such as `Skills: mail`. A tool with no known owner is in the group `other`. The sub-row `no tools` lists the other loaded plugins.
 
 ### Fixed: Intercom and context overflow
 

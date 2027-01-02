@@ -118,12 +118,14 @@ describe("CLI smoke", () => {
       // a moment later (`ASK ❯ `). See `src/index.ts` mode-row site.
       const stderrPlain = stderr.replace(/\u001b\[[0-9;]*m/g, "")
       expect(stderrPlain).toMatch(/mode\s+ASK/)
-      // The `tools` row shows the CLI icon of each tool (S41). Core tool
-      // definitions carry no icon (S29), so a bare-name row means the banner
-      // skipped the CLI presentation map.
-      const toolsRow = stderrPlain.split("\n").find((l) => /^\s*[│╰] tools\s/.test(l))
-      expect(toolsRow).toBeDefined()
-      const chunks = (toolsRow ?? "").replace(/^\s*[│╰] tools\s+/, "").split(" · ")
+      // The `plugins` row groups the tools by plugin. Each tool has its CLI
+      // icon (S41). Core tool definitions carry no icon (S29), so a bare-name
+      // row means the banner skipped the CLI presentation map.
+      const treeLines = stderrPlain.split("\n")
+      expect(stderrPlain).toMatch(/[│╰] plugins\s+\d+ loaded · \d+ tools/)
+      const builtinRow = treeLines.find((l) => /[├└] built-in\s/.test(l))
+      expect(builtinRow).toBeDefined()
+      const chunks = (builtinRow ?? "").replace(/^.*[├└] built-in\s+/, "").split(" · ")
       const decorated = chunks.filter((ch) => {
         const name = ch.slice(ch.lastIndexOf(" ") + 1)
         const icon = TOOL_PRESENTATION.get(name)?.icon

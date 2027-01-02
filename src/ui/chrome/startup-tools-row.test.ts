@@ -4,36 +4,38 @@ import { displayWidth, stripAnsi } from "@minimal-agent/core/plugin-api/utils/te
 
 import { c } from "../style/ansi.ts"
 
-import { formatStartupToolsRow, wrapStartupToolsRows } from "./startup-tools-row.ts"
+import { type StartupToolEntry, wrapStartupToolsRows } from "./startup-tools-row.ts"
 
-describe("formatStartupToolsRow", () => {
+/** All tools on one line (no width limit), or null for no tools. */
+const oneLine = (tools: StartupToolEntry[]): string | null =>
+  wrapStartupToolsRows(tools, 0)[0] ?? null
+
+describe("tool chunks on one line", () => {
   test("empty input returns null", () => {
-    expect(formatStartupToolsRow([])).toBe(null)
+    expect(oneLine([])).toBe(null)
   })
 
   test("single tool, no icon → bare name", () => {
-    expect(formatStartupToolsRow([{ name: "MemoryTool" }])).toBe("MemoryTool")
+    expect(oneLine([{ name: "MemoryTool" }])).toBe("MemoryTool")
   })
 
   test("single tool, icon + known color → colored icon, plain name", () => {
-    const out = formatStartupToolsRow([{ name: "ShowDiff", icon: "±", color: "lime" }])
+    const out = oneLine([{ name: "ShowDiff", icon: "±", color: "lime" }])
     expect(out).toBe(`${c.lime("±")} ShowDiff`)
   })
 
   test("single tool, icon + no color → faintWhite icon", () => {
-    const out = formatStartupToolsRow([{ name: "Foo", icon: "*" }])
+    const out = oneLine([{ name: "Foo", icon: "*" }])
     expect(out).toBe(`${c.faintWhite("*")} Foo`)
   })
 
   test("single tool, icon + unknown color → faintWhite icon (defensive fallback)", () => {
-    const out = formatStartupToolsRow([
-      { name: "Foo", icon: "*", color: "definitely-not-a-real-color" },
-    ])
+    const out = oneLine([{ name: "Foo", icon: "*", color: "definitely-not-a-real-color" }])
     expect(out).toBe(`${c.faintWhite("*")} Foo`)
   })
 
   test("multiple tools join with dim mid-dot", () => {
-    const out = formatStartupToolsRow([
+    const out = oneLine([
       { name: "ShowDiff", icon: "±", color: "lime" },
       { name: "MemoryTool" },
       { name: "WebSearch" },
@@ -43,7 +45,7 @@ describe("formatStartupToolsRow", () => {
   })
 
   test("color is applied only to the icon, not the name", () => {
-    const out = formatStartupToolsRow([{ name: "ShowDiff", icon: "±", color: "lime" }])
+    const out = oneLine([{ name: "ShowDiff", icon: "±", color: "lime" }])
     // The name appears unwrapped in the output (no SGR foreground close
     // immediately after it). The simplest check: the substring " ShowDiff"
     // exists with no ANSI bytes inside it.
@@ -55,8 +57,8 @@ describe("formatStartupToolsRow", () => {
     // Regression: an earlier draft prepended a space for icon-less items
     // to keep visual alignment, which made every row look one cell wider
     // than its content. The current contract is "no icon → no space".
-    expect(formatStartupToolsRow([{ name: "Foo" }])).toBe("Foo")
-    expect(formatStartupToolsRow([{ name: "Foo" }, { name: "Bar" }])).toBe(`Foo${c.dim(" · ")}Bar`)
+    expect(oneLine([{ name: "Foo" }])).toBe("Foo")
+    expect(oneLine([{ name: "Foo" }, { name: "Bar" }])).toBe(`Foo${c.dim(" · ")}Bar`)
   })
 })
 

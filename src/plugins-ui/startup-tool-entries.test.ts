@@ -1,5 +1,5 @@
 /**
- * The startup tree `tools` row shows the icon of each plugin tool.
+ * The startup tree `plugins` row shows the icon of each plugin tool.
  *
  * Regression: after S29/S31 core tool definitions carry no icon or color.
  * The banner still passed the core tool list straight to the row formatter,
@@ -16,10 +16,9 @@ import { join } from "node:path"
 import { PluginLoader } from "@minimal-agent/core/host-kit/plugin-loader"
 import { stripAnsi } from "@minimal-agent/core/plugin-api/utils/term-width"
 
-import { formatStartupToolsRow } from "../ui/chrome/startup-tools-row.ts"
-import { setStartupTreeVisible } from "../ui/startup/tree.ts"
+import { wrapStartupToolsRows } from "../ui/chrome/startup-tools-row.ts"
 import { DEFAULT_TOOL_ICON } from "../ui/tool-transcript/format.ts"
-import { closeStartupTreeWithLoadedTools, startupToolEntries } from "./startup-tool-entries.ts"
+import { startupToolEntries } from "./startup-tool-entries.ts"
 import { TOOL_PRESENTATION } from "./tool-presentation.ts"
 
 const dirs: string[] = []
@@ -86,9 +85,9 @@ describe("startup tools row presentation (S41)", () => {
       { name: "Fetch", icon: fetch?.icon, color: fetch?.color },
       { name: "Probe", icon: DEFAULT_TOOL_ICON },
     ])
-    expect(stripAnsi(formatStartupToolsRow(entries) ?? "")).toBe(
+    expect(wrapStartupToolsRows(entries, 80).map(stripAnsi)).toEqual([
       `⤓ Fetch · ${DEFAULT_TOOL_ICON} Probe`,
-    )
+    ])
   })
 
   it("takes an explicit presentation map", () => {
@@ -102,38 +101,5 @@ describe("startup tools row presentation (S41)", () => {
   it("never copies headerKey or other fields into a row entry", () => {
     const entries = startupToolEntries([{ name: "Fetch" }])
     expect(Object.keys(entries[0] ?? {}).sort()).toEqual(["color", "icon", "name"])
-  })
-
-  describe("closeStartupTreeWithLoadedTools", () => {
-    const printed: string[] = []
-    const origError = console.error
-    const close = (
-      tools: { name: string }[],
-      policy: Parameters<typeof closeStartupTreeWithLoadedTools>[1],
-    ) => {
-      printed.length = 0
-      console.error = (line: unknown) => printed.push(stripAnsi(String(line)))
-      setStartupTreeVisible(true)
-      try {
-        closeStartupTreeWithLoadedTools(tools, policy)
-      } finally {
-        console.error = origError
-        setStartupTreeVisible(false)
-      }
-      return printed
-    }
-
-    it("prints the closing tools row with icons for the advertised tools", () => {
-      const out = close([{ name: "Fetch" }, { name: "Probe" }], null)
-      expect(out).toEqual([`  ╰ tools      ⤓ Fetch · ${DEFAULT_TOOL_ICON} Probe`])
-    })
-
-    it("applies the tool name policy before it prints", () => {
-      const out = close([{ name: "Fetch" }, { name: "Probe" }], {
-        kind: "allow-list",
-        tools: ["Probe"],
-      })
-      expect(out).toEqual([`  ╰ tools      ${DEFAULT_TOOL_ICON} Probe`])
-    })
   })
 })

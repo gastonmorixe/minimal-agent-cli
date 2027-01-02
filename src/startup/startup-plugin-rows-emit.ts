@@ -6,11 +6,9 @@
  * listener appends one semantic row. On timeout, error, or a malformed
  * result the host prints nothing.
  *
- * Placement (H1 design): plugin rows go AFTER `tools`. Today `tools` is
- * the closer (`╰`). So when plugin rows exist, `tools` prints as a normal
- * `│` row (`printStartupToolsRow`) and the plugin group closes the tree
- * (`last: true`). With no plugin rows the old path runs unchanged
- * (`closeStartupTreeWithLoadedTools`).
+ * Placement (H1 design): the contributed rows go AFTER the `plugins` row.
+ * When they exist, they close the tree (`last: true`). Without them, the
+ * `plugins` row is the closer (`╰`).
  *
  * Budget: the 250 ms race bounds only ASYNC listener work. A listener that
  * blocks synchronously (file reads, parsing, hashing) holds the event loop
@@ -20,25 +18,25 @@
  * Safety: every plugin string (row label, summary text, child label, child
  * value text) is stripped of ESC sequences and C0/DEL/C1 controls (tab and
  * newline become a space), and an unknown tone falls back to `default`.
- * Any error in collect, render, or print falls back to the old closer, and
- * nothing is printed before the lines are fully rendered.
+ * An error in collect or render drops the contributed rows, and nothing is
+ * printed before the lines are fully rendered.
  *
  * @module startup/startup-plugin-rows-emit
  */
 
 import type { StartupRow, StartupRowPart, StartupRowsPayload } from "@minimal-agent/core/plugin-api"
-import { applyToolNamePolicy, type ToolNamePolicy } from "@minimal-agent/core/sdk/tool-filter"
+import type { ToolNamePolicy } from "@minimal-agent/core/sdk/tool-filter"
 
 import {
-  closeStartupTreeWithLoadedTools,
-  startupToolEntries,
-} from "../plugins-ui/startup-tool-entries.ts"
+  type StartupPluginSource,
+  startupPluginsView,
+} from "../plugins-ui/startup-plugin-groups.ts"
 import { renderStartupPluginRows } from "../ui/chrome/startup-plugin-rows.ts"
 import { resolveHelpColor } from "../ui/help/policy.ts"
 import { stripAllTerminalControls } from "../ui/sanitize-scrollback.ts"
 import {
   isStartupTreeVisible,
-  printStartupToolsRow,
+  printStartupPluginsRow,
   resetStartupTreeRow,
 } from "../ui/startup/tree.ts"
 
@@ -174,42 +172,34 @@ function stderrCols(): number {
 export const startupPluginRowsSeam = { render: renderStartupPluginRows }
 
 /**
- * Close the startup tree with `tools`, then any plugin rows from
- * `startup.rows`. With no plugin rows this is exactly
- * `closeStartupTreeWithLoadedTools`. Never throws: any error before the
- * first line is printed falls back to `closeStartupTreeWithLoadedTools`.
+ * Close the startup tree with the `plugins` row, then any contributed rows
+ * from `startup.rows`. Never throws: an error in the contributed rows drops
+ * them, and the `plugins` row closes the tree. `tools` are the available
+ * plugin tools, in advertised order.
  */
 export async function closeStartupTreeWithToolsAndPluginRows(
-  loader: { hooks(): StartupRowsHooks },
+  loader: StartupPluginSource & { hooks(): StartupRowsHooks },
   tools: ReadonlyArray<{ readonly name: string }>,
   policy: ToolNamePolicy,
   { cwd }: { cwd: string },
 ): Promise<void> {
-  let lines: string[]
-  let entries: ReturnType<typeof startupToolEntries>
+  if (!isStartupTreeVisible()) return
+  let lines: string[] = []
   try {
     const cols = stderrCols()
-    const rows = isStartupTreeVisible()
-      ? await collectStartupRows(loader.hooks(), { cwd, cols })
-      : []
+    const rows = await collectStartupRows(loader.hooks(), { cwd, cols })
     const plain = !resolveHelpColor(process.env, process.stderr.isTTY)
-    lines = rows.length === 0 ? [] : startupPluginRowsSeam.render(rows, { cols, plain, last: true })
-    entries = lines.length === 0 ? [] : startupToolEntries(applyToolNamePolicy(tools, policy))
+    if (rows.length > 0) lines = startupPluginRowsSeam.render(rows, { cols, plain, last: true })
   } catch {
     lines = []
-    entries = []
-  }
-  if (lines.length === 0) {
-    closeStartupTreeWithLoadedTools(tools, policy)
-    return
   }
   try {
-    if (entries.length > 0) printStartupToolsRow(entries)
+    printStartupPluginsRow(startupPluginsView(loader, tools, policy), { last: lines.length === 0 })
     for (const line of lines) console.error(line)
   } catch {
-    // Output already started: a fallback would print the tree twice.
+    // The banner is cosmetic: a failure here must not stop the boot.
   } finally {
-    // The plugin group closed the tree: no later closeStartupTree rewrite.
+    // The tree is closed: no later closeStartupTree rewrite.
     resetStartupTreeRow()
   }
 }

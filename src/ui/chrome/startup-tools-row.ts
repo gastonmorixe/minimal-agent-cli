@@ -1,5 +1,5 @@
 /**
- * Format the value column of the startup tree's `tools` row.
+ * Format a tool list for a sub-row of the startup tree's `plugins` row.
  *
  * Background. The startup tree is the small left-rail block printed
  * before the REPL boots:
@@ -8,7 +8,8 @@
  *     │ session  …
  *     │ model    …
  *     │ effort   max
- *     │ tools    ± ShowDiff · MemoryTool · WebSearch
+ *     │ plugins  3 loaded · 1 tool
+ *     │   └ Diff Viewer  ± ShowDiff
  *     ╰ mode     ASK
  *
  * Pre-v2.1 the plugin row read `3 tool(s) · 1 mode(s)` — an aggregate
@@ -25,13 +26,8 @@
  *   when no plugin declares an icon.
  * - Items are joined by a dim mid-dot (`·`) so groups stay legible
  *   regardless of icon presence.
- * - Returns `null` for empty input; the caller decides whether to print
- *   nothing or substitute a different row (e.g. "loaded" for plugins
- *   that contribute only prompt fragments).
- *
- * The full row (label + padding + chrome) is composed by
- * `printStartupRow` in `src/index.ts`; this helper produces only the
- * value text.
+ * The full row (labels + gutters) is composed in `startup-plugins-row.ts`.
+ * This helper produces only the value text.
  *
  * @module startup-tools-row
  */
@@ -90,9 +86,7 @@ interface ToolChunk {
 }
 
 /**
- * Build the styled per-tool chunks (icon + name, or bare name). Shared by
- * the single-line {@link formatStartupToolsRow} and the wrapping
- * {@link wrapStartupToolsRows} so the two never drift.
+ * Build the styled per-tool chunks (icon + name, or bare name).
  */
 function buildToolChunks(tools: ReadonlyArray<StartupToolEntry>): ToolChunk[] {
   return tools.map((t) => {
@@ -106,20 +100,6 @@ function buildToolChunks(tools: ReadonlyArray<StartupToolEntry>): ToolChunk[] {
     // +1 cell of font-presentation slop for the icon (see ToolChunk docs).
     return { text, fitWidth: displayWidth(text) + 1 }
   })
-}
-
-/**
- * Render the value column for the `tools` row of the startup tree as a
- * single line. Kept for callers (and tests) that don't care about width.
- *
- * @returns Display string (with ANSI escapes) or `null` when `tools`
- *          is empty.
- */
-export function formatStartupToolsRow(tools: ReadonlyArray<StartupToolEntry>): string | null {
-  if (tools.length === 0) return null
-  return buildToolChunks(tools)
-    .map((ch) => ch.text)
-    .join(ITEM_SEP)
 }
 
 /**
