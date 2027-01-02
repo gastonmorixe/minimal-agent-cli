@@ -907,7 +907,6 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
   let resumeSid: string | null = null
   let initialMessages: Message[] = []
   let displayMessages: Message[] = []
-  let resumeCompactBoundaries: ResumeState["compactBoundaries"] = []
   let pendingDraft: string | null = null
   let toolStartTimes: Map<string, number> | null = null
   let userTimestamps: (Date | null)[] | null = null
@@ -957,7 +956,6 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
       toolDisplays,
       roundCheckpoint,
     } = resumed)
-    resumeCompactBoundaries = resumed.compactBoundaries
     printStartupRow("resume", resumed.banner)
     // Rehydrate ModeManager's lastAdvertisedModeId from the persisted
     // history so the first consume after resume does NOT re-emit a
@@ -1124,6 +1122,8 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
     systemPromptOverrides: opts.systemPromptOverrides,
   })
   if (pendingDraft !== null) agent.notePendingDraftExtracted()
+  // A "Rewind and stop" before this resume: the next message tells the model.
+  agent.agentCore().addSessionContext(resumed?.pendingRewindNote ?? [])
   // Bind the fork slot before session.willStart, so its plugins can fork.
   liveFork.bind(agent.agentCore())
   void hostLifecycle.sessionStart?.({ sid: getSessionId(), cwd, model: selectedModel })
@@ -1217,7 +1217,8 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
         toolDisplays,
         toolPresentation,
         scrollbackSubmittedAt: userConfig.scrollback?.submittedAt,
-        compactBoundaries: resumeCompactBoundaries,
+        compactBoundaries: resumed?.compactBoundaries,
+        rewindMarkers: resumed?.rewindMarkers,
         // Start cwd. The session meta cwd is not on ResumeState yet.
         cwd,
       })

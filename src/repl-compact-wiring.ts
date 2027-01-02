@@ -24,6 +24,7 @@ import type { EnqueuePrompt, InjectMeta } from "./commands/dispatch-submit.ts"
 import type { ReplAgentLike } from "./repl.ts"
 import { CompactGate } from "./repl-compact-gate.ts"
 import { admitPrompt } from "./repl-prompt-inject.ts"
+import { rewindUxWish } from "./repl-rewind-flag.ts"
 
 /** One item of the live prompt queue. `command` items are slash lines. */
 export interface ReplQueueItem {
@@ -46,6 +47,19 @@ export interface ReplQueueItem {
   source?: PromptSource
   /** True while a rewind holds this typed row. The turn loop skips it. */
   held?: true
+}
+
+/** The slash commands that change the chat: only the user can run them. */
+const REWIND_COMMAND_NAMES: ReadonlySet<string> = new Set(["rewind", "undo", "history-edit"])
+
+/**
+ * Tell if a command name is a line that changes the chat.
+ *
+ * @param name - The command name, with no `/`.
+ * @returns True for `rewind`, `undo` and `history-edit`.
+ */
+export function isRewindCommandName(name: string): boolean {
+  return REWIND_COMMAND_NAMES.has(name)
 }
 
 /**
@@ -113,6 +127,8 @@ export interface CompactWiringDeps {
     submittedAt?: Date,
     enqueue?: EnqueuePrompt,
   ) => Promise<void>
+  /** The environment with the rewind switch. The default is `process.env`. */
+  env?: Record<string, string | undefined>
 }
 
 /** The slash route of a line, or null for a plain prompt. */
@@ -189,6 +205,18 @@ export function createCompactWiring(deps: CompactWiringDeps): CompactWiring {
     })
   }
 
+  /**
+   * RW-165: a line that changes the chat (`rewind`, `undo`, `history-edit`)
+   * runs only for the user. From an inject or a schedule it is refused with
+   * one notice and does not run, whatever its arguments are. Else a recurring
+   * prompt `/undo` changes the chat with no user.
+   */
+  const refuseRewind = (name: string): void => {
+    deps.writeNoticeLines([
+      `refused /${name} from an injected prompt: only the user can rewind the chat`,
+    ])
+  }
+
   const route = (text: string): SlashRoute | null => {
     const parsed = parseCommandLine(text)
     if (!parsed) return null
@@ -246,16 +274,21 @@ export function createCompactWiring(deps: CompactWiringDeps): CompactWiring {
       const kind = route(text)
       if (kind === null) return false
       const name = parseCommandLine(text)?.name ?? ""
-      if (
-        (inject || (source !== undefined && source !== "user")) &&
-        kind === "registry" &&
-        isControl(name)
-      ) {
+      const injected = inject !== undefined || (source !== undefined && source !== "user")
+      if (injected && kind === "registry" && isControl(name)) {
         refuseInject(text, source ?? "inject")
         return true
       }
-      // A slash line in the turn start window waits for the turn to close.
-      if (inject?.schedule || gate.active() || deps.turnOpening?.() === true) {
+      const rewindLine = kind === "registry" && isRewindCommandName(name)
+      if (rewindLine && injected) {
+        refuseRewind(name)
+        return true
+      }
+      // A slash line in the turn start window waits for the turn to close. With
+      // the rewind switch on, a rewind line of the user never waits in the
+      // queue: it must stop the turn, and a compaction must answer it at once.
+      const atOnce = rewindLine && rewindUxWish(deps.env)
+      if (!atOnce && (inject?.schedule || gate.active() || deps.turnOpening?.() === true)) {
         const item = promptQueueItem(
           text,
           commitLines,
@@ -273,8 +306,16 @@ export function createCompactWiring(deps: CompactWiringDeps): CompactWiring {
       return true
     },
     async runQueued(item) {
-      if (item.schedule && isControl(parseCommandLine(item.text)?.name ?? "")) {
+      const name = parseCommandLine(item.text)?.name ?? ""
+      if (item.schedule && isControl(name)) {
         refuseInject(item.text, item.injectSource ?? "inject")
+        return
+      }
+      // A row of the queue file: a schedule or an inject mark is not the user.
+      const injected =
+        item.schedule !== undefined || item.injectSource !== undefined || item.source === "inject"
+      if (injected && isRewindCommandName(name) && route(item.text) === "registry") {
+        refuseRewind(name)
         return
       }
       const at = item.submittedAt ? new Date(item.submittedAt) : undefined

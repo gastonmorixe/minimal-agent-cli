@@ -13,10 +13,13 @@ import {
   isHookContextEntry,
   type TurnWillStartPayload,
 } from "@minimal-agent/core/sdk/lifecycle"
+import type { OverlayCloseOpts, OverlayOpts, PanelKeys } from "./editor/panel-mode.ts"
 import { readPickerView } from "./editor/picker-payload.ts"
+import { readRewindPanel } from "./editor/rewind-panel-payload.ts"
 import { FOOTER_LAYER_OVERLAY, FOOTER_PRIORITY_OVERLAY } from "./editor-controller.ts"
 import { Picker } from "./ui/picker.ts"
-import type { PickerView } from "./ui/picker-view.ts"
+import { type PickerView, sanitizePickerText } from "./ui/picker-view.ts"
+import type { RewindMarkerData, RewindPanelView } from "./ui/rewind-panel-types.ts"
 
 /** Minimal editor surface the hooks touch. */
 export interface EditorHooksEditor {
@@ -32,8 +35,11 @@ export interface EditorHooksEditor {
     source: string,
     spans: Array<{ start: number; end: number; style: string }>,
   ) => void
-  openOverlay?: (owner: string) => void
-  closeOverlay?: (owner: string) => void
+  openOverlay?: (owner: string, opts?: OverlayOpts) => void
+  closeOverlay?: (owner: string, opts?: OverlayCloseOpts) => void
+  overlayTakesEsc?: () => boolean
+  setRewindPanel?: (view: RewindPanelView | null) => void
+  setEscHint?: (text: string) => void
   isOverlayOwner?: (owner: string) => boolean
   setPrompt?: (prompt: string, continuationPrompt?: string) => void
   /** The editor buffer: `displayText` shows a raw text with chip labels. */
@@ -62,6 +68,20 @@ export interface EditorHooksLoader {
   }
 }
 
+/** The host side of the rewind payloads. */
+export interface EditorHooksOptions {
+  /** Gets the marker of each panel view. `null` for a view with none, and at the close. */
+  onRewindMarker?: (data: RewindMarkerData | null) => void
+}
+
+/** The panel fields of `editor.overlay.open`. Nothing for a modal. */
+function readOverlayOpts(payload: object): OverlayOpts | undefined {
+  const { mode, keys } = payload as Record<string, unknown>
+  if (mode !== "panel") return undefined
+  const known: readonly PanelKeys[] = ["panel", "editor", "none"]
+  return { mode, keys: known.find((name) => name === keys) ?? "panel" }
+}
+
 /**
  * Register host listeners that bridge plugin bus channels onto the editor
  * controller. No-op when `loader` is nullish.
@@ -73,10 +93,12 @@ export function registerEditorPluginHooks(
   onPromptOverride:
     | ((prompt: { prompt: string; continuationPrompt?: string } | null) => void)
     | null = null,
+  options: EditorHooksOptions = {},
 ): void {
   if (!loader) return
   let promptOwner: string | null = null
   let overlayOwner: string | null = null
+  let panelOwner: string | null = null
   let picker: { kind: "modal" | "completion"; owner: string } | null = null
   let footer: { source?: string; lines: string[] } | null = null
   const displayText = (text: string) => editor.buffer?.().displayText(text) ?? text
@@ -119,13 +141,16 @@ export function registerEditorPluginHooks(
     "editor.footer.set",
     (payload: unknown) => {
       if (!payload || typeof payload !== "object") return
-      const { lines, source, completion } = payload as Record<string, unknown>
+      const { lines, source, completion, escHint } = payload as Record<string, unknown>
+      if (typeof escHint === "string") editor.setEscHint?.(sanitizePickerText(escHint))
       if (!Array.isArray(lines) || !lines.every((line) => typeof line === "string")) return
       if (source !== undefined && (typeof source !== "string" || !source.trim())) return
       if (picker?.kind === "modal") return
       if (completion !== undefined) {
         if (!source || !lines.length || suppressCompletions) return
-        if (editor.isOverlayOwned?.() ?? overlayOwner !== null) return
+        // A panel with the keys "none" is open, but the menus work as with no overlay.
+        const taken = editor.overlayTakesEsc?.() ?? editor.isOverlayOwned?.()
+        if (taken ?? overlayOwner !== null) return
         const view = readPickerView(completion, "completion", displayText)
         if (!view) return
         picker = { kind: "completion", owner: source }
@@ -226,6 +251,16 @@ export function registerEditorPluginHooks(
       if (!payload || typeof payload !== "object") return
       const { owner } = payload as { owner?: unknown }
       if (typeof owner !== "string" || !owner || !editor.isOverlayOwner?.(owner)) return
+      if ("panel" in payload && payload.panel !== undefined) {
+        const panel = readRewindPanel(payload, displayText)
+        if (!panel) return
+        // The panel is not a picker: the footer and the menus keep their own state.
+        if (picker?.owner === owner) clearPicker()
+        panelOwner = owner
+        options.onRewindMarker?.(panel.marker ?? null)
+        editor.setRewindPanel?.(panel)
+        return
+      }
       const view = readPickerView(payload, "modal", displayText)
       if (!view) return
       dropFooter()
@@ -250,12 +285,14 @@ export function registerEditorPluginHooks(
       if (!payload || typeof payload !== "object") return
       const owner = (payload as { owner?: unknown }).owner
       if (picker?.kind === "modal" && owner === picker.owner) clearPicker()
+      if (typeof owner === "string" && editor.isOverlayOwner?.(owner)) editor.setRewindPanel?.(null)
     },
     { caller: "agent", priority: 5000, label: "agent:editor.picker.clear" },
   )
 
   // Interactive command TUIs (/config, /usage) take MODAL ownership of the
-  // input line. Payload `{owner}` is the opening plugin's id.
+  // input line. Payload `{owner}` is the opening plugin's id. The rewind list
+  // adds `{mode: "panel", keys}`: a panel above the prompt, with a saved draft.
   loader.hooks().on(
     "editor.overlay.open",
     (payload: unknown) => {
@@ -267,7 +304,10 @@ export function registerEditorPluginHooks(
         if (picker?.kind === "completion" || picker?.owner !== owner) clearPicker()
       }
       overlayOwner = owner
-      editor.openOverlay?.(owner)
+      const opts = readOverlayOpts(payload)
+      // A menu that opened in the keys "none" must not stay when the panel takes keys.
+      if (opts && opts.keys !== "none" && picker?.kind === "completion") clearPicker()
+      editor.openOverlay?.(owner, opts)
     },
     { caller: "agent", priority: 5000, label: "agent:editor.overlay.open" },
   )
@@ -279,7 +319,12 @@ export function registerEditorPluginHooks(
       if (typeof owner !== "string" || owner.length === 0) return
       if (picker?.kind === "modal" && picker.owner === owner) clearPicker()
       if (overlayOwner === owner) overlayOwner = null
-      editor.closeOverlay?.(owner)
+      if (panelOwner === owner) {
+        panelOwner = null
+        options.onRewindMarker?.(null)
+      }
+      const keep = (payload as { draft?: unknown }).draft === "keep"
+      editor.closeOverlay?.(owner, { draft: keep ? "keep" : "restore" })
     },
     { caller: "agent", priority: 5000, label: "agent:editor.overlay.close" },
   )

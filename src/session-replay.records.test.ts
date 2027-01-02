@@ -2,7 +2,12 @@ import { describe, expect, it } from "bun:test"
 
 import { parseLines, type SessionRecord } from "@minimal-agent/core/host-kit/session-store"
 
-import { toolDisplaysFromRecords, userTimestampsFromRecords } from "./session-replay.ts"
+import {
+  replayToScrollback,
+  rewindMarkersFromRecords,
+  toolDisplaysFromRecords,
+  userTimestampsFromRecords,
+} from "./session-replay.ts"
 
 /**
  * Records as a session file written before spec S29 holds them: an old
@@ -410,5 +415,86 @@ describe("userTimestampsFromRecords", () => {
     const out = userTimestampsFromRecords(records)
     expect(out).toHaveLength(1)
     expect(out[0]).toEqual(new Date("2026-05-22T17:00:01.000Z"))
+  })
+})
+
+describe("rewind markers in the replay", () => {
+  const ts = new Date(2027, 0, 1, 11, 20, 7).toISOString()
+  const removed = {
+    prompts: 4,
+    replies: 4,
+    toolCalls: 61,
+    firstTs: ts,
+    lastTs: ts,
+    firstNumber: 6,
+    lastNumber: 9,
+  }
+  const user = (text: string): SessionRecord => ({ kind: "user", ts, content: text, id: text })
+  const reply = (text: string): SessionRecord => ({
+    kind: "assistant",
+    ts,
+    content: [{ type: "text", text }],
+    stopReason: "end_turn",
+  })
+  const edit = {
+    kind: "history_edit",
+    ts,
+    targetUserId: "x",
+    backupSid: "s-backup-01",
+    droppedRecordCount: 8,
+  } as const
+
+  async function replay(records: SessionRecord[], withMarkers = true): Promise<string> {
+    let out = ""
+    await replayToScrollback(
+      records.flatMap((r) =>
+        r.kind === "user" || r.kind === "assistant"
+          ? [{ role: r.kind, content: r.content } as never]
+          : [],
+      ),
+      { write: (s) => (out += s) },
+      withMarkers ? { rewindMarkers: rewindMarkersFromRecords(records) } : {},
+    )
+    return stripAnsi(out)
+  }
+
+  it("prints one row for a rewind and one for an undo, at their place", async () => {
+    const out = await replay([
+      user("one"),
+      reply("first"),
+      { ...edit, mode: "send", removed },
+      user("two"),
+      reply("second"),
+      { kind: "history_restore", ts, restoredFrom: "s-backup-01", savedAs: "s-backup-02", removed },
+    ])
+    expect(out).toBe(
+      "❯ one\n\nfirst\n\n↶ Rewound to prompt 6 · 11:20\n\n❯ two\n\nsecond\n\n↶ Undo · 11:20\n\n",
+    )
+  })
+
+  it("prints the way back for a record with no `removed` field", async () => {
+    const out = await replay([user("one"), edit])
+    const text = out.replace(/\n {2}/, " · ")
+    expect(text).toContain("↶ Rewound · 11:20 · minimal-agent --resume s-backup-01")
+  })
+
+  it("keeps a marker when a rollback removed the messages before it", async () => {
+    const out = await replay([user("one"), { ...edit, removed }], true)
+    expect(out.match(/↶/g)).toHaveLength(1)
+    let late = ""
+    await replayToScrollback(
+      [],
+      { write: (s) => (late += s) },
+      {
+        rewindMarkers: [{ afterMessageIndex: 9, record: { ...edit, removed } }],
+      },
+    )
+    expect(stripAnsi(late)).toBe("↶ Rewound to prompt 6 · 11:20\n\n")
+  })
+
+  it("changes nothing for a session with no rewind", async () => {
+    const records = [user("one"), reply("first"), user("two")]
+    expect(rewindMarkersFromRecords(records)).toEqual([])
+    expect(await replay(records)).toBe(await replay(records, false))
   })
 })

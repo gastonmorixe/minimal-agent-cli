@@ -34,7 +34,8 @@ export function sanitizePickerText(text: string): string {
     .trim()
 }
 
-function clip(text: string, cells: number): string {
+/** Cut plain text to `cells` at a grapheme, with `…` at the cut. */
+export function clip(text: string, cells: number): string {
   if (cells < 1) return ""
   if (width(text) <= cells) return text
   let prefix = ""

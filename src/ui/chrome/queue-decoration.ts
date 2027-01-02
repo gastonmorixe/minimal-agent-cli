@@ -85,6 +85,12 @@ export const QUEUE_HEADER_GLYPH = "⧗"
 export const QUEUE_ITEM_SEPARATOR = "▸"
 
 /**
+ * The first character of a band line that is a warning. U+26A0 WARNING SIGN,
+ * with no variation selector: the warning glyph of product strings.
+ */
+export const QUEUE_BAND_WARN_GLYPH = "\u26A0"
+
+/**
  * Background fill for the selected row in navigation mode. A dark violet
  * `rgb(55, 45, 85)` so the row reads as a contiguous highlighted bar that
  * belongs to the same violet family as the header, without washing out
@@ -331,6 +337,13 @@ function buildNavBlock(
  * sees, for example a paste ref to its chip label. It runs before the
  * whitespace collapse and the width cut, and must give plain text. The
  * queue keeps the raw text.
+ *
+ * `opts.band` (optional) is one status line about the full queue: the text of
+ * a hold (`2 typed prompts held until your next prompt`) or of a stale
+ * session. It is the first line of the block, before the header, in both
+ * render paths. A text that is wider than `cols` takes more than one line.
+ * With no `band`, or an empty one, the block is the same as before, byte for
+ * byte.
  */
 export function buildQueueDecorationLines(
   queue: readonly QueueEntry[],
@@ -338,10 +351,43 @@ export function buildQueueDecorationLines(
     selectedIndex?: number | null
     cols?: number
     display?: (text: string) => string
+    band?: string | null
   } = {},
 ): string[] {
   if (queue.length === 0) return []
   const selectedIndex = opts.selectedIndex ?? null
-  if (selectedIndex === null) return buildPlainBlock(queue, opts.cols, opts.display)
-  return buildNavBlock(queue, selectedIndex, opts.cols, opts.display)
+  const block =
+    selectedIndex === null
+      ? buildPlainBlock(queue, opts.cols, opts.display)
+      : buildNavBlock(queue, selectedIndex, opts.cols, opts.display)
+  const band = buildBandLines(opts.band, opts.cols)
+  return band.length === 0 ? block : [...band, ...block]
+}
+
+/**
+ * The status line of the full queue, or [] for no text. A text that starts
+ * with the warning glyph is a warning (yellow). Each other text is violet, as
+ * the header. The text is one line when it fits in `cols`. A longer text goes
+ * to the next line at a word end, because no word of it can go away (the hold
+ * text must always say `held until your next prompt`).
+ */
+function buildBandLines(band: string | null | undefined, cols?: number): string[] {
+  const text = (band ?? "").replace(/\s+/g, " ").trim()
+  if (!text) return []
+  const paint = text.startsWith(QUEUE_BAND_WARN_GLYPH) ? c.yellow : violet
+  if (!cols || displayWidth(text) <= cols) return [paint(text)]
+  const rows: string[] = []
+  let row = ""
+  for (const word of text.split(" ")) {
+    // A word that is wider than the row is the one thing that is cut.
+    const piece = truncateDisplayWidth(word, cols, "…")
+    if (row && displayWidth(`${row} ${piece}`) > cols) {
+      rows.push(row)
+      row = piece
+    } else {
+      row = row ? `${row} ${piece}` : piece
+    }
+  }
+  if (row) rows.push(row)
+  return rows.map((line) => paint(line))
 }

@@ -26,10 +26,18 @@ import {
 } from "./bus/abort-quit-fsm.ts"
 import { isExitCommand } from "./commands/exit.ts"
 import { BufferStyleLayers } from "./editor/buffer-style-layers.ts"
+import { fitWindow, scrollIndicator } from "./editor/editor-window.ts"
 import { FooterLayers } from "./editor/footer-layers.ts"
 import { EditorKeyDispatcher, type KeyDispatchHost } from "./editor/key-dispatch.ts"
 import { LiveBatch, statusBand, statusRowsEqual } from "./editor/live-batch.ts"
 import { editorLayout } from "./editor/live-layout.ts"
+import {
+  fillBuffer,
+  type KeyFacts,
+  type OverlayCloseOpts,
+  type OverlayOpts,
+  PanelMode,
+} from "./editor/panel-mode.ts"
 import { exitOnSignal } from "./editor/signal-exit.ts"
 import {
   BUFFER_STYLE_SOURCE_DEFAULT,
@@ -63,8 +71,9 @@ import { type InputCaptureStack, inputCaptureStack } from "./input/input-capture
 import { asyncImageHook, interceptorHook, PasteHookRegistry } from "./paste/paste-hooks.ts"
 import { formatArmedFooter } from "./ui/chrome/armed-footer.ts"
 import { computeCursorVisualPos, EditorRenderer } from "./ui/editor/renderer.ts"
+import { liveAreaRowBudget } from "./ui/live-area-fit.ts"
 import type { PickerView } from "./ui/picker-view.ts"
-import { c } from "./ui/style/ansi.ts"
+import type { RewindPanelView } from "./ui/rewind-panel-types.ts"
 
 // Public surface lives in `src/editor/types.ts` and is re-exported here
 // so external consumers (commands, tests, plugins) keep their existing
@@ -278,6 +287,7 @@ export class EditorController extends EventEmitter {
   private inputSeq = 0
   private readonly inputDebounceMs: number
   private onDataBound = (chunk: string | Buffer): void => {
+    this.panel.keyPressed()
     this.dispatcher.onData(chunk)
   }
 
@@ -309,6 +319,7 @@ export class EditorController extends EventEmitter {
       (row) => this.renderer.layoutSpans(this.buf, row),
     )
     this.pasteHooks = opts.pasteHooks ?? new PasteHookRegistry()
+    this.panel = new PanelMode(this.buf, (on) => this.setCompletionSuppressed(on), opts.spanSource)
     if (opts.spanSource) this.buf.setSpanSource(opts.spanSource)
     this.dispatcher = new EditorKeyDispatcher(this.makeDispatchHost(), {
       bareEscapeMs: opts.bareEscapeMs ?? 20,
@@ -335,15 +346,17 @@ export class EditorController extends EventEmitter {
       feedFsm: (input) => this.feedFsm(input),
       now: () => this.nowFn(),
       forceQuitEscapeHatch: () => this.applyEffects([{ kind: "quit", reason: "escape-hatch" }]),
-      dispatchKeyHook: (key) => this.dispatchKeyHook(key),
+      dispatchKeyHook: (key, extra) => this.dispatchKeyHook(key, extra),
       tryQueueNav: (key) => this.tryQueueNav(key),
       isOverlayOwned: () => this.overlayOwner !== null,
+      panelKeys: () => this.panel.keys,
+      escapePending: () => this.panel.escPending(),
       cycleForward: () => this.cycleForward?.(),
       cycleBackward: () => this.cycleBackward?.(),
       modeInterrupt: () => this.modeInterrupt?.(),
       // Check again: an editor.key listener can open an overlay in dispatch.
       modeClear: () => {
-        if (this.overlayOwner === null) this.modeClear?.()
+        if (!this.overlayTakesEsc()) this.modeClear?.()
       },
       clipboardPasteText: () => {
         if (!this.clipboardPaste) return null
@@ -378,13 +391,16 @@ export class EditorController extends EventEmitter {
    * to call from the keystroke pump on every eligible key.
    *
    * @param key - Canonical key name ("ArrowUp", "ArrowDown", "Ctrl+R", …).
+   * @param extra - The pasted text of the key "Paste".
    * @internal
    */
-  private dispatchKeyHook(key: string): boolean {
+  private dispatchKeyHook(key: string, extra?: Pick<EditorKeyPayload, "text">): boolean {
     if (key === "Enter") {
       const pending = this.resizeDebounceTimer !== null
-      const modal = this.isOverlayOwned()
-      if (this.footerLayers.blocksEnter(this.output, modal, pending)) return true
+      const modal = this.overlayTakesEsc()
+      if (this.footerLayers.blocksEnter(this.output, this.overlayHidesPrompt(), pending))
+        return true
+      if (this.panel.blocksEnter(this.output, pending)) return true
       // The slash menu turns Enter into a plugin event. Confirm only here, before that event.
       // Picker paints are async. Ignore stale rows unless the user navigated this exact draft.
       const text = this.buf.toString()
@@ -419,6 +435,8 @@ export class EditorController extends EventEmitter {
         rowsInLogicalLine,
         totalLines: this.buf.lines.length,
       },
+      ...this.panel.keyFacts(this.output),
+      ...(extra?.text !== undefined && { text: extra.text }),
       result: {},
     }
     try {
@@ -970,14 +988,20 @@ export class EditorController extends EventEmitter {
     this.compositor.beginStreamHold?.()
     this.compositor.notifyResize?.()
     if (this.resizeDebounceMs <= 0) {
-      this.repaint()
+      this.repaintResized()
       return
     }
     if (this.resizeDebounceTimer) clearTimeout(this.resizeDebounceTimer)
     this.resizeDebounceTimer = setTimeout(() => {
       this.resizeDebounceTimer = null
-      if (this.started) this.repaint()
+      if (this.started) this.repaintResized()
     }, this.resizeDebounceMs)
+  }
+
+  /** Draw for the new size. Then the owner of an open panel can size its view again. */
+  private repaintResized(): void {
+    this.repaint()
+    if (this.panel.keys !== null) this.dispatchKeyHook("Resize")
   }
 
   /** The status rows. One row for a spinner status; more for the tool tree. */
@@ -1020,15 +1044,19 @@ export class EditorController extends EventEmitter {
    * This is the capability the host's ask-user modal already had (priority
    * key capture + prompt suppression), now exposed to plugin command TUIs
    * over the bus. See `src/plugins/hooks/channels.ts` `editor.overlay.*`.
+   *
+   * The text above is the modal. An overlay can also be a PANEL above the
+   * prompt: {@link panel} holds its key mode and the saved draft.
    */
   private overlayOwner: string | null = null
+  private readonly panel: PanelMode
 
-  /** True while a modal overlay owns the input line. */
+  /** True while an overlay (a modal or a panel) is open. */
   isOverlayOwned(): boolean {
     return this.overlayOwner !== null
   }
 
-  /** True only when `owner` holds the current modal overlay. */
+  /** True only when `owner` holds the current overlay. */
   isOverlayOwner(owner: string): boolean {
     return this.overlayOwner === owner
   }
@@ -1040,30 +1068,81 @@ export class EditorController extends EventEmitter {
    * (last-open-wins, matching the single-active-overlay invariant). Clears
    * the prompt buffer so a half-typed `/cmd` fragment doesn't resurface when
    * the overlay later closes.
+   *
+   * With `mode: "panel"` the prompt stays on the screen and the draft is
+   * saved. A second open by the same owner changes only the `keys`.
    */
-  openOverlay(owner: string): void {
-    if (this.overlayOwner === owner) return
-    this.changeOverlay(owner)
+  openOverlay(owner: string, opts?: OverlayOpts): void {
+    this.changeOverlay(owner, opts)
   }
 
   /**
    * Release modal ownership held by `owner`. Owner-checked + idempotent: a
    * close from a non-owner (or when nothing is owned) is ignored, so a stale
    * handler can't tear down a different overlay. Restores the prompt row +
-   * cursor on the next repaint.
+   * cursor on the next repaint. The draft that a panel saved comes back with
+   * its cursor, but `draft: "keep"` leaves the buffer of a panel as it is.
    */
-  closeOverlay(owner: string): void {
+  closeOverlay(owner: string, opts?: OverlayCloseOpts): void {
     if (this.overlayOwner === null || this.overlayOwner !== owner) return
-    this.changeOverlay(null)
+    this.changeOverlay(null, opts)
   }
 
-  private changeOverlay(owner: string | null): void {
+  private changeOverlay(owner: string | null, opts?: OverlayOpts & OverlayCloseOpts): void {
+    const change = this.panel.change(owner !== null, this.overlayOwner === owner, opts)
+    if (change === "same") return
     this.overlayOwner = owner
     this.footerLayers.setPicker(null, true)
-    this.buf.clear()
-    this.clearAllBufferStyleLayers()
-    this.viewportTop = 0
+    if (change === "buffer") {
+      this.clearAllBufferStyleLayers()
+      this.viewportTop = 0
+    }
     if (this.started) this.repaint()
+  }
+
+  /** True when the text keys go to the overlay: a modal, or a panel with the keys `panel`. */
+  overlayTakesKeys(): boolean {
+    return this.panel.takesKeys
+  }
+
+  /** True when `Esc` and `Enter` go to the overlay: each one, but not the keys `none`. */
+  overlayTakesEsc(): boolean {
+    return this.panel.takesEsc
+  }
+
+  /** True when the prompt rows are hidden: a modal only. */
+  overlayHidesPrompt(): boolean {
+    return this.panel.hidesPrompt
+  }
+
+  /** Set the rows of the open panel. `null` removes them. Nothing without a panel. */
+  setRewindPanel(view: RewindPanelView | null): void {
+    if (this.panel.setView(view) && this.started) this.liveBatch.request()
+  }
+
+  /** Wire the host facts of the `editor.key` payload. */
+  setKeyFacts(read: () => KeyFacts): void {
+    this.panel.setKeyFacts(read)
+  }
+
+  /** Keep the text that {@link onEscPending} gives. An empty text turns the hint off. */
+  setEscHint(text: string): void {
+    this.panel.setEscHint(text)
+  }
+
+  /** `listener` gets the hint text when the double-Esc timer starts. */
+  onEscPending(listener: (text: string) => void): void {
+    this.panel.onEscPending(listener)
+  }
+
+  /**
+   * Put a text that the host gives back (a stopped prompt) before the saved
+   * draft. False when no panel with the keys `panel` or `editor` is open.
+   */
+  prependToSavedDraft(text: string): boolean {
+    if (!this.panel.prependToSavedDraft(text)) return false
+    if (this.started) this.repaint()
+    return true
   }
 
   /**
@@ -1089,16 +1168,9 @@ export class EditorController extends EventEmitter {
    * paste handling works elsewhere in this controller.
    */
   setBuffer(text: string): void {
-    this.buf.clear()
+    fillBuffer(this.buf, text)
     // Replacing the buffer invalidates absolute style offsets; drop them.
     this.clearAllBufferStyleLayers()
-    if (text.length > 0) {
-      const lines = text.split("\n")
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i].length > 0) this.buf.insert(lines[i])
-        if (i < lines.length - 1) this.buf.newline()
-      }
-    }
     if (this.started) this.repaint()
   }
 
@@ -1290,17 +1362,17 @@ export class EditorController extends EventEmitter {
    * @internal Exposed for unit-test stability assertions.
    */
   composeFooter(): string[] {
-    return this.footerLayers.compose(this.output, this.isOverlayOwned()).lines
+    return this.footerLayers.compose(this.output, this.overlayHidesPrompt()).lines
   }
 
   // ----------------------------- internals -----------------------------
 
   private submit(): void {
-    // While a modal overlay owns the input line, Enter belongs to the
+    // While an overlay takes Enter (not a panel with the keys "none"), Enter belongs to the
     // overlay, not the prompt. Block submit so a stray Enter can never flush
     // the typed `/cmd` line (or anything else) to scrollback as a user turn.
     // The overlay's `editor.key` handler is what acts on Enter.
-    if (this.overlayOwner !== null) return
+    if (this.overlayTakesEsc()) return
     const text = this.buf.toString()
     // Render the FULL buffer (not the viewport window) so multiline
     // submissions are preserved verbatim in scrollback. The HOST decides
@@ -1385,7 +1457,7 @@ export class EditorController extends EventEmitter {
     const statusReserved = this.statusRowReserved
     const footer = this.footerLayers.compose(
       this.output,
-      this.isOverlayOwned(),
+      this.overlayHidesPrompt(),
       this.suppressCompletions,
     )
     // Live-area invariant (compositor drawLiveSeq / MA-481485): every painted
@@ -1410,13 +1482,17 @@ export class EditorController extends EventEmitter {
     const footerRows = composedFooter.length + Number(composedFooter.length > 0)
     const statusRows = statusReserved ? Math.max(1, this.statusLines?.length ?? 0) + 1 : 0
     const cap = this.maxLiveHeight() - decorationClamped.length - statusRows
-    const editorBudget = Math.max(1, cap - footerRows)
+    const panel = this.panel.frame(this.output)
+    const rows = panel ? panel.terminalRows : footer.rows
+    const free = Math.max(1, cap - footerRows)
+    const editorBudget = panel
+      ? this.panel.editorBudget(free, liveAreaRowBudget(rows), panel.rows.length, footerRows)
+      : free
+    const status = statusReserved ? statusBand(this.statusLines ?? [""], clampLiveLine) : []
 
     // The modal owns the screen. Only spare rows can show tools or decorations.
-    if (this.overlayOwner !== null) {
-      const head = statusReserved ? statusBand(this.statusLines ?? [""], clampLiveLine) : []
-      head.push(...decorationClamped)
-      if (statusReserved) head.push("")
+    if (this.overlayHidesPrompt()) {
+      const head = [...status, ...decorationClamped, ...(statusReserved ? [""] : [])]
       const spare = Math.max(0, footer.budget - composedFooter.length)
       const ownedLines = [...head.slice(0, spare), ...composedFooter]
       if (ownedLines.length !== this.compositor.liveHeight) {
@@ -1426,89 +1502,29 @@ export class EditorController extends EventEmitter {
       return
     }
 
-    // Run the viewport/window calculation for a given physical-row content
-    // budget. Does not mutate any state; returns the computed values.
-    const computeWindow = (budget: number, startVTop: number) => {
-      let vTop = startVTop
-      if (this.buf.row < vTop) vTop = this.buf.row
-      const totalLogical = this.buf.lines.length
-      // Tentatively grow the window to include the cursor row, then trim
-      // from the top until it fits in the physical budget.
-      let windowEnd = Math.max(this.buf.row + 1, vTop + 1)
-      if (windowEnd > totalLogical) windowEnd = totalLogical
-      let physicalRows = this.measureWindowPhysicalRows(vTop, windowEnd, cols)
-      while (physicalRows > budget && vTop < this.buf.row) {
-        vTop += 1
-        physicalRows = this.measureWindowPhysicalRows(vTop, windowEnd, cols)
-      }
-      // Try to extend the window downward to fill remaining budget.
-      while (windowEnd < totalLogical) {
-        const next = this.measureWindowPhysicalRows(vTop, windowEnd + 1, cols)
-        if (next > budget) break
-        windowEnd += 1
-      }
-      // Try to extend upward too if there's room.
-      while (vTop > 0) {
-        const next = this.measureWindowPhysicalRows(vTop - 1, windowEnd, cols)
-        if (next > budget) break
-        vTop -= 1
-      }
-      return { vTop, windowEnd }
-    }
-
+    // A panel that has the keys shows the saved draft. The live buffer is empty then.
+    const dim = this.panel.dimDraft()
+    const buf = dim?.buf ?? this.buf
     // An indicator needs its own row. Never replace the active input with it.
-    const full = computeWindow(editorBudget, this.viewportTop)
+    const full = fitWindow(this.renderer, buf, cols, editorBudget, this.viewportTop)
     const { vTop, windowEnd } =
-      full.vTop > 0 && editorBudget >= 2 ? computeWindow(editorBudget - 1, this.viewportTop) : full
+      full.vTop > 0 && editorBudget >= 2
+        ? fitWindow(this.renderer, buf, cols, editorBudget - 1, this.viewportTop)
+        : full
     this.viewportTop = vTop
     const editorWindow = Math.max(1, windowEnd - vTop)
 
-    const { lines, cursor } = this.renderer.render(this.buf, {
+    const { lines, cursor } = this.renderer.render(buf, {
       firstRow: vTop,
       rowCount: editorWindow,
       columns: cols,
-      styles: this.bufferStyleLayers.peekComposed(),
+      styles: dim?.styles ?? this.bufferStyleLayers.peekComposed(),
     })
 
-    // Build the scroll indicator when content is hidden above the viewport.
-    //
-    // The indicator carries the active mode's prompt prefix (e.g. `❯ ` in
-    // default mode, `ASK ❯ ` in ASK) BEFORE the dashes+label. This is the
-    // only place the user can read off the mode while the buffer is
-    // scrolled: visible content rows below the indicator render with the
-    // continuation prompt (two spaces) and carry no mode info.
-    //
-    // The prompt comes pre-styled (its own SGR open/close). The indicator
-    // suffix uses the shared dim wrapper. `cols` is read fresh from
-    // `this.output.columns` on every repaint, so SIGWINCH → `notifyResize()`
-    // → `repaint()` recomputes the dash run to fit the new width.
-    let indicatorLine: string | null = null
-    if (vTop > 0 && editorBudget >= 2) {
-      const w = cols ?? 0
-      const n = vTop
-      const label = `^ ${n} more line${n === 1 ? "" : "s"}`
-      const prompt = this.renderer.getPrompt()
-      const promptW = this.renderer.getPromptDisplayWidth()
-      const labelW = label.length // pure ASCII; bytes == display cells
-      // Three forms, picked by available width (preferring mode visibility):
-      //   1. `<prompt><dashes> <label>` when room for ≥1 dash + spacing.
-      //      Fixed cells = promptW + 1 (dash) + 1 (space) + labelW = promptW + labelW + 2.
-      //      Pad 1 trailing cell so the row never wraps at exact width.
-      //   2. `<prompt><label>` when prompt + label fit but no dash room.
-      //      The prompt's trailing space already separates it from the `^`.
-      //   3. ` <label>` bare fallback when even the prompt doesn't fit.
-      //      Same shape as the pre-mode-aware indicator - graceful degrade.
-      if (w >= promptW + labelW + 3) {
-        const dashes = w - promptW - labelW - 2
-        indicatorLine = `${prompt}${c.dim(`${"\u2500".repeat(dashes)} ${label}`)}`
-      } else if (w >= promptW + labelW) {
-        indicatorLine = `${prompt}${c.dim(label)}`
-      } else {
-        indicatorLine = c.dim(` ${label}`)
-      }
-    }
+    // Content is hidden above the viewport: show how much, with the mode prompt.
+    const indicatorLine =
+      vTop > 0 && editorBudget >= 2 ? scrollIndicator(this.renderer, vTop, cols) : null
 
-    const status = statusReserved ? statusBand(this.statusLines ?? [""], clampLiveLine) : []
     const frame = editorLayout({
       head: [...status, ...decorationClamped],
       statusGap: statusReserved,
@@ -1518,27 +1534,15 @@ export class EditorController extends EventEmitter {
       footer: composedFooter,
       defaultFooter: this.footerLayers.isDefault,
       pinnedFooter: footer.pinned,
-      rows: footer.rows,
+      rows,
       columns: cols,
-      hasInputBeforeCursor: this.buf.col > 0,
+      hasInputBeforeCursor: buf.col > 0,
+      panel: panel?.rows,
+      panelCursor: panel?.cursorCol,
     })
     if (frame.lines.length !== this.compositor.liveHeight) {
       this.compositor.setLiveHeight(frame.lines.length)
     }
     this.compositor.setLiveArea(frame.lines, frame.cursor)
-  }
-
-  private measureWindowPhysicalRows(
-    firstRow: number,
-    endRow: number,
-    cols: number | undefined,
-  ): number {
-    if (endRow <= firstRow) return 1
-    const { lines } = this.renderer.render(this.buf, {
-      firstRow,
-      rowCount: endRow - firstRow,
-      columns: cols,
-    })
-    return Math.max(1, lines.length)
   }
 }

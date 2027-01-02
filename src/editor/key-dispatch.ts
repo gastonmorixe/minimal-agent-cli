@@ -30,6 +30,22 @@ import {
 import { stripEscapeSequences } from "../input/strip-escapes.ts"
 import type { PasteHookRegistry, PasteSource } from "../paste/paste-hooks.ts"
 import { AsyncPasteRunner } from "./async-paste-runner.ts"
+import {
+  altEnterHook,
+  escapeLength,
+  headIsCsiCtrlC,
+  headIsCsiEsc,
+  insertLiteral,
+  LatePastes,
+  normalizeNav,
+  panelByte,
+  panelEscape,
+  panelMode,
+  queueNav,
+  takesEsc,
+  takesKeys,
+} from "./key-routes.ts"
+import type { PanelKeys } from "./panel-mode.ts"
 import { PasteAssembler } from "./paste-assembler.ts"
 import { BRACKETED_PASTE_START } from "./types.ts"
 
@@ -58,12 +74,22 @@ export interface KeyDispatchHost {
    * quitting, and emit `quit`/`cancel` with reason `"escape-hatch"`.
    */
   forceQuitEscapeHatch(): void
-  /** Broadcast `editor.key`; true = a listener halted default handling. */
-  dispatchKeyHook(key: string): boolean
+  /**
+   * Broadcast `editor.key`; true = a listener halted default handling.
+   * `extra.text` comes only with the key `Paste`.
+   */
+  dispatchKeyHook(key: string, extra?: { text?: string }): boolean
   /** Offer a key to the submit-queue nav handler; true = claimed. */
   tryQueueNav(key: string): boolean
   /** True while a modal overlay owns the input line. */
   isOverlayOwned(): boolean
+  /**
+   * The key mode of the open panel. Absent or null: no panel, so each key has
+   * its route for a modal or for no overlay. See `key-routes.ts`.
+   */
+  panelKeys?(): PanelKeys | null
+  /** The double-Escape timer started: the host can show its hint. */
+  escapePending?(): void
   /** Invoke the Shift+Tab mode-cycle handler when wired (else no-op). */
   cycleForward(): void
   /** Invoke the Ctrl+Shift+Tab mode-cycle handler when wired (else no-op). */
@@ -195,6 +221,8 @@ export class EditorKeyDispatcher {
   private startHold = ""
   /** True when the current key dismissed the armed quit modal. */
   private keyDismissedArmed = false
+  /** Async paste results that wait for a panel to close. */
+  private readonly latePastes = new LatePastes()
 
   constructor(
     private readonly host: KeyDispatchHost,
@@ -203,8 +231,8 @@ export class EditorKeyDispatcher {
     this.asyncPaste = new AsyncPasteRunner({
       isStarted: () => host.isStarted(),
       insertAndRepaint: (text) => {
-        this.insertLiteral(text)
-        host.repaint()
+        this.latePastes.add(text)
+        this.insertLatePastes()
       },
     })
     this.assembler = new PasteAssembler({
@@ -260,6 +288,16 @@ export class EditorKeyDispatcher {
 
   /** Append a stdin chunk and consume as much of `pending` as possible. */
   onData(chunk: string | Buffer): void {
+    this.insertLatePastes()
+    this.readChunk(chunk)
+    this.insertLatePastes()
+  }
+
+  private insertLatePastes(): void {
+    if (this.latePastes.insertInto(this.host)) this.host.repaint()
+  }
+
+  private readChunk(chunk: string | Buffer): void {
     let input = typeof chunk === "string" ? chunk : chunk.toString("utf8")
     if (this.startHold) {
       const s = this.startHold + input
@@ -304,6 +342,7 @@ export class EditorKeyDispatcher {
   dispose(): void {
     this.modalCancelUntil = null
     this.asyncPaste.bumpEpoch() // drop an async paste still in flight
+    this.latePastes.clear()
     this.cancelBareEscapeTimer()
     if (this.doubleEscapeTimer !== null) this.clearT(this.doubleEscapeTimer)
     this.doubleEscapeTimer = null
@@ -393,6 +432,7 @@ export class EditorKeyDispatcher {
     this.bareEscapeTimer = null
     if (this.pending === "\x1b") this.pending = ""
     this.confirmEscape()
+    this.insertLatePastes()
   }
 
   // A modal can restore an unsent draft on Escape. A fast Enter meant for
@@ -402,16 +442,16 @@ export class EditorKeyDispatcher {
   private consumeModalEnter(enter: boolean): boolean {
     const until = this.modalCancelUntil
     this.modalCancelUntil = null
-    return enter && until !== null && this.host.now() < until && !this.host.isOverlayOwned()
+    return enter && until !== null && this.host.now() < until && !takesEsc(this.host)
   }
 
   private confirmEscape(): void {
     this.modalCancelUntil = null
-    if (this.host.isOverlayOwned()) {
+    if (takesEsc(this.host)) {
       if (this.doubleEscapeTimer !== null) this.clearT(this.doubleEscapeTimer)
       this.doubleEscapeTimer = null
       this.dispatchSingleEscape()
-      if (!this.host.isOverlayOwned()) {
+      if (!takesEsc(this.host)) {
         this.modalCancelUntil = this.host.now() + this.doubleEscapeMs
       }
       return
@@ -433,6 +473,7 @@ export class EditorKeyDispatcher {
       this.dispatchSingleEscape()
     }, this.doubleEscapeMs)
     ;(this.doubleEscapeTimer as { unref?: () => void }).unref?.()
+    this.host.escapePending?.()
   }
 
   private dispatchSingleEscape(): void {
@@ -461,13 +502,15 @@ export class EditorKeyDispatcher {
     // user. See #abort-quit-ux-spec and the InputCaptureStack
     // module docstring.
     if (this.host.captureStack.dispatch("Escape")) return
-    if (this.host.dispatchKeyHook("Escape") || this.host.isOverlayOwned()) return
+    // Read the panel before the hook: an Escape that closes it must not abort.
+    const panel = panelMode(this.host) !== null && takesEsc(this.host)
+    if (this.host.dispatchKeyHook("Escape") || panel || takesEsc(this.host)) return
     // Submit-queue nav: Esc closes the dequeue overlay (queue left
     // intact) and must NOT abort the turn. Only claims when the overlay
     // is open; otherwise falls through to the abort-quit FSM below so a
     // plain Esc still aborts an in-flight turn (which itself dequeues
     // everything back to the prompt — see runReplLiveArea's abort path).
-    if (this.host.tryQueueNav("Escape")) {
+    if (queueNav(this.host, "Escape")) {
       return
     }
     // Esc breaks the escape-hatch run too - otherwise (Ctrl+C, Esc,
@@ -523,13 +566,13 @@ export class EditorKeyDispatcher {
       // reset below would zero the timestamp BEFORE parseModifiedKeySequence
       // gets a chance to observe - breaking rapid-double-Ctrl+C across
       // mixed encodings (e.g. \x03 then \x1b[99;5u within 500ms).
-      const isCtrlC_csi = this.pendingHeadIsCsiCtrlC()
+      const isCtrlC_csi = headIsCsiCtrlC(this.pending)
       const isCtrlC = isCtrlC_bare || isCtrlC_csi
       // Same lookahead for CSI-encoded ESC (kitty `\x1b[27u` or xterm
       // `\x1b[27;1;27~`). Treated as bare Esc for the armed-dismiss
       // gate below: Esc dismisses via the FSM esc transition, not via
       // the "printable" path.
-      const isCsiEsc = this.pendingHeadIsCsiEsc()
+      const isCsiEsc = headIsCsiEsc(this.pending)
       this.keyDismissedArmed = false
       if (host.fsmKind() === "armed" && !isCtrlC && !isBareEsc && !isCsiEsc) {
         host.feedFsm({ kind: "printable", at: host.now() })
@@ -561,8 +604,9 @@ export class EditorKeyDispatcher {
         }
         // In a modal, prefer cancellation over Alt+Enter. A second ESC
         // can also start a complete CSI key in the same read.
-        if (host.isOverlayOwned() && /^[\x1b][\x1b\r\n]/.test(this.pending)) {
-          this.pending = this.pending.slice(1)
+        const escape = escapeLength(host, this.pending)
+        if (escape > 0) {
+          this.pending = this.pending.slice(escape)
           this.confirmEscape()
           continue
         }
@@ -593,6 +637,12 @@ export class EditorKeyDispatcher {
         continue
       }
 
+      if (panelMode(host) === "panel" && char !== "\x03") {
+        this.pending = panelByte(host, char, this.pending)
+        dirty = true
+        continue
+      }
+
       // Modal-owned routing: while a command overlay owns the input line,
       // printable characters and Backspace must NOT mutate the (hidden)
       // prompt buffer. Dispatch them through the `editor.key` hook so the
@@ -600,7 +650,7 @@ export class EditorKeyDispatcher {
       // single-char `key`; Backspace as `"Backspace"`. Enter / Escape / Tab
       // / arrows are intentionally left to fall through to their existing
       // handlers below, which already route through `dispatchKeyHook`.
-      if (host.isOverlayOwned()) {
+      if (takesKeys(host)) {
         if (char === "\x7f" || char === "\x08") {
           host.dispatchKeyHook("Backspace")
           continue
@@ -631,7 +681,7 @@ export class EditorKeyDispatcher {
         // (dequeue → input) when the overlay is open. Claims before any
         // CRLF coalescing / submit so a bare Enter inside the overlay
         // never falls through to `submit()`.
-        if (!host.isOverlayOwned() && host.tryQueueNav("Enter")) {
+        if (!takesKeys(host) && queueNav(this.host, "Enter")) {
           // Eat a coalesced CR/LF partner if present so it doesn't
           // re-enter the loop as a second keystroke.
           const other = char === "\r" ? "\n" : "\r"
@@ -785,7 +835,7 @@ export class EditorKeyDispatcher {
         // and we fall through to the normal greedy-insert path. Checked
         // per printable RUN (not per char), so normal typing pays at
         // most one cheap handler call per burst.
-        if (host.tryQueueNav(char)) {
+        if (queueNav(this.host, char)) {
           dirty = true
           continue
         }
@@ -801,14 +851,7 @@ export class EditorKeyDispatcher {
           run += ch
           this.pending = this.pending.slice(ch.length)
         }
-        if (run.includes("/") || run.includes("$")) {
-          for (const ch of run) {
-            buf.insert(ch)
-            if (ch === "/" || ch === "$") host.dispatchKeyHook(ch)
-          }
-        } else {
-          buf.insert(run)
-        }
+        this.insertTyped(run)
         dirty = true
         continue
       }
@@ -822,54 +865,10 @@ export class EditorKeyDispatcher {
     if (dirty) host.repaint()
   }
 
-  /**
-   * Lookahead: is `this.pending` currently headed by a complete CSI sequence
-   * that parses to Ctrl+C (kitty CSI-u `\x1b[99;5u` or xterm modifyOtherKeys
-   * `\x1b[27;5;99~`)?
-   *
-   * Used by `consumePending` to decide whether to reset the escape-hatch
-   * BEFORE the CSI sequence is parsed. Without this, mixed-encoding
-   * rapid-double-Ctrl+C (`\x03` → `\x1b[99;5u` within 500ms) would lose its
-   * timestamp and the escape-hatch backstop would silently fail. See
-   * `src/abort-quit-keystroke.test.ts` "armed state transitions" for the
-   * cross-encoding regression guard.
-   *
-   * Returns false on incomplete sequences (the next read will retry).
-   */
-  private pendingHeadIsCsiCtrlC(): boolean {
-    if (!this.pending.startsWith("\x1b[")) return false
-    const end = findCsiEnd(this.pending)
-    if (end === null) return false
-    const seq = this.pending.slice(0, end + 1)
-    const key = parseCsiUKey(seq) ?? parseXtermOtherKey(seq)
-    if (!key) return false
-    // Code 99 = 'c'; modifier bit 2 = ctrl per kitty/xterm.
-    return key.code === 99 && hasModifier(key.modifiers, 2)
-  }
-
-  /**
-   * Lookahead: is `this.pending` currently headed by a complete CSI sequence
-   * that parses to plain ESC (kitty `\x1b[27u` or xterm `\x1b[27;1;27~`)?
-   *
-   * Used by `consumePending`'s armed-dismiss gate to treat CSI-encoded ESC
-   * the same as a bare `\x1b` byte (route via FSM `esc`, not via FSM
-   * `printable`). Without this, kitty ESC while armed would dismiss as a
-   * printable key - semantically incorrect even though end-state happens
-   * to match.
-   */
-  private pendingHeadIsCsiEsc(): boolean {
-    if (!this.pending.startsWith("\x1b[")) return false
-    const end = findCsiEnd(this.pending)
-    if (end === null) return false
-    const seq = this.pending.slice(0, end + 1)
-    const key = parseCsiUKey(seq) ?? parseXtermOtherKey(seq)
-    if (!key) return false
-    return key.code === 27 && key.modifiers <= 1
-  }
-
   private consumeEscape(): "wait" | "ignore" | "changed" | "submit" {
     const { host } = this
     const buf = host.buf
+    if (takesEsc(host) && panelMode(this.host) !== null) this.pending = normalizeNav(this.pending)
     const input = this.pending
     if (input.length === 1) return "wait"
     if (input[1] !== "[") this.modalCancelUntil = null
@@ -879,6 +878,10 @@ export class EditorKeyDispatcher {
       if (end === null) return "wait"
       const seq = input.slice(0, end + 1)
       this.pending = input.slice(end + 1)
+      if (panelEscape(host, seq)) {
+        this.modalCancelUntil = null
+        return "changed"
+      }
       const modKey = this.parseModifiedKeySequence(seq)
       if (modKey) return modKey
       this.modalCancelUntil = null
@@ -894,7 +897,7 @@ export class EditorKeyDispatcher {
         return "ignore"
       }
       // A modal hides the draft. Its empty buffer must not trigger dequeue.
-      if (host.isOverlayOwned() && /^\x1b\[(?:1;1(?::1)?)?[AB]$/.test(seq)) {
+      if (takesKeys(host) && /^\x1b\[(?:1;1(?::1)?)?[AB]$/.test(seq)) {
         host.dispatchKeyHook(seq.endsWith("A") ? "ArrowUp" : "ArrowDown")
         return "changed"
       }
@@ -914,14 +917,14 @@ export class EditorKeyDispatcher {
           // overlay / single-item dequeue / move selection up). It only
           // claims when a turn has a queue and the cursor is at the top
           // of an empty prompt; otherwise it passes through.
-          if (host.tryQueueNav("ArrowUp")) return "changed"
+          if (queueNav(this.host, "ArrowUp")) return "changed"
           // Plugins (notably `history`) can intercept ↑. The hook may
           // halt + replace the buffer; otherwise we fall through to the
           // wrap-aware in-buffer cursor-up.
           if (host.dispatchKeyHook("ArrowUp")) return "changed"
           return host.moveUpVisual() ? "changed" : "ignore"
         case "\x1b[B":
-          if (host.tryQueueNav("ArrowDown")) return "changed"
+          if (queueNav(this.host, "ArrowDown")) return "changed"
           if (host.dispatchKeyHook("ArrowDown")) return "changed"
           return host.moveDownVisual() ? "changed" : "ignore"
         case "\x1b[1;3D":
@@ -955,6 +958,7 @@ export class EditorKeyDispatcher {
 
     const seq = input.slice(0, 2)
     this.pending = input.slice(2)
+    if (panelEscape(host, seq)) return "changed"
     switch (seq) {
       case "\x1b\r":
       case "\x1b\n":
@@ -962,7 +966,7 @@ export class EditorKeyDispatcher {
         // bare-Enter path where a listener can claim the key before submit.
         // With no overlay open no listener halts, so the newline below runs
         // and the existing behavior is byte-identical.
-        if (host.dispatchKeyHook("Alt+Enter")) return "changed"
+        if (altEnterHook(host)) return "changed"
         buf.newline()
         return "changed"
       case "\x1bb":
@@ -1003,7 +1007,7 @@ export class EditorKeyDispatcher {
     if (this.consumeModalEnter((code === 10 || code === 13) && !shift && !alt && !ctrl)) {
       return "ignore"
     }
-    if (host.isOverlayOwned()) {
+    if (takesKeys(host)) {
       if (modifiers === 1 && (code === 57352 || code === 57353)) {
         host.dispatchKeyHook(code === 57352 ? "ArrowUp" : "ArrowDown")
         return "changed"
@@ -1018,7 +1022,7 @@ export class EditorKeyDispatcher {
       // text is safe even in the (rare) multi-codepoint case.
       else if (text !== null) navKey = text
       else if (isTypableKeyCode(code)) navKey = String.fromCodePoint(code)
-      if (navKey !== null && host.tryQueueNav(navKey)) {
+      if (navKey !== null && queueNav(this.host, navKey)) {
         // Esc consumed → "ignore" (no buffer churn); everything else may
         // have replaced the buffer, so report "changed" for a repaint.
         return navKey === "Escape" ? "ignore" : "changed"
@@ -1071,7 +1075,7 @@ export class EditorKeyDispatcher {
         // overlay is open, to insert an item's body instead of a newline.
         // Shift+Enter is NOT hook-dispatched: it is always a newline.
         // When no listener claims it, the newline below runs unchanged.
-        if (alt && !shift && host.dispatchKeyHook("Alt+Enter")) {
+        if (alt && !shift && altEnterHook(host)) {
           return "changed"
         }
         buf.newline()
@@ -1189,8 +1193,8 @@ export class EditorKeyDispatcher {
     const { host } = this
     const wasBlank = host.buf.isBlank()
     if (del()) return true
-    if (!wasBlank || host.isOverlayOwned() || this.keyDismissedArmed) return false
-    if (host.tryQueueNav(key) || host.dispatchKeyHook(key)) return true
+    if (!wasBlank || takesKeys(host) || this.keyDismissedArmed) return false
+    if (queueNav(this.host, key) || host.dispatchKeyHook(key)) return true
     host.modeClear()
     return false
   }
@@ -1199,15 +1203,16 @@ export class EditorKeyDispatcher {
    * Insert text typed as a CSI-u key. Mirrors the byte path: while a modal
    * overlay owns the input line, each char goes to the `editor.key` hook and
    * the hidden buffer stays as is. Else the text is inserted, and each `/` or
-   * `$` is dispatched after its insert so the slash menu can open.
+   * `$` is dispatched after its insert so the slash menu can open. The staged
+   * editor of a panel has no menus, so its text never goes to the hook.
    */
   private insertTyped(text: string): "changed" {
     const { host } = this
-    if (host.isOverlayOwned()) {
+    if (takesKeys(host)) {
       for (const ch of text) host.dispatchKeyHook(ch)
       return "changed"
     }
-    if (!text.includes("/") && !text.includes("$")) {
+    if (panelMode(this.host) === "editor" || !/[/$]/.test(text)) {
       host.buf.insert(text)
       return "changed"
     }
@@ -1284,13 +1289,15 @@ export class EditorKeyDispatcher {
    * Run the paste chain on one whole paste. An `insert` replaces the text. A
    * `defer` (J2) runs on the async runner only when the text is blank (the
    * Ghostty image-only paste) and `allowDefer` is set; the blank text still
-   * goes in. With no outcome, the text goes in as sanitized literal text.
+   * goes in. With no outcome, the text goes in as sanitized literal text. A
+   * panel that takes the keys gets the plain text, and no hook runs.
    */
   private insertPasted(text: string, source: PasteSource, allowDefer = true): boolean {
+    if (panelMode(this.host) === "panel") return this.insertLiteral(text)
     const hooks = this.host.pasteHooks()
     const out = hooks.run(hooks.event(text, source))
     if (out?.kind === "insert") return this.insertLiteral(out.text)
-    if (out?.kind === "defer" && allowDefer && !/\S/.test(text)) this.asyncPaste.run(out.run)
+    if (out?.kind === "defer" && allowDefer && !/\S/.test(text)) this.runAsyncPaste(out.run)
     return this.insertLiteral(text)
   }
 
@@ -1309,45 +1316,17 @@ export class EditorKeyDispatcher {
     if (first?.kind === "insert") return this.insertLiteral(first.text)
     const text = this.host.clipboardPasteText()
     if (text != null && text.length > 0) return this.insertPasted(text, "clipboard", false)
-    if (first?.kind === "defer") this.asyncPaste.run(first.run)
+    if (first?.kind === "defer") this.runAsyncPaste(first.run)
     return false
   }
 
-  /**
-   * Insert text as typed literal text: printables and TAB, with CR, LF, CRLF
-   * and LFCR as one newline each. Control bytes (ESC, C0) are dropped.
-   */
+  private runAsyncPaste(run: () => Promise<string | null>): void {
+    if (!this.asyncPaste.busy) this.latePastes.start(panelMode(this.host))
+    this.asyncPaste.run(run)
+  }
+
   private insertLiteral(text: string): boolean {
-    const buf = this.host.buf
-    let changed = false
-    let run = ""
-    const flush = () => {
-      if (!run) return
-      buf.insert(run)
-      run = ""
-      changed = true
-    }
-    for (let i = 0; i < text.length; ) {
-      const cp = text.codePointAt(i)
-      if (cp === undefined) break
-      const ch = String.fromCodePoint(cp)
-      i += ch.length
-      if (ch === "\r" || ch === "\n") {
-        flush()
-        if (i < text.length) {
-          const next = text[i]
-          if ((ch === "\r" && next === "\n") || (ch === "\n" && next === "\r")) {
-            i += 1
-          }
-        }
-        buf.newline()
-        changed = true
-        continue
-      }
-      if (ch === "\t" || isPrintableChar(ch)) run += ch
-    }
-    flush()
-    return changed
+    return insertLiteral(this.host, text)
   }
 }
 

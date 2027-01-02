@@ -16,8 +16,40 @@ import type { Message } from "@minimal-agent/core/sdk/messages"
 import type { AbortBus, AbortReason } from "./bus/abort-bus.ts"
 import { formatRestoredMessages } from "./editor/queue-restore.ts"
 import type { ReplQueueItem } from "./repl-compact-wiring.ts"
+import { isTypedItem } from "./repl-rewind-hold.ts"
+import {
+  editorDraft,
+  type HistorySettled,
+  REWIND_ABORT,
+  REWIND_STOP_LIMIT_MS,
+  type StoppedBack,
+} from "./repl-rewind-stop.ts"
 import { CONTEXT_STILL_FULL_TEXT } from "./startup/core-text.ts"
 import { c, formatAbortedEcho } from "./ui/style/ansi.ts"
+
+/** A `history-edit` line that changes the chat: a rewind or an undo. */
+const GUARDED_LINE = /^(commit|undo)(?:\s|$)/
+
+/** The word that asks for a stop of the running turn before the act. */
+const STOP_TURN_WORD = /(?:^|\s)stop-turn(?:\s|$)/
+
+/**
+ * What the guard needs to stop a running turn before a rewind or an undo.
+ * With no deps the guard stops no turn, as before.
+ */
+export interface HistoryEditGuardDeps {
+  /** Send {@link REWIND_ABORT} on the abort bus. False when no turn took it. */
+  requestAbort(): boolean
+  /** True from the dequeue of a prompt to the next head of the turn loop. */
+  turnOwnsHistory(): boolean
+  /** The turn loop resolves it after `turnOwnsHistory = false`. */
+  settled: HistorySettled
+  /**
+   * Gets what goes back to the user when the act of a stopped turn ends. The
+   * guard calls it before it wakes the loop. See `putStoppedBack`.
+   */
+  stoppedBack?(back: StoppedBack): void
+}
 
 /**
  * Keep a history cut and a live turn mutually exclusive. The provider calls
@@ -26,6 +58,17 @@ import { c, formatAbortedEcho } from "./ui/style/ansi.ts"
 export class HistoryEditGuard {
   private committing = false
   private prepared: { core: AgentCore; messages: Message[] } | null = null
+  /** The prompt of the turn that stopped for the act of now. */
+  private kept: { text: string | null; inFile: boolean } | null = null
+  /** True when the act of now changed the chat. */
+  private done = false
+
+  /**
+   * Make the guard.
+   *
+   * @param deps - The turn stop. Omit it for a guard that stops no turn.
+   */
+  constructor(private readonly deps?: HistoryEditGuardDeps) {}
 
   /** Block dequeue until the edit queues its replacement or reports failure. */
   active(): boolean {
@@ -35,16 +78,69 @@ export class HistoryEditGuard {
   /** Only the matching dispatch may release the guard. */
   async dispatch(text: string, run: () => Promise<void>, wake: () => void): Promise<void> {
     const command = parseCommandLine(text)
-    if (command?.name !== "history-edit" || !/^commit(?:\s|$)/.test(command.argv)) return run()
+    if (command?.name !== "history-edit" || !GUARDED_LINE.test(command.argv)) return run()
     if (this.committing) return
+    // The guard is set before the stop, so the loop takes no queued prompt after it.
     this.committing = true
+    this.done = false
     try {
+      if (this.deps && STOP_TURN_WORD.test(command.argv)) await this.stopTurn(this.deps)
       await run()
     } finally {
       this.prepared = null
       this.committing = false
+      try {
+        this.release()
+      } catch {
+        // A paint fault in the report must not keep the loop asleep.
+      }
       wake()
     }
+  }
+
+  /**
+   * Stop the running turn and wait until the turn loop no longer owns the
+   * history. The close of the turn record is too early for that. After the
+   * limit the command still runs: the host check refuses it, and nothing is
+   * removed. A refused abort means that the turn is ending, so the wait is the
+   * same.
+   */
+  private async stopTurn(deps: HistoryEditGuardDeps): Promise<void> {
+    if (!deps.turnOwnsHistory()) return
+    const settled = deps.settled.wait(REWIND_STOP_LIMIT_MS)
+    deps.requestAbort()
+    await settled
+  }
+
+  /**
+   * The abort path of a turn with `rewindStop` calls it in place of the move
+   * to the editor. The guard keeps the text of the stopped prompt until the
+   * act ends. A turn that ends after its act ended (the limit came first)
+   * gives its text back at once, as for a failed act.
+   *
+   * @param item - The stopped queue row.
+   * @param inFile - True when `agent.run` started, so the prompt is in the session file.
+   */
+  stopped(item: ReplQueueItem, inFile: boolean): void {
+    const text = isTypedItem(item) && item.text.trim().length > 0 ? item.text : null
+    if (this.committing) this.kept = { text, inFile }
+    else this.deps?.stoppedBack?.({ text, failed: true })
+  }
+
+  /** The rewind host calls it after the write: the act of now changed the chat. */
+  actDone(): void {
+    if (this.committing) this.done = true
+  }
+
+  /** Report the stopped prompt at the end of the act. The text never goes to a later act. */
+  private release(): void {
+    const { kept, done } = this
+    this.kept = null
+    this.done = false
+    if (!kept) return
+    // The text goes back when the act failed, or when the prompt is in no file.
+    const back = !done || !kept.inFile
+    this.deps?.stoppedBack?.({ text: back ? kept.text : null, failed: !done })
   }
 
   /** Check at the last host boundary before the provider changes the file. */
@@ -61,6 +157,7 @@ export class HistoryEditGuard {
     if (!this.prepared) return false
     this.prepared.core.replaceMessages(this.prepared.messages)
     this.prepared = null
+    this.done = true
     return true
   }
 }
@@ -73,6 +170,8 @@ export interface TurnRecord {
   aborted: boolean
   /** True when that abort was the programmatic Alt+M mode interrupt, not a user stop. */
   modeInterrupt: boolean
+  /** True when that abort was the stop for a rewind or an undo ({@link REWIND_ABORT}). */
+  rewindStop: boolean
 }
 
 /** What the records need: the global abort bus and the editor turn signals. */
@@ -115,11 +214,13 @@ export function createTurnRecords(deps: TurnRecordDeps): TurnRecords {
         ctrl: deps.abortBus.beginTurn(),
         aborted: false,
         modeInterrupt: false,
+        rewindStop: false,
       }
       const onAbort = (reason: AbortReason): void => {
         if (open !== turn) return
         turn.aborted = true
         turn.modeInterrupt = reason.kind === "programmatic" && reason.tag === "mode-interrupt"
+        turn.rewindStop = reason.kind === "programmatic" && reason.tag === REWIND_ABORT.tag
       }
       deps.abortBus.once("abort", onAbort)
       detach = () => deps.abortBus.off("abort", onAbort)
@@ -138,30 +239,10 @@ export function createTurnRecords(deps: TurnRecordDeps): TurnRecords {
   }
 }
 
-/**
- * True for user input. Only the accepted history edit has host-rendered
- * lines on an expansion. Other command expansions must stay out of the draft.
- * Items with no source keep the original queue restore behavior.
- */
-function isTyped(item: ReplQueueItem): boolean {
-  if (item.kind === "command" || item.ownTurn === true || item.injectSource !== undefined) {
-    return false
-  }
-  if (item.source === "expand") return item.commitLines.length > 0
-  return item.source === undefined || item.source === "user" || item.source === "command"
-}
-
-/** The unsent draft of the editor, or "". A fake editor with no real buffer gives "". */
-function draftOf(editor: { buffer?: () => unknown }): string {
-  const buffer = editor.buffer?.() as { toString?: () => string } | undefined
-  if (!buffer || buffer.toString === Object.prototype.toString) return ""
-  return buffer.toString?.() ?? ""
-}
-
 /** Restore only the failed submission. Other queued prompts still have their own turns. */
 export function restoreFailedPrompt(editor: AbortDeps["editor"], item: ReplQueueItem): void {
-  if (!isTyped(item) || !item.text) return
-  editor.setBuffer?.([item.text, draftOf(editor)].filter(Boolean).join("\n"))
+  if (!isTypedItem(item) || !item.text) return
+  editor.setBuffer?.([item.text, editorDraft(editor)].filter(Boolean).join("\n"))
 }
 
 /** What an abort needs: the queue, the editor, and what the echo of the aborted text needs. */
@@ -176,6 +257,12 @@ export interface AbortDeps {
   modeManager: { active(): { label?: string; id?: string } | null } | null
 }
 
+/** The options of {@link abortTurn}. */
+export interface AbortTurnOptions {
+  /** True for the stop before a rewind or an undo: nothing moves to the editor. */
+  keepQueue?: boolean
+}
+
 /**
  * Finish an aborted turn for the user. Print the echo of `item.text`, drop the
  * orphan user turn (`rollback`, only when `agent.run` started), then put the
@@ -185,29 +272,41 @@ export interface AbortDeps {
  * A command item, an inject and an `ownTurn` item stay in the queue, in order,
  * and run next. A zero-text item (Alt+M) is dropped from the editor text.
  *
+ * With `keepQueue` (the stop for a rewind or an undo) nothing moves: no typed
+ * row and no stopped prompt goes to the editor, and the queue does not change.
+ * The echo and the rollback stay. The caller then gives the item to
+ * {@link HistoryEditGuard.stopped}, which keeps its text until the act ends.
+ *
  * @param deps - The queue, the editor, the compositor and the mode manager.
  * @param item - The aborted item.
  * @param rollback - Drops the orphan user turn. Omit it before `agent.run`.
+ * @param opts - The options. Pass `keepQueue` for a turn whose record has `rewindStop`.
  */
-export function abortTurn(deps: AbortDeps, item: ReplQueueItem, rollback?: () => void): void {
+export function abortTurn(
+  deps: AbortDeps,
+  item: ReplQueueItem,
+  rollback?: () => void,
+  opts?: AbortTurnOptions,
+): void {
   const mode = deps.modeManager?.active()
   const activeModeLabel = mode?.label ?? mode?.id ?? null
   const echo = formatAbortedEcho(deps.displayText(item.text), { activeModeLabel })
   deps.compositor.writeStream(`${echo}\n`)
   rollback?.()
-  restoreTyped(deps, isTyped(item) ? [item.text] : [])
+  if (opts?.keepQueue === true) return
+  restoreTyped(deps, isTypedItem(item) ? [item.text] : [])
 }
 
 /** Put `first`, the typed prompts that wait in the queue, and the draft into the editor. */
 function restoreTyped(deps: AbortDeps, first: string[]): void {
   const { queue } = deps
-  const typed = queue.filter(isTyped)
+  const typed = queue.filter(isTypedItem)
   if (typed.length > 0) {
-    queue.splice(0, queue.length, ...queue.filter((q) => !isTyped(q)))
+    queue.splice(0, queue.length, ...queue.filter((q) => !isTypedItem(q)))
   }
   deps.persistQueue()
   const texts = [...first, ...typed.map((q) => q.text)]
-  const buffer = [formatRestoredMessages(texts), draftOf(deps.editor)]
+  const buffer = [formatRestoredMessages(texts), editorDraft(deps.editor)]
   deps.editor.setBuffer?.(buffer.filter((t) => t.length > 0).join("\n"))
 }
 
@@ -241,7 +340,7 @@ export class RecoveryGuard {
     if (item.source !== "recovery" || this.progress) return true
     const restoredRetry =
       original.source === "recovery" && original.injectSource === undefined && !original.schedule
-    if (!isTyped(original) && !restoredRetry) return false
+    if (!isTypedItem(original) && !restoredRetry) return false
     restoreTyped(deps, [original.retryDraft ?? original.text])
     deps.compositor.writeStream(`  ${c.boldYellow("!")} ${c.yellow(CONTEXT_STILL_FULL_TEXT)}\n`)
     return false

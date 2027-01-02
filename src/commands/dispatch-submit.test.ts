@@ -15,6 +15,8 @@ interface Enqueued {
   commitLines: string[]
   submittedAt: Date | undefined
   source: PromptSource | undefined
+  /** Only when the caller gave a queue position. */
+  at?: number
 }
 
 function harness(result: CommandResult | null) {
@@ -28,8 +30,14 @@ function harness(result: CommandResult | null) {
     },
     writeNoticeLines: (lines) => notices.push(lines),
     liveCols: () => 80,
-    enqueuePrompt: (text, commitLines, submittedAt, source) =>
-      enqueued.push({ text, commitLines, submittedAt, source }),
+    enqueuePrompt: (text, commitLines, submittedAt, source, _inject, at) =>
+      enqueued.push({
+        text,
+        commitLines,
+        submittedAt,
+        source,
+        ...(at === undefined ? {} : { at }),
+      }),
     displayText: (text) => text,
     resolvePrompt: () => ({ prompt: "> ", continuationPrompt: "  " }),
     flushCommandLine: () => {},
@@ -77,10 +85,30 @@ describe("dispatchCommandAndApply source tags", () => {
         text: prompt,
         commitLines: ["> first", "  second"],
         submittedAt: undefined,
-        source: "expand",
+        source: "user",
+        at: 0,
       },
     ])
     expect(h.emitted).toEqual([{ event: "history.edit.expanded", payload: { prompt, token: 17 } }])
+  })
+
+  it.each(["commit 17 stop-turn", "commit  17 stop stop-turn"])(
+    "finds the token in '%s'",
+    async (argv) => {
+      const h = harness({ kind: "expand", prompt: "EDITED" })
+      await dispatchCommandAndApply(h.deps, `/history-edit ${argv}`, [])
+      expect(h.emitted).toEqual([
+        { event: "history.edit.expanded", payload: { prompt: "EDITED", token: 17 } },
+      ])
+    },
+  )
+
+  it("a stop or an undo (result 'none') queues nothing", async () => {
+    const h = harness({ kind: "none" })
+    await dispatchCommandAndApply(h.deps, "/history-edit commit 17 stop", [])
+    await dispatchCommandAndApply(h.deps, "/history-edit undo 18", [])
+    expect(h.enqueued).toEqual([])
+    expect(h.emitted).toEqual([])
   })
 
   it("a rejected rewind has no replacement or acknowledgement", async () => {

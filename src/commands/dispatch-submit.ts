@@ -18,6 +18,7 @@ import type {
   PromptSource,
   PromptSubmittedPayload,
 } from "@minimal-agent/core/plugin-api/types/plugin"
+import { isRewindCommandLine } from "../repl-rewind.ts"
 import { errorText } from "../startup/core-text.ts"
 import { renderCommandNoticeBlock } from "../ui/command-notice.ts"
 import { sanitizeScrollbackLines } from "../ui/sanitize-scrollback.ts"
@@ -190,6 +191,11 @@ export async function dispatchCommandAndApply(
 ): Promise<void> {
   const loader = deps.loader
   if (!loader) return
+  if (isRewindCommandLine(text) === "not-whole") {
+    // `/undo the last change` is a prompt, not the command. The queue prints it.
+    deps.enqueuePrompt(text, commitLines, submittedAt, "user")
+    return
+  }
   const submittedAtDate = submittedAt ?? new Date()
   deps.flushCommandLine(text, commitLines, submittedAtDate)
   let result: CommandResult | null
@@ -240,8 +246,9 @@ async function applyCommandResult(
         const lines = sanitizeScrollbackLines(deps.displayText(prompt)).map(
           (line, i) => (i === 0 ? first : continuationPrompt) + Bun.stripANSI(line),
         )
-        deps.enqueuePrompt(prompt, lines, undefined, "expand")
-        const token = Number(/^commit\s+(\d+)$/.exec(command.argv)?.[1])
+        // The user typed this text. It goes before each prompt that waits.
+        deps.enqueuePrompt(prompt, lines, undefined, "user", undefined, 0)
+        const token = Number(/^commit\s+(\d+)\b/.exec(command.argv)?.[1])
         loader.bus().emit("history.edit.expanded", {
           prompt,
           ...(Number.isSafeInteger(token) ? { token } : {}),

@@ -43,6 +43,7 @@ import type { TurnNotice } from "@minimal-agent/core/sdk/turn-notice"
 import type { ProxyFlagForm } from "./cli/parse-argv.ts"
 import { compactCauseText } from "./commands/compact.ts"
 import { isExitCommand } from "./commands/exit.ts"
+import type { KeyFacts, OverlayCloseOpts, OverlayOpts } from "./editor/panel-mode.ts"
 import type { QueueKeyHandler } from "./editor/types.ts"
 import { RawInput } from "./input/input.ts"
 import { renderHumanProgressLine } from "./print-mode.ts"
@@ -53,6 +54,7 @@ import { turnEventRenderer } from "./turn-event-render.ts"
 import type { StepLive } from "./turn-render-pump.ts"
 import { Formatter } from "./ui/formatter/formatter.ts"
 import { promptModelPicker } from "./ui/model-picker.ts"
+import type { RewindPanelView } from "./ui/rewind-panel-types.ts"
 import type { Spinner } from "./ui/spinner/index.ts"
 import { StatusRenderer, type StatusSpinnerTheme } from "./ui/status/line-renderer.ts"
 import { c, faintThinkingChunk } from "./ui/style/ansi.ts"
@@ -354,14 +356,34 @@ export interface ReplEditor {
    * drives its own draft instead of the shared prompt buffer. Host wiring
    * for the `editor.overlay.open` bus channel. `owner` is a stable id (the
    * opening plugin's id); a different owner replaces the current one.
+   *
+   * With `mode: "panel"` the prompt stays on the screen, and `keys` tells
+   * where the keys go (see `editor/panel-mode.ts`).
    */
-  openOverlay?(owner: string): void
+  openOverlay?(owner: string, opts?: OverlayOpts): void
   /**
    * Optional. Release modal ownership held by `owner` (host wiring for
    * `editor.overlay.close`). Owner-checked + idempotent: a close from a
-   * non-owner is ignored. Restores the prompt + cursor.
+   * non-owner is ignored. Restores the prompt + cursor. A panel also gives
+   * back the saved draft, but not with `draft: "keep"`.
    */
-  closeOverlay?(owner: string): void
+  closeOverlay?(owner: string, opts?: OverlayCloseOpts): void
+  /** Optional. True when the text keys go to the overlay. */
+  overlayTakesKeys?(): boolean
+  /** Optional. True when `Esc` and `Enter` go to the overlay. */
+  overlayTakesEsc?(): boolean
+  /** Optional. True when the overlay hides the prompt rows. */
+  overlayHidesPrompt?(): boolean
+  /** Optional. Set or remove the rows of the open panel. */
+  setRewindPanel?(view: RewindPanelView | null): void
+  /** Optional. Wire the host facts of the `editor.key` payload. */
+  setKeyFacts?(read: () => KeyFacts): void
+  /** Optional. Keep the text of the double-Esc hint. An empty text turns it off. */
+  setEscHint?(text: string): void
+  /** Optional. `listener` gets the hint text when the double-Esc timer starts. */
+  onEscPending?(listener: (text: string) => void): void
+  /** Optional. Put a text before the saved draft of a panel. False when there is none. */
+  prependToSavedDraft?(text: string): boolean
   /**
    * Optional. Notify the editor's abort-quit FSM that a turn has started.
    * The FSM transitions idle/armed → working and dismisses any armed

@@ -24,7 +24,13 @@ import type { SidebandReader } from "@minimal-agent/core/host/sideband"
 import { lastAdvertisedModeFromHistory, type ModeManager } from "@minimal-agent/core/host-kit/modes"
 import { resolveSessionsDir } from "@minimal-agent/core/plugin-api/utils/agent-paths"
 import type { Message, ToolUseBlock } from "@minimal-agent/core/sdk/messages"
-import { toolDisplaysFromRecords, userTimestampsFromRecords } from "../session-replay.ts"
+import { pendingRewindNote } from "../repl-rewind.ts"
+import {
+  type ReplayRewindMarker,
+  rewindMarkersFromRecords,
+  toolDisplaysFromRecords,
+  userTimestampsFromRecords,
+} from "../session-replay.ts"
 import type { ReplaySidecarTask } from "../session-replay-derivers.ts"
 import { c } from "../ui/style/ansi.ts"
 
@@ -46,6 +52,13 @@ export interface ResumeState {
   readonly displayMessages: Message[]
   /** Compact boundaries in the display transcript, for the replay. */
   readonly compactBoundaries: ReturnType<typeof compactDisplayBoundaries>
+  /** Past rewinds and undos in the display transcript, for the replay. */
+  readonly rewindMarkers: readonly ReplayRewindMarker[]
+  /**
+   * The note of a rewind or an undo that no user message took to the model:
+   * one entry for `addSessionContext`, or none.
+   */
+  readonly pendingRewindNote: readonly { text: string; position: "after" }[]
   /**
    * Trailing user message that was submitted but never got a reply.
    * `loadSession` takes it out of the history, so the API never sees a
@@ -124,6 +137,7 @@ export function loadResumeState(
   sideband?: SidebandReader,
 ): ResumeState {
   const loaded = loadSession(resumeSid, undefined, { sideband })
+  const rewindNote = pendingRewindNote(loaded.records)
   const initialMessages = loaded.messages
   const pendingDraft = loaded.pendingDraft
 
@@ -172,6 +186,8 @@ export function loadResumeState(
     initialMessages,
     displayMessages: loaded.displayMessages,
     compactBoundaries: compactDisplayBoundaries(loaded.records),
+    rewindMarkers: rewindMarkersFromRecords(loaded.records),
+    pendingRewindNote: rewindNote === null ? [] : [{ text: rewindNote, position: "after" }],
     pendingDraft,
     toolStartTimes,
     userTimestamps: userTimestampsFromRecords(loaded.records),

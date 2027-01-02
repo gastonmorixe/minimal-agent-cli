@@ -47,6 +47,7 @@ import { renderCommandNoticeBlock } from "./ui/command-notice.ts"
 import { resolveFileLanguage } from "./ui/formatter/file-language.ts"
 import { Formatter } from "./ui/formatter/formatter.ts"
 import type { CodeHighlighter } from "./ui/formatter/mdstream-code-highlighter.ts"
+import { composeReplayMarker } from "./ui/rewind-marker.ts"
 import {
   prefixSubmittedAtLines,
   type SubmittedAtStyle,
@@ -70,6 +71,13 @@ import type { ToolTimeTracker } from "./ui/tool-transcript/tool-time.ts"
  */
 export interface ReplaySink {
   write(s: string): unknown
+}
+
+/** One past rewind or undo, and its place in the display messages. */
+export interface ReplayRewindMarker {
+  /** The marker prints before the message with this index. */
+  readonly afterMessageIndex: number
+  readonly record: Extract<SessionRecord, { kind: "history_edit" | "history_restore" }>
 }
 
 /**
@@ -206,6 +214,8 @@ export interface ReplayOptions {
    * Not injected into model history.
    */
   compactBoundaries?: readonly CompactDisplayBoundary[]
+  /** Past rewinds and undos, from {@link rewindMarkersFromRecords}. Omitted: no marker. */
+  rewindMarkers?: readonly ReplayRewindMarker[]
   /**
    * The dir that replayed tool header paths are shown relative to.
    * Omitted: the formatter uses `process.cwd()`.
@@ -325,6 +335,19 @@ export async function replayToScrollback(
     }
   }
 
+  // In record order. A rollback can leave an index after the last message.
+  const rewindMarkers = [...(opts.rewindMarkers ?? [])]
+  /** Print the markers of the rewinds and undos that came before message `index`. */
+  const emitRewindsUpTo = (index: number): void => {
+    while (rewindMarkers[0] && rewindMarkers[0].afterMessageIndex <= index) {
+      const { record } = rewindMarkers.shift() as ReplayRewindMarker
+      closeCard()
+      const rows = composeReplayMarker(record, process.stdout.columns ?? 80)
+      sink.write(`${rows.join("\n")}\n\n`)
+      tail = "blank"
+    }
+  }
+
   /**
    * Emit a mode-change chip to the sink for the given transition. Uses
    * the modeManager (when present) to resolve target colors and labels,
@@ -387,6 +410,7 @@ export async function replayToScrollback(
 
   for (let i = 0; i < messages.length; i++) {
     await emitCompactAt(i)
+    emitRewindsUpTo(i)
     const msg = messages[i]
     const msgTs = userTimestamps?.[i] ?? null
     if (msg.role === "user") {
@@ -631,6 +655,7 @@ export async function replayToScrollback(
     }
   }
   await emitCompactAt(messages.length)
+  emitRewindsUpTo(Number.POSITIVE_INFINITY)
 }
 
 /**
@@ -880,6 +905,21 @@ export function userTimestampsFromRecords(records: readonly SessionRecord[]): (D
     }
   }
   return out
+}
+
+/**
+ * Find the past rewinds and undos of a session, for the `rewindMarkers` option
+ * of {@link replayToScrollback}.
+ *
+ * @param records - The raw session records.
+ * @returns One marker for each record, oldest first.
+ */
+export function rewindMarkersFromRecords(records: readonly SessionRecord[]): ReplayRewindMarker[] {
+  return records.flatMap((record, i) =>
+    record.kind === "history_edit" || record.kind === "history_restore"
+      ? [{ afterMessageIndex: userTimestampsFromRecords(records.slice(0, i)).length, record }]
+      : [],
+  )
 }
 
 function parseDate(ts: string): Date | null {

@@ -52,6 +52,76 @@ it("reserves the supplied picker rows after the active input", () => {
   })
 })
 
+describe("panel rows (U-CLI-04, RW-132)", () => {
+  const panel = ["TITLE", "row 1", "row 2", "keys"]
+  const frame = {
+    head: ["tool 1", "tool 2", "queue 1"],
+    statusGap: true,
+    indicator: null,
+    lines: ["> draft", "  more"],
+    cursor: { row: 1, col: 6 },
+    footer: ["status"],
+    defaultFooter: true,
+    columns: 40,
+    panel,
+  }
+
+  it("puts the panel between the head and the editor when the rows fit", () => {
+    expect(editorLayout({ ...frame, rows: 40 })).toEqual({
+      lines: ["tool 1", "tool 2", "queue 1", "", ...panel, "> draft", "  more", "", "status"],
+      cursor: { row: 9, col: 6 },
+    })
+  })
+
+  it("head rows go first, the tool tree before the queue, and the panel stays", () => {
+    // 12 rows: the limit is 10. Panel 4, editor 2, status 1, blank 1: 2 rows are free.
+    expect(editorLayout({ ...frame, rows: 12 }).lines).toEqual([
+      "tool 2",
+      "queue 1",
+      ...panel,
+      "> draft",
+      "  more",
+      "",
+      "status",
+    ])
+    expect(editorLayout({ ...frame, rows: 11 }).lines).toEqual([
+      "queue 1",
+      ...panel,
+      "> draft",
+      "  more",
+      "",
+      "status",
+    ])
+  })
+
+  it("then the blank goes, then the editor window, and never a panel row", () => {
+    expect(editorLayout({ ...frame, rows: 9 })).toEqual({
+      lines: [...panel, "> draft", "  more", "status"],
+      cursor: { row: 5, col: 6 },
+    })
+    expect(editorLayout({ ...frame, rows: 8 })).toEqual({
+      lines: [...panel, "  more", "status"],
+      cursor: { row: 4, col: 6 },
+    })
+    // Less room than the panel: each panel row and the cursor row are still there.
+    expect(editorLayout({ ...frame, rows: 5 })).toEqual({
+      lines: [...panel, "  more"],
+      cursor: { row: 4, col: 6 },
+    })
+  })
+
+  it("puts the cursor on the first panel row when the panel has the keys", () => {
+    expect(editorLayout({ ...frame, rows: 11, panelCursor: 5 }).cursor).toEqual({ row: 1, col: 5 })
+  })
+
+  it("an empty panel is the layout of today", () => {
+    const { panel: _panel, ...plain } = frame
+    expect(editorLayout({ ...frame, panel: [], rows: 12 })).toEqual(
+      editorLayout({ ...plain, rows: 12 }),
+    )
+  })
+})
+
 function exactFill(rows: number, footer: boolean, text: string) {
   const term = new FakeTerminal({ cols: 36, rows, elPreservesWrapPending: true })
   const output = {

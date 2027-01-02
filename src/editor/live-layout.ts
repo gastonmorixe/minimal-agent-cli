@@ -14,6 +14,10 @@ interface EditorLayout {
   rows?: number
   columns?: number
   hasInputBeforeCursor?: boolean
+  /** The rows of an open panel, between the head and the editor. They never give way (RW-132). */
+  panel?: string[]
+  /** The cursor column on the first panel row. Absent: the cursor is in the editor. */
+  panelCursor?: number
 }
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
@@ -31,10 +35,47 @@ function exactFillTail(frame: EditorLayout): string | undefined {
   return tail && Bun.stringWidth(tail) < columns ? tail : undefined
 }
 
+/**
+ * The layout with an open panel. The rows give way in this order: the status
+ * gap, the head from its top (the tool tree before the queue), the blank above
+ * the footer, the scroll indicator, the upper footer rows, the editor window.
+ * Each panel row and the cursor row of the editor always stay.
+ */
+function panelLayout(frame: EditorLayout, panel: string[], limit: number) {
+  const { head, indicator, lines, cursor, footer } = frame
+  const room = limit - panel.length
+  const reserved = frame.pinnedFooter ? footer.length : Math.min(1, footer.length)
+  const height = Math.max(1, Math.min(lines.length, room - reserved))
+  const start = Math.max(0, cursor.row + 1 - height)
+  const left = Math.max(0, room - height)
+  const tail =
+    left >= footer.length
+      ? footer
+      : left > 0
+        ? [...footer.slice(0, left - 1), ...footer.slice(-1)]
+        : []
+  let free = left - tail.length
+  const scroll = indicator !== null && free > 0 ? [indicator] : []
+  free -= scroll.length
+  const spacer = tail.length > 0 && free > 0 ? [""] : []
+  free -= spacer.length
+  const top = head.slice(Math.max(0, head.length - free))
+  if (frame.statusGap && free > head.length) top.push("")
+  const above = top.length + panel.length + scroll.length
+  return {
+    lines: [...top, ...panel, ...scroll, ...lines.slice(start, start + height), ...spacer, ...tail],
+    cursor:
+      frame.panelCursor === undefined
+        ? { row: above + cursor.row - start, col: cursor.col }
+        : { row: top.length, col: frame.panelCursor },
+  }
+}
+
 /** Fit the footer before the compositor cuts rows from the bottom. */
 export function editorLayout(frame: EditorLayout): { lines: string[]; cursor: LiveCursor } {
   const { head, indicator, lines, cursor, footer } = frame
   const hardLimit = liveAreaRowBudget(frame.rows)
+  if (frame.panel?.length) return panelLayout(frame, frame.panel, hardLimit)
   const reserved = frame.pinnedFooter ? footer.length : Number(frame.defaultFooter)
   const available = Math.max(1, hardLimit - reserved)
   // The renderer parks an exact-fill cursor on a virtual blank row. Keep

@@ -369,3 +369,78 @@ describe("buildQueueDecorationLines — navigation mode (selectedIndex)", () => 
     expect(plain.some((l) => l.includes("▌ 16 ▸ item-16"))).toBe(true)
   })
 })
+
+describe("buildQueueDecorationLines: the band line (the hold of spec 7.7 rule 9)", () => {
+  const H1 = "2 typed prompts held until your next prompt"
+  const queue = ["first", "second"]
+
+  it("puts the band text first, before the header, and keeps the rows", () => {
+    const lines = buildQueueDecorationLines(queue, { band: H1 }).map(noAnsi)
+    expect(lines).toEqual([H1, "⧗ queued · 2  ·  ↑ edit", "┊ 1 ▸ first", "╰ 2 ▸ second"])
+  })
+
+  it("puts it first in the navigation block too", () => {
+    const lines = buildQueueDecorationLines(queue, { band: H1, selectedIndex: 1 }).map(noAnsi)
+    expect(lines[0]).toBe(H1)
+    expect(lines[1]).toBe("⧗ queued · 2")
+    expect(lines.some((l) => l.includes("▌ 2 ▸ second"))).toBe(true)
+  })
+
+  it("is the block of today, byte for byte, with no band", () => {
+    const today = buildQueueDecorationLines(queue, { cols: 80 })
+    expect(buildQueueDecorationLines(queue, { cols: 80, band: null })).toEqual(today)
+    expect(buildQueueDecorationLines(queue, { cols: 80, band: "" })).toEqual(today)
+    expect(buildQueueDecorationLines(queue, { cols: 80, band: "  \n " })).toEqual(today)
+    expect(buildQueueDecorationLines(queue, { cols: 80, band: H1 }).slice(1)).toEqual(today)
+  })
+
+  it("shows no band for an empty queue", () => {
+    expect(buildQueueDecorationLines([], { band: H1 })).toEqual([])
+  })
+
+  it("keeps the band on one line when it fits", () => {
+    const short = "2 held until your next prompt"
+    for (const cols of [29, 50]) {
+      const lines = buildQueueDecorationLines(queue, { cols, band: short }).map(noAnsi)
+      expect(lines[0]).toBe(short)
+      expect(lines[1]).toContain("queued · 2")
+    }
+    const [line] = buildQueueDecorationLines(queue, { cols: 50, band: "2 held\nuntil" })
+    expect(noAnsi(line)).toBe("2 held until")
+  })
+
+  it("wraps a band that does not fit: each row is in the width and no word goes away", () => {
+    const short = "2 held until your next prompt"
+    for (const cols of [12, 20, 28]) {
+      const lines = buildQueueDecorationLines(queue, { cols, band: short }).map(noAnsi)
+      const header = lines.findIndex((l) => l.includes("queued · 2"))
+      const band = lines.slice(0, header)
+      expect(band.length).toBeGreaterThan(1)
+      for (const row of band) expect(displayWidth(row)).toBeLessThanOrEqual(cols)
+      expect(band.join(" ")).toBe(short)
+    }
+  })
+
+  it("keeps the form of a scheduled row under the band", () => {
+    const triggeredAt = new Date(2025, 0, 1, 12, 3).getTime()
+    const schedule = { id: "daily", instanceKey: "abc", delivery: "latest", triggeredAt } as const
+    const rows = [{ text: "typed" }, { text: "check", schedule }]
+    const lines = buildQueueDecorationLines(rows, { cols: 90, band: H1 }).map(noAnsi)
+    expect(lines[0]).toBe(H1)
+    expect(lines[3]).toBe("╰ 2 ▸ daily pending: 1 trigger, latest 12:03 · check")
+  })
+
+  it("colors a warning band in yellow and a hold band in violet", () => {
+    const warn = "\u26A0 1 prompt not sent: another process rewound this session"
+    const [warnLine] = buildQueueDecorationLines(queue, { band: warn })
+    const [holdLine] = buildQueueDecorationLines(queue, { band: H1 })
+    const [header] = buildQueueDecorationLines(queue)
+    expect(noAnsi(warnLine)).toBe(warn)
+    expect(warnLine).not.toBe(warn)
+    expect(holdLine).not.toBe(H1)
+    // The hold band has the color of the header glyph. The warning has a different one.
+    const open = (s: string): string => s.slice(0, s.indexOf("m") + 1)
+    expect(open(holdLine)).toBe(open(header))
+    expect(open(warnLine)).not.toBe(open(header))
+  })
+})

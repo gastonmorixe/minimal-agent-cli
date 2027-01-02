@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test"
+import { Hooks } from "@minimal-agent/core/host-kit/hooks"
 
+import { make } from "./editor-controller.fixtures.ts"
 import { type EditorHooksEditor, registerEditorPluginHooks } from "./repl-editor-hooks.ts"
+import { toCellText } from "./ui/format/text.ts"
 import type { PickerView } from "./ui/picker-view.ts"
+import type { RewindMarkerData, RewindPanelView } from "./ui/rewind-panel-types.ts"
 
 type Listener = (payload: unknown) => unknown
 
@@ -312,5 +316,99 @@ describe("editor.picker hook protocol", () => {
       selected: "nope",
     })
     expect(h.footerCalls).toEqual([])
+  })
+})
+
+describe("rewind panel payloads on the real bus and editor (U-CLI-09)", () => {
+  const LIST = { ...rewind, mode: "panel", keys: "panel" }
+  const MARKER = { title: "Rewound to before prompt 3", rows: [{ label: "Removed", text: "1" }] }
+  const PANEL: RewindPanelView = {
+    title: { text: "Rewind", tone: "normal" },
+    strip: [],
+    keyRow: { pairs: [{ key: "Esc", verb: "close" }] },
+  }
+
+  function realHarness() {
+    const hooks = new Hooks()
+    const markers: Array<RewindMarkerData | null> = []
+    const { ctrl, compositor, stdin } = make({ hooks, bareEscapeMs: 0, doubleEscapeMs: 500 })
+    registerEditorPluginHooks({ hooks: () => hooks }, ctrl, null, null, {
+      onRewindMarker: (data) => markers.push(data),
+    })
+    ctrl.start()
+    const emit = async (channel: string, payload: unknown) => hooks.emitSync(channel, payload)
+    const plain = () => (compositor.last()?.lines ?? []).map(toCellText).join("\n")
+    return { ctrl, stdin, markers, emit, plain }
+  }
+
+  test("mode, keys and draft reach the editor", async () => {
+    const h = realHarness()
+    h.ctrl.setBuffer("my draft")
+    await h.emit("editor.overlay.open", LIST)
+    expect(h.ctrl.overlayTakesKeys()).toBe(true)
+    expect(h.ctrl.overlayHidesPrompt()).toBe(false)
+    expect(h.ctrl.buffer().toString()).toBe("")
+    await h.emit("editor.overlay.open", { ...LIST, keys: "editor" })
+    expect([h.ctrl.overlayTakesKeys(), h.ctrl.overlayTakesEsc()]).toEqual([false, true])
+    await h.emit("editor.buffer.set", { text: "staged" })
+    await h.emit("editor.overlay.close", { ...rewind, draft: "keep" })
+    expect(h.ctrl.buffer().toString()).toBe("staged")
+    await h.emit("editor.overlay.open", { ...LIST, keys: "bad" })
+    expect(h.ctrl.overlayTakesKeys()).toBe(true)
+    await h.emit("editor.overlay.close", rewind)
+    expect(h.ctrl.buffer().toString()).toBe("staged")
+    await h.emit("editor.overlay.open", { ...rewind, keys: "editor" })
+    expect(h.ctrl.overlayHidesPrompt()).toBe(true)
+    h.ctrl.stop()
+  })
+
+  test("panel draws its rows, and the marker goes to the host", async () => {
+    const h = realHarness()
+    await h.emit("editor.picker.set", { ...rewind, panel: PANEL })
+    expect(h.plain()).not.toContain("Rewind")
+    await h.emit("editor.overlay.open", LIST)
+    await h.emit("editor.picker.set", { owner: "other", panel: PANEL })
+    await h.emit("editor.picker.set", { ...rewind, panel: { title: 1 } })
+    expect(h.markers).toEqual([])
+    await h.emit("editor.picker.set", { ...rewind, panel: PANEL })
+    expect(h.plain()).toContain("Rewind")
+    await h.emit("editor.picker.set", { ...rewind, panel: { ...PANEL, marker: MARKER } })
+    expect(h.markers).toEqual([null, MARKER])
+    await h.emit("editor.picker.clear", rewind)
+    expect(h.plain()).not.toContain("Rewind")
+    await h.emit("editor.overlay.close", rewind)
+    expect(h.markers).toEqual([null, MARKER, null])
+    h.ctrl.stop()
+  })
+
+  test("a completion menu paints with the keys none, and not with editor or panel", async () => {
+    const h = realHarness()
+    await h.emit("editor.overlay.open", { ...LIST, keys: "editor" })
+    await h.emit("editor.footer.set", completion)
+    expect(h.plain()).not.toContain("Commands")
+    await h.emit("editor.overlay.open", { ...LIST, keys: "none" })
+    await h.emit("editor.footer.set", completion)
+    expect(h.plain()).toContain("Commands")
+    await h.emit("editor.overlay.open", LIST)
+    expect(h.plain()).not.toContain("Commands")
+    h.ctrl.stop()
+  })
+
+  test("escHint is kept, and an empty text clears it", async () => {
+    const h = realHarness()
+    const seen: string[] = []
+    h.ctrl.onEscPending((text) => seen.push(text))
+    const hint = { owner: "history-edit", source: "history-edit", lines: [] }
+    await h.emit("editor.footer.set", { ...hint, escHint: "Esc again to rewind" })
+    h.stdin.send("\x1b")
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(seen).toEqual(["Esc again to rewind"])
+    await h.emit("editor.footer.set", { ...hint, escHint: "" })
+    h.ctrl.stop()
+    h.ctrl.start()
+    h.stdin.send("\x1b")
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(seen).toHaveLength(1)
+    h.ctrl.stop()
   })
 })
