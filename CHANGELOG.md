@@ -34,6 +34,24 @@ terminal client is being moved out of `minimal-agent-core` into this repo
    `open-responses` includes `reply_empty` in `metadata.notice`. Exit codes stay the same.
    The terminal UI shows the warning only when no tool ran.
 
+- 2027-01-01: **A new rewind with undo, off by default.** `MINIMAL_AGENT_REWIND_UX=1` turns
+  it on. `Esc Esc` or `/rewind` opens a list of your typed prompts above the editor. A strip
+  shows what goes away and what stays. `Enter` puts a prompt in the editor and removes
+  nothing. The next `Enter` rewinds and sends. `Esc` goes back one step. `/undo` brings a
+  removed chat back, and saves the current chat first. No saved copy is deleted
+  automatically. After an act that sends nothing, typed prompts in the queue wait for your
+  next prompt. Reports and scheduled prompts are still delivered. An `Enter` that runs an
+  act does nothing for 250 ms after the previous `Enter`. When another process rewound the
+  session, this one sends nothing more and keeps your text. Three changes apply also with
+  the switch off. (1) A `rewind`, `undo` or `history-edit` line that comes from an inject or
+  a schedule is refused with one notice. (2) `--resume <short id>` no longer fails as
+  "ambiguous" because of saved copies of the session: a copy matches only a target that
+  contains `-backup-` or ends with `-backup`. (3) Each new `user` record of a session can
+  have an `origin` field that tells who wrote the text, and the queue file keeps the
+  `source` of each prompt. Known limits: files on disk never go back, and the screen names
+  the files that stay changed. The check for another process needs a file system with
+  stable inode numbers. No test covers 2 processes that take one stale lock in the same
+  instant. Needs the core and the plugins of the same release.
 - 2027-01-01: **A busy session keeps the newest pending check per recurring schedule.**
   The `latest` policy keeps the original queue position and counts repeated triggers.
   Use `--delivery all` to queue every check in order. Cancellation removes only the
