@@ -171,12 +171,12 @@ describe("InteractiveSession: concurrent tool calls with real core waves", () =>
     // Call 2 ended first, so its block is first. Each block is whole: no
     // row of one call is inside the other block.
     expect(transcript.map((row) => stripAnsi(row))).toEqual([
-      `\n  ╭ ◆ ${TOOL}  ms:20 · tag:TWO`,
-      "  │",
-      "  ╰ body of TWO",
-      `\n  ╭ ◆ ${TOOL}  ms:400 · tag:ONE`,
-      "  │",
-      "  ╰ body of ONE",
+      `\n ╭ ◆ ${TOOL}  ms:20 · tag:TWO`,
+      " │",
+      " ╰ body of TWO",
+      `\n ╭ ◆ ${TOOL}  ms:400 · tag:ONE`,
+      " │",
+      " ╰ body of ONE",
     ])
 
     // The tool tree saw both calls run at the same time, and queued first.
@@ -222,12 +222,12 @@ describe("InteractiveSession: concurrent tool calls with real core waves", () =>
     while (!(await gen.next()).done) {}
 
     expect(transcript.map((row) => stripAnsi(row))).toEqual([
-      `\n  ╭ ◆ ${TOOL}  ms:400 · tag:ONE`,
-      "  │",
-      "  ╰ body of ONE",
-      `\n  ╭ ◆ ${TOOL}  ms:20 · tag:TWO`,
-      "  │",
-      "  ╰ body of TWO",
+      `\n ╭ ◆ ${TOOL}  ms:400 · tag:ONE`,
+      " │",
+      " ╰ body of ONE",
+      `\n ╭ ◆ ${TOOL}  ms:20 · tag:TWO`,
+      " │",
+      " ╰ body of TWO",
     ])
     // Cap 1: the calls never overlap, and the tool row is the plain one.
     expect(seen.retrying).toEqual(new Set(["call-1", "call-2"]))
@@ -263,7 +263,7 @@ describe("InteractiveSession: concurrent tool calls with real core waves", () =>
     while (!(await gen.next()).done) {}
 
     const DIM_MAGENTA = "\x1b[2;35m"
-    const opens = transcript.map((row) => /^\n? {2}(\x1b\[[\d;]*m)[╭│┊╰]/.exec(row)?.[1] ?? null)
+    const opens = transcript.map((row) => /^\n? (\x1b\[[\d;]*m)[╭│┊╰]/.exec(row)?.[1] ?? null)
     expect(opens).toEqual(Array(6).fill(DIM_MAGENTA))
     expect(transcript.join("\n")).not.toContain("\x1b[2;36m")
   })

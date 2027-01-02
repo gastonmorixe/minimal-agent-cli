@@ -19,8 +19,8 @@ function tu(name: string, input: Record<string, unknown>): ToolUseBlock {
   return { type: "tool_use", id: "test", name, input } as ToolUseBlock
 }
 
-/** Cells that a row spends before the body: the 14-cell chrome and the wrap safety cell. */
-const CHROME = 15
+/** Cells that a row spends before the body: the 13-cell chrome and the wrap safety cell. */
+const CHROME = 14
 
 function rows(cmd: string, cols?: number): string[] {
   const head = formatToolInput(tu("Bash", { command: cmd }), cols).replace(/^\$ /, "")

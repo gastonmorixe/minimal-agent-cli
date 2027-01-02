@@ -83,20 +83,20 @@ describe("formatToolInput / formatToolInputContinuation — 2+ operator commands
 
 describe("toolContinuationIndentCells — Bash continuation alignment", () => {
   it("aligns ↳/> under the command body when icon is present (live agent)", () => {
-    // Live agent header: `  ╭ » Bash  $ cd …`
-    //   - "  ╭ "  = 4 cells (frame, not counted)
+    // Live agent header: ` ╭ » Bash  $ cd …`
+    //   - " ╭ "  = 3 cells (frame, not counted)
     //   - "» "    = 2 cells (icon + trailing space)
     //   - "Bash"  = 4 cells
     //   - "  "    = 2 cells (label→content gap)
     //   - "$ "    = 2 cells (Bash sigil from formatToolInput)
     //   = 10 cells past the frame → continuation rows need 10 spaces
-    //   of indent after `  │ ` for `↳`/`>` to land at col 14 (under
+    //   of indent after ` │ ` for `↳`/`>` to land at col 13 (under
     //   the `c` of `cd …`).
     expect(toolContinuationIndentCells("Bash", "»")).toBe(10)
   })
 
   it("aligns ↳/> under the command body when no icon is present (session replay)", () => {
-    // Replay header: `  ╭ Bash  $ cd …` (no icon)
+    // Replay header: ` ╭ Bash  $ cd …` (no icon)
     //   - "Bash"  = 4 cells
     //   - "  "    = 2 cells (gap)
     //   - "$ "    = 2 cells

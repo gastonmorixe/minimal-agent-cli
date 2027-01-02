@@ -142,7 +142,7 @@ describe("renderDiffRows — wrapped rows align under the payload", () => {
 describe("Read and diff rows share one line-number gutter", () => {
   it("right-aligns Read numbers so the code column never jumps a tab stop", () => {
     const lines = formatToolPreview("999\ty\n1000\tz", false, undefined, { tool: "Read", cols: 80 })
-    expect(plain(lines)).toEqual(["  │  999  y", "  ╰ 1000  z"])
+    expect(plain(lines)).toEqual([" │  999  y", " ╰ 1000  z"])
   })
 
   it("puts Read code in the same column as diff context rows", () => {
@@ -166,9 +166,9 @@ describe("Read and diff rows share one line-number gutter", () => {
     const content = Array.from({ length: 10 }, (_, i) => `r${i + 1}`).join("\n")
     const { display } = newFileDisplay(buildFileDiff("/a.txt", "", content, 0))
     const rows = plain(formatToolPreview("m", false, display, { tool: "Write", cols: 80 }))
-    // Same code column as Read: `  │  9  x` / `  ╰ 10  y`.
-    expect(read).toEqual(["  │  9  x", "  ╰ 10  y"])
-    expect(rows.slice(-2)).toEqual(["  │  9  r9", "  ╰ 10  r10"])
+    // Same code column as Read: ` │  9  x` / ` ╰ 10  y`.
+    expect(read).toEqual([" │  9  x", " ╰ 10  y"])
+    expect(rows.slice(-2)).toEqual([" │  9  r9", " ╰ 10  r10"])
   })
 })
 
@@ -264,9 +264,9 @@ describe("new-file Write preview", () => {
   it("shows no + marker and no footer at 10 lines or fewer", () => {
     const { preview, rows } = render(10)
     expect(preview.footer).toBeUndefined()
-    expect(rows[0]).toBe("  │ new file · 10 lines")
-    expect(rows[1]).toBe("  │  1  line 1")
-    expect(rows.at(-1)).toBe("  ╰ 10  line 10")
+    expect(rows[0]).toBe(" │ new file · 10 lines")
+    expect(rows[1]).toBe(" │  1  line 1")
+    expect(rows.at(-1)).toBe(" ╰ 10  line 10")
     expect(rows.some((r) => /^\s+│\s+\d+ \+/.test(r))).toBe(false)
     expect(rows.some((r) => r.includes("┊"))).toBe(false)
   })
@@ -275,9 +275,9 @@ describe("new-file Write preview", () => {
     const { preview, rows } = render(12)
     expect(preview.footer).toBe("\x1b[2mshown 10/12 L\x1b[22m")
     expect(rows).toHaveLength(1 + 10 + 2)
-    expect(rows.at(-3)).toBe("  │ 10  line 10")
-    expect(rows.at(-2)).toBe("  ┊")
-    expect(rows.at(-1)).toBe("  ╰ shown 10/12 L")
+    expect(rows.at(-3)).toBe(" │ 10  line 10")
+    expect(rows.at(-2)).toBe(" ┊")
+    expect(rows.at(-1)).toBe(" ╰ shown 10/12 L")
   })
 
   it("has no addition color on the code", () => {
@@ -311,8 +311,8 @@ describe("wrapPreserving: width invariant", () => {
   it("keeps an Edit row with a wide char inside the body width", () => {
     const display = renderUnifiedDiff("@@ -1,0 +1,1 @@\n+ " + "a".repeat(31) + "界zz")
     const rows = formatToolPreview("m", false, display, { tool: "Edit", cols: 40 })
-    // Each row is the 4-cell gutter plus a body of at most cols - 5 = 35 cells.
-    for (const r of rows) expect(displayWidth(r) - 4).toBeLessThanOrEqual(35)
+    // Each row is the 3-cell gutter plus a body of at most cols - 4 = 36 cells.
+    for (const r of rows) expect(displayWidth(r) - 3).toBeLessThanOrEqual(36)
   })
 
   it("keeps every fragment within width and every char, for random ASCII/CJK/emoji mixes", () => {
@@ -349,9 +349,9 @@ describe("tabs in diff and new-file payloads", () => {
   })
 
   it("puts diff payload tab stops on the terminal tab stops", () => {
-    // Gutter 4 + number column 1 + space 1 + marker 1: payload starts at col 7.
+    // Gutter 3 + number column 1 + space 1 + marker 1: payload starts at col 6.
     const rows = plain(renderDiffRows(["@@ -1,0 +1,1 @@", "+\tx"], 40))
-    expect(rows[1]).toBe("1 + x")
+    expect(rows[1]).toBe("1 +  x")
   })
 
   it("expands tabs in a new-file row so it fits the body width", () => {

@@ -143,10 +143,10 @@ export function renderFindingsPanel(
 
   const out: string[] = []
   for (const f of shown) {
-    for (const row of findingRows(f, bodyWidth)) out.push(`  ${tint("│")} ${row}`)
+    for (const row of findingRows(f, bodyWidth)) out.push(` ${tint("│")} ${row}`)
   }
   if (hidden > 0) {
-    out.push(`  ${tint("┊")} ${c.dim(`+${hidden} more`)}`)
+    out.push(` ${tint("┊")} ${c.dim(`+${hidden} more`)}`)
   }
 
   // Summary line. Badge by worst severity present.
@@ -156,7 +156,7 @@ export function renderFindingsPanel(
   if (infos > 0) parts.push(c.dim(`${infos} info`))
   const badge = errors > 0 ? c.boldRed("✘") : warnings > 0 ? c.gold("▲") : c.sky("●")
   const summary = `${badge} ${parts.join(` ${c.dim("·")} `)}`
-  out.push(`  ${tint("╰")} ${summary}`)
+  out.push(` ${tint("╰")} ${summary}`)
   return out
 }
 

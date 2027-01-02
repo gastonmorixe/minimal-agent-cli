@@ -40,7 +40,7 @@ describe("Read header path compaction", () => {
 
   it("shows the relativized path in full when it fits", () => {
     expect(plain(header(tu("Read", { file_path: CLI_FILE }), 80))).toBe(
-      "  ╭ ◆ Read  minimal-agent-cli/src/ui/tool-transcript/format.ts",
+      " ╭ ◆ Read  minimal-agent-cli/src/ui/tool-transcript/format.ts",
     )
   })
 
@@ -81,10 +81,10 @@ describe("Glob header path compaction", () => {
       path: "/Users/dev/Projects/mono/minimal-agent-cli/src/ui/tool-transcript",
     })
     expect(plain(header(tool, 100))).toBe(
-      "  ╭ ◆ Glob  **/*.test.ts · in minimal-agent-cli/src/ui/tool-transcript",
+      " ╭ ◆ Glob  **/*.test.ts · in minimal-agent-cli/src/ui/tool-transcript",
     )
     const row = plain(header(tool, 50))
-    expect(row).toStartWith("  ╭ ◆ Glob  **/*.test.ts · in ")
+    expect(row).toStartWith(" ╭ ◆ Glob  **/*.test.ts · in ")
     expect(row).toEndWith("tool-transcript")
     expect(displayWidth(row)).toBeLessThanOrEqual(50)
   })
@@ -149,7 +149,7 @@ describe("Grep header compaction", () => {
 
   it("keeps the full chain when it fits", () => {
     const short = tu("Grep", { pattern: "foo", path: "/src", glob: "*.ts", output_mode: "count" })
-    expect(plain(header(short, 100))).toBe("  ╭ ◆ Grep  /foo/ · in /src · *.ts · count")
+    expect(plain(header(short, 100))).toBe(" ╭ ◆ Grep  /foo/ · in /src · *.ts · count")
   })
 })
 
@@ -179,7 +179,7 @@ describe("Grep header final fit (review fix 1)", () => {
 
 describe("Grep pattern split at top-level `|` only (review fix 2)", () => {
   const body = (pattern: string, cols = 50): string =>
-    plain(header(tu("Grep", { pattern }), cols)).replace(/^ {2}╭ ◆ Grep {2}/, "")
+    plain(header(tu("Grep", { pattern }), cols)).replace(/^ ╭ ◆ Grep {2}/, "")
 
   it("does not split inside a character class", () => {
     const out = body(`[|]${"x".repeat(80)}`)
@@ -223,7 +223,7 @@ describe("paths outside cwd and home", () => {
   const outside = "/opt/vendor/lib/deep/nested/module/index.ts"
 
   it("stays absolute when it fits", () => {
-    expect(plain(header(tu("Read", { file_path: outside }), 100))).toBe(`  ╭ ◆ Read  ${outside}`)
+    expect(plain(header(tu("Read", { file_path: outside }), 100))).toBe(` ╭ ◆ Read  ${outside}`)
   })
 
   it("is compacted when it does not fit", () => {
@@ -240,7 +240,7 @@ describe("unknown width", () => {
       "minimal-agent-cli/src/ui/tool-transcript/format.ts",
     )
     expect(plain(header(tu("Read", { file_path: CLI_FILE }), undefined))).toBe(
-      "  ╭ ◆ Read  minimal-agent-cli/src/ui/tool-transcript/format.ts",
+      " ╭ ◆ Read  minimal-agent-cli/src/ui/tool-transcript/format.ts",
     )
   })
 

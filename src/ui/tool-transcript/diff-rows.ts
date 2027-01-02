@@ -64,12 +64,9 @@ export function parseDiffWrapLines(raw: unknown): number | undefined {
 
 const RESET = "\x1b[0m"
 /**
- * Terminal column where a transcript body row starts: the `  │ ` gutter.
- * Same value as `TOOL_PREVIEW_GUTTER_WIDTH` in `format.ts`, kept local
- * because `format.ts` imports this module (an import would be a cycle).
- * Tabs expand from this column on, so tab stops match what the terminal paints.
+ * Expand tabs from the first column after the ` │ ` gutter.
  */
-const BODY_START_COL = 4
+const BODY_START_COL = 3
 const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 /** Number-column glyph for a hidden 2nd or later hunk header. */
 const HUNK_GAP = "⋯"

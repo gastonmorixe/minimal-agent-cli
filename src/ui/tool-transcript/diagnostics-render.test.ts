@@ -47,7 +47,7 @@ describe("renderFindingsPanel", () => {
     // a summary line with counts
     expect(lines.some((l) => /1 error/.test(l) && /1 warning/.test(l))).toBe(true)
     // uses the tool-block gutter glyphs
-    expect(lines.every((l) => /^\s{2}[│╰┊]/.test(l))).toBe(true)
+    expect(lines.every((l) => /^ [│╰┊]/.test(l))).toBe(true)
   })
 
   it("caps the number of rendered rows and shows an overflow marker", () => {
@@ -76,7 +76,7 @@ describe("renderFindingsPanel", () => {
     for (const w of words) expect(joined).toContain(w)
     for (const l of lines) expect(l.length).toBeLessThanOrEqual(60)
     // continuation rows hang under the text, past the dot
-    expect(lines[1]).toMatch(/^ {2}│ {3}\S/)
+    expect(lines[1]).toMatch(/^ │ {3}\S/)
   })
 
   it("prints a multi-line message (embedded format diff) one row per line", () => {
@@ -95,7 +95,7 @@ describe("renderFindingsPanel", () => {
     // diff lines are colored, the closing sentence is not
     const plus = raw.find((l) => stripAnsi(l).includes("+import { a }"))!
     expect(plus).not.toBe(stripAnsi(plus))
-    expect(lines.every((l) => /^\s{2}[│╰┊]/.test(l))).toBe(true)
+    expect(lines.every((l) => /^ [│╰┊]/.test(l))).toBe(true)
   })
 
   it("orders errors before warnings before info", () => {

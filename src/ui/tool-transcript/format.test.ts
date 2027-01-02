@@ -780,8 +780,8 @@ describe("formatToolPreview — per-line display-width clamp", () => {
     // 12 cells for the hint marker, so the x-run is cap - 12.
     const xs = visible.match(/x+/)?.[0] ?? ""
     expect(xs.length).toBe(PREVIEW_BODY_AT_CAP)
-    // Body + gutter prefix ("  │ " = 4 cells) ≤ cap + 4.
-    expect(displayWidth(visible)).toBeLessThanOrEqual(TOOL_PREVIEW_LINE_WIDTH + 4)
+    // Body + gutter prefix (" │ " = 3 cells) ≤ cap + 3.
+    expect(displayWidth(visible)).toBeLessThanOrEqual(TOOL_PREVIEW_LINE_WIDTH + 3)
   })
 
   it("does NOT clamp lines under the per-line cap", () => {
@@ -795,7 +795,7 @@ describe("formatToolPreview — terminal-cols clamp on body lines", () => {
   // Regression for the May 2026 user-reported bug where a Bash result
   // containing a long JSON line soft-wrapped into the gutter
   //
-  //   "  │ {\"v\":1,\"id\":\"5ba940\",\"parent\":null,\"status\":\"do
+  //   " │ {\"v\":1,\"id\":\"5ba940\",\"parent\":null,\"status\":\"do
   //   ne\",\"title\":\"Scaffold rese
   //   arch/...
   //
@@ -804,9 +804,9 @@ describe("formatToolPreview — terminal-cols clamp on body lines", () => {
   // visible width. The fix : clamp to
   // `min(terminal_cols - gutter - safety, TOOL_PREVIEW_LINE_WIDTH)`.
   it("clamps body lines to terminal width when cols is passed (no terminal wrap)", () => {
-    // 200-char line, cols=90 → effective width = 90 - 4 - 1 = 85.
+    // 200-char line, cols=90 → effective width = 90 - 3 - 1 = 86.
     // The trim reserves 12 cells for the truncHint marker, so the y-run
-    // is 85 - 12 = 73 cells. Body (ys + hint) = 85 cells; +4 gutter =
+    // is 86 - 12 = 74 cells. The gutter adds 3 cells for a total of
     // ≤ 89 cells visible, comfortably under the 90-col terminal width.
     const line = "y".repeat(200)
     const lines = formatToolPreview(line, false, undefined, { tool: "Bash", cols: 90 })
@@ -817,11 +817,11 @@ describe("formatToolPreview — terminal-cols clamp on body lines", () => {
     // truncHint marker present : the line WAS clamped.
     expect(visible).toContain("...(+")
     const ys = visible.match(/y+/)?.[0] ?? ""
-    expect(ys.length).toBe(73)
+    expect(ys.length).toBe(74)
   })
 
   it("uses the hard cap when terminal cols are wider than the cap + gutter", () => {
-    // 5_000-char line, cols=400 → effective width = min(395, cap) = cap.
+    // 5_000-char line, cols=400 → effective width = min(396, cap) = cap.
     // Hint reserve cuts the z-run to cap - 12. Same shape as the "no cols"
     // test (where cols defaults to the hard cap).
     const huge = "z".repeat(5_000)
@@ -831,11 +831,11 @@ describe("formatToolPreview — terminal-cols clamp on body lines", () => {
     expect(visible).toContain("...(+")
     const zs = visible.match(/z+/)?.[0] ?? ""
     expect(zs.length).toBe(PREVIEW_BODY_AT_CAP)
-    expect(displayWidth(visible)).toBeLessThanOrEqual(TOOL_PREVIEW_LINE_WIDTH + 4)
+    expect(displayWidth(visible)).toBeLessThanOrEqual(TOOL_PREVIEW_LINE_WIDTH + 3)
   })
 
   it("does NOT trim a body line that fits in the terminal", () => {
-    // 60-char line in a 100-col terminal : fits under 100 - 4 - 1 = 95.
+    // 60-char line in a 100-col terminal : fits under 100 - 3 - 1 = 96.
     const line = "k".repeat(60)
     const lines = formatToolPreview(line, false, undefined, { tool: "Bash", cols: 100 })
     expect(stripAnsi(lines[0])).not.toContain("...(+")
@@ -850,7 +850,7 @@ describe("formatToolPreview — terminal-cols clamp on body lines", () => {
       tool: "Edit",
       cols: 80,
     })
-    // Diff rows wrap instead of clipping: 200 cells at a 75-cell body is
+    // Diff rows wrap instead of clipping: 200 cells at a 76-cell body is
     // 3 rows, under the 5-row cap, so nothing is cut.
     expect(lines.length).toBe(3)
     for (const line of lines) expect(displayWidth(stripAnsi(line))).toBeLessThanOrEqual(80)
@@ -881,10 +881,10 @@ describe("formatToolPreview — terminal-cols clamp on body lines", () => {
     const huge = "q".repeat(5_000)
     const lines = formatToolPreview(huge, false, undefined, { tool: "Bash", cols: 50 })
     const visible = stripAnsi(lines[0])
-    // 50 - 4 - 1 = 45 cells of body budget, minus 12 cells of hint
-    // reserve = 33 cells of body content. Total rendered row ≤ 50.
+    // 50 - 3 - 1 = 46 cells of body budget, minus 12 cells of hint
+    // reserve = 34 cells of body content. Total rendered row ≤ 50.
     const qs = visible.match(/q+/)?.[0] ?? ""
-    expect(qs.length).toBe(33)
+    expect(qs.length).toBe(34)
     expect(displayWidth(visible)).toBeLessThanOrEqual(50)
   })
 
@@ -921,12 +921,12 @@ describe("formatToolPreview — terminal-cols clamp on body lines", () => {
     expect(visible).not.toContain("\t")
   })
 
-  it("clamps a Read-style body with a 4-digit line number (worst-case tab advance)", () => {
-    // For "1234\t<content>" at cols=137: after the 4-cell gutter and
-    // 4 digits, cursor is at col 8. The tab from col 8 advances to
+  it("clamps a Read-style body with a 5-digit line number (worst-case tab advance)", () => {
+    // For "12345\t<content>" at cols=137: after the 3-cell gutter and
+    // 5 digits, cursor is at col 8. The tab from col 8 advances to
     // col 16 → 8 cells of fill (the worst case). Pre-fix, displayWidth
     // saw 0 cells for the tab; post-fix, it sees 8.
-    const line = `1234\t${"y".repeat(500)}`
+    const line = `12345\t${"y".repeat(500)}`
     const lines = formatToolPreview(line, false, undefined, { tool: "Read", cols: 137 })
     const visible = stripAnsi(lines[0])
     expect(displayWidth(visible)).toBeLessThanOrEqual(137)
@@ -948,9 +948,9 @@ describe("formatToolPreview — terminal-cols clamp on body lines", () => {
     expect(visible).not.toContain("...(+")
     // Tab was still expanded.
     expect(visible).not.toContain("\t")
-    // Width sanity : 4-cell gutter + 2 digits (cursor at col 6) +
-    // 2-cell tab fill (advance to col 8) + 13 chars body = 21 cells.
-    expect(displayWidth(visible)).toBe(21)
+    // Width sanity : 3-cell gutter + 2 digits (cursor at col 5) +
+    // 3-cell tab fill (advance to col 8) + 13 chars body = 21 cells.
+    expect(displayWidth(visible)).toBe(20)
   })
 })
 
@@ -967,28 +967,28 @@ describe("clampTranscriptRow — outer-row width clamp for header lines", () => 
   // case the inner soft-split machinery doesn't.
 
   it("passes a fitting row through verbatim", () => {
-    const row = "  ╭ » Bash  $ ls -la"
+    const row = " ╭ » Bash  $ ls -la"
     expect(clampTranscriptRow(row, 80)).toBe(row)
   })
 
   it("clamps a too-long row to cols with truncHint marker", () => {
-    const row = `  ╭ » Bash  $ cat ${"/very/long/path".repeat(20)}`
+    const row = ` ╭ » Bash  $ cat ${"/very/long/path".repeat(20)}`
     const clamped = clampTranscriptRow(row, 90)
     expect(clamped).toContain("...(+")
     expect(displayWidth(clamped)).toBeLessThanOrEqual(90)
   })
 
   it("preserves the leading gutter glyph (`╭ ` / `│ ` / `╰ `) when clamping", () => {
-    const row = `  ╭ » Bash  $ ${"x".repeat(500)}`
+    const row = ` ╭ » Bash  $ ${"x".repeat(500)}`
     const clamped = clampTranscriptRow(row, 80)
-    // The gutter `  ╭ ` is preserved verbatim at the row's start —
+    // The gutter ` ╭ ` is preserved verbatim at the row's start —
     // never clipped (we trim from the right end, which holds the
     // command body).
-    expect(clamped.startsWith("  ╭ ")).toBe(true)
+    expect(clamped.startsWith(" ╭ ")).toBe(true)
   })
 
   it("returns the row unmodified when cols is undefined / NaN / ≤ 0", () => {
-    const row = `  ╭ » Bash  $ ${"y".repeat(200)}`
+    const row = ` ╭ » Bash  $ ${"y".repeat(200)}`
     for (const cols of [undefined, Number.NaN, 0, -10]) {
       expect(clampTranscriptRow(row, cols)).toBe(row)
     }

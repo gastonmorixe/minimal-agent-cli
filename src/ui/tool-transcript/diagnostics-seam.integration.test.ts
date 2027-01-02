@@ -66,7 +66,7 @@ describe.skipIf(!sidebandFixturePresent())("diagnostics seam end-to-end (no tran
     const panel = renderFindingsPanel(payload.findings).map(stripAnsi)
     expect(panel.some((l) => l.includes("12:5") && l.includes("TS2322"))).toBe(true)
     expect(panel.some((l) => /1 error/.test(l))).toBe(true)
-    expect(panel.at(-1)?.startsWith("  ╰")).toBe(true)
+    expect(panel.at(-1)?.startsWith(" ╰")).toBe(true)
 
     // ... and appends the annotation (model).
     const content =

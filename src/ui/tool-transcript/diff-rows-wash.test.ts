@@ -24,11 +24,11 @@ import { formatToolPreview } from "./format.ts"
  */
 
 const RESET = "\x1b[0m"
-/** `cols` for formatToolPreview: body width = 45 - 4 (gutter) - 1 (safety) = 40. */
-const COLS = 45
+/** `cols` for formatToolPreview: body width = 44 - 3 (gutter) - 1 (safety) = 40. */
+const COLS = 44
 const BODY_WIDTH = 40
-/** Width of the transcript frame gutter (`  │ `) before the body. */
-const FRAME_W = 4
+/** Width of the transcript frame gutter (` │ `) before the body. */
+const FRAME_W = 3
 
 afterEach(() => {
   _resetDiffWrapLinesForTest()
@@ -286,7 +286,7 @@ describe.each(PATHS)("diff row wash (%s path)", (_name, highlighter) => {
       plains.some((p) => p.includes("⋯")),
       "the two-hunk Edit must show a ⋯ row",
     ).toBe(true)
-    expect(plains.at(-1)!.startsWith("  ╰"), "the last row must be the ╰ closer").toBe(true)
+    expect(plains.at(-1)!.startsWith(" ╰"), "the last row must be the ╰ closer").toBe(true)
     expect(
       rows.some((row) => row.cells.some((cell) => cell.bg !== "default")),
       "precondition: some row must carry a wash",

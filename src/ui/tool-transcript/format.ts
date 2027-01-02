@@ -129,10 +129,7 @@ interface BashInputPlan {
 }
 
 /**
- * Cells a row spends before its body starts: `  ╭ ` / `  │ ` frame (4),
- * the icon + label + gap, and the `$ ` sigil (or the continuation indent that
- * lines the sigil up under it). Both the header row and its continuation rows
- * spend the same 14 cells, so one constant covers both.
+ * The Bash header and continuation rows reserve the same width before the command.
  */
 const BASH_ROW_CHROME_CELLS = BASH_HEADER_PREFIX_CELLS_DEFAULT
 
@@ -240,8 +237,8 @@ export interface ToolHeaderPathContext {
   home?: string
 }
 
-/** Cells of the `  ╭ ` frame before the icon. */
-const HEADER_FRAME_CELLS = 4
+/** Cells of the ` ╭ ` frame before the icon. */
+const HEADER_FRAME_CELLS = TOOL_PREVIEW_GUTTER_WIDTH
 /** Cells of the two-space gap after the label in a default header. */
 const HEADER_LABEL_GAP_CELLS = 2
 /** Narrowest path-header body we size for. Below it the row clamp wins. */
@@ -697,7 +694,7 @@ function formatToolInputBody(
  * render as:
  *
  * ```
- *   ╭ » Bash  $ cat > /tmp/x.txt << "EOF"
+ *  ╭ » Bash  $ cat > /tmp/x.txt << "EOF"
  *   │ > foo
  *   │ > bar
  *   │ > EOF
@@ -723,7 +720,7 @@ export function formatToolInputContinuation(tool: ToolUseBlock, cols?: number): 
  * Header layout (live agent):
  *
  * ```
- *   ╭ » Bash  $ cd /Users/...
+ *  ╭ » Bash  $ cd /Users/...
  *               ^ command body starts here (col 14)
  * ```
  *
@@ -760,7 +757,7 @@ export function toolContinuationIndentCells(toolName: string, iconText?: string)
 /**
  * Render the rows that open a tool transcript block:
  *
- *   ╭ [icon] [Tool]  [input/header override] [· time]
+ *  ╭ [icon] [Tool]  [input/header override] [· time]
  *   │ [continuation rows, when the default header owns Bash wrapping]
  *   │
  *
@@ -842,31 +839,31 @@ export function formatToolHeaderRows(opts: {
   return rows
 }
 
-/** Cells of the frame chrome before the header text: `  ╭ <icon> <label>  `. */
+/** Cells of the frame chrome before the header text: ` ╭ <icon> <label>  `. */
 export function frameHeaderChromeCells(iconText: string, label: string): number {
   return (
     HEADER_FRAME_CELLS + displayWidth(iconText) + 1 + displayWidth(label) + HEADER_LABEL_GAP_CELLS
   )
 }
 
-/** The `  ╭ <line>` open row of a transcript frame, clamped to `cols`. `tint` paints the glyph. */
+/** The ` ╭ <line>` open row of a transcript frame, clamped to `cols`. `tint` paints the glyph. */
 export function frameOpenRow(line: string, cols?: number, tint: AnsiWrapper = c.dimCyan): string {
-  return clampTranscriptRow(`  ${tint("╭")} ${line}`, cols)
+  return clampTranscriptRow(` ${tint("╭")} ${line}`, cols)
 }
 
 /** A `  │ <line>` body row of a transcript frame (bare gutter when `line` is empty). */
 export function frameBodyRow(line: string, cols?: number, tint: AnsiWrapper = c.dimCyan): string {
-  if (line.length === 0) return `  ${tint("│")}`
-  return clampTranscriptRow(`  ${tint("│")} ${line}`, cols)
+  if (line.length === 0) return ` ${tint("│")}`
+  return clampTranscriptRow(` ${tint("│")} ${line}`, cols)
 }
 
 /** The `  ╰ <line>` closer of a transcript frame (bare glyph when `line` is empty). */
 export function frameCloseRow(line = "", tint: AnsiWrapper = c.dimCyan): string {
-  return line.length === 0 ? `  ${tint("╰")}` : `  ${tint("╰")} ${line}`
+  return line.length === 0 ? ` ${tint("╰")}` : ` ${tint("╰")} ${line}`
 }
 
 /**
- * The generic frame header: `  ╭ <icon> <label>  <text> · <time>`, painted
+ * The generic frame header: ` ╭ <icon> <label>  <text> · <time>`, painted
  * like a tool header (bold icon and label in `labelColor`, dim text and time).
  * The tool header ({@link formatToolHeaderRows}) uses the same paint.
  */
@@ -1084,7 +1081,7 @@ export function clampBodyWithHint(
 
 /**
  * Outer-row clamp for a fully-composed transcript line including its
- * gutter prefix (`  ╭ …` / `  │ …` / `  ╰ …`). When `cols` is known
+ * gutter prefix (` ╭ …` / `  │ …` / `  ╰ …`). When `cols` is known
  * and the row's display width exceeds it, truncate to fit with the
  * standard `...(+Nch)` hint marker; otherwise pass through verbatim.
  *
@@ -1132,7 +1129,7 @@ export function clampTranscriptRow(row: string, cols?: number): string {
  * signal to add one blank row of breathing room before the next block.
  *
  * The discriminator must be specific to the **outer-gutter** position
- * (immediately after the 2 leading spaces and any ANSI prefix), NOT a
+ * (immediately after the 1 leading space and any ANSI prefix), NOT a
  * blanket "anywhere in the line" check : body content can legitimately
  * carry `╰` as a tree-last connector (e.g. the tasks plugin's `treeLast`
  * glyph in the subtask block), in titles, in user-supplied filenames,
@@ -1153,7 +1150,7 @@ export function clampTranscriptRow(row: string, cols?: number): string {
  *   "  │ note: file named ╰.txt"                   ← body content
  * ```
  */
-// Match the outer-gutter `╰`: start-of-line, optional ≤2 leading spaces
+// Match the outer-gutter `╰`: start-of-line, optional ≤1 leading space
 // (the gutter indent), then any number of ANSI CSI SGR sequences
 // (`\x1b[<digits-and-semicolons>m`), then the `╰` glyph. Anchored at
 // `^` so it cannot fire on `╰` appearing later in the body.
@@ -1161,7 +1158,7 @@ export function clampTranscriptRow(row: string, cols?: number): string {
 // Why CSI-only: every glyph emitted at this position goes through one of
 // the `c.*` color combinators in this file, which exclusively use SGR
 // (CSI `m`) sequences : we don't need to handle OSC / DCS / etc. here.
-const OUTER_FRAME_CLOSE_RE = /^ {0,2}(?:\x1b\[[\d;]*m)*╰/
+const OUTER_FRAME_CLOSE_RE = /^ ?(?:\x1b\[[\d;]*m)*╰/
 
 /**
  * Detect whether a transcript line is the outermost-gutter `╰` closer of
@@ -1171,7 +1168,7 @@ const OUTER_FRAME_CLOSE_RE = /^ {0,2}(?:\x1b\[[\d;]*m)*╰/
  * to emit the extra trailing `\n` that visually separates one tool block
  * from the next.
  *
- * Strict anchor at `^`, ≤2 leading spaces (the outer gutter indent),
+ * Strict anchor at `^`, ≤1 leading space (the outer gutter indent),
  * optional SGR CSI sequences for color, then `╰`. NOT a substring match —
  * see regression coverage in `src/agent.outer-frame-close.test.ts`.
  */
@@ -1348,7 +1345,7 @@ export function formatToolPreview(
     const body = clean(footer === undefined ? display.replace(/\n$/, "") : display)
     const dlines = body.length === 0 ? [] : body.split("\n")
     if (dlines.length === 0 && footer === undefined) {
-      out.push(`  ${tint("╰")}`)
+      out.push(` ${tint("╰")}`)
       return out
     }
     // Diff tools get a line-number gutter and wrap-then-cut rows (see
@@ -1370,13 +1367,13 @@ export function formatToolPreview(
         const isLastFrag = fi === fragments.length - 1
         const conn = footer === undefined && isLastLine && isLastFrag ? "╰" : "│"
         const fragLine = fragments[fi]
-        out.push(fragLine.length === 0 ? `  ${tint(conn)}` : `  ${tint(conn)} ${fragLine}`)
+        out.push(fragLine.length === 0 ? ` ${tint(conn)}` : ` ${tint(conn)} ${fragLine}`)
       }
     }
     if (footer !== undefined) {
-      if (newFile && footer.length > 0) out.push(`  ${tint("┊")}`)
+      if (newFile && footer.length > 0) out.push(` ${tint("┊")}`)
       const footerLine = clampToolPreviewBodyLine(footer, bodyWidth)
-      out.push(footerLine.length === 0 ? `  ${tint("╰")}` : `  ${tint("╰")} ${footerLine}`)
+      out.push(footerLine.length === 0 ? ` ${tint("╰")}` : ` ${tint("╰")} ${footerLine}`)
     }
     return out
   }
@@ -1485,11 +1482,11 @@ export function formatToolPreview(
     // Last rendered line is `╰` only when there's no footer below it.
     const isLast = i === totalRender - 1 && footerStat === null
     const connector = isLast ? "╰" : "│"
-    out.push(`  ${tint(connector)} ${color(renderedLines[i])}`)
+    out.push(` ${tint(connector)} ${color(renderedLines[i])}`)
   }
   if (footerStat !== null) {
-    out.push(`  ${tint("┊")}`)
-    out.push(`  ${tint("╰")} ${c.dim(footerStat)}`)
+    out.push(` ${tint("┊")}`)
+    out.push(` ${tint("╰")} ${c.dim(footerStat)}`)
   }
   return out
 }
@@ -1508,8 +1505,8 @@ export function formatRefusalRows(
   tint: AnsiWrapper = c.dimCyan,
 ): string[] {
   return [
-    `  ${tint("│")} ${c.boldRed("⊘")} ${c.dim(message)}`,
-    `  ${tint("╰")} ${c.dim(`(refused by ${refusedBy})`)}`,
+    ` ${tint("│")} ${c.boldRed("⊘")} ${c.dim(message)}`,
+    ` ${tint("╰")} ${c.dim(`(refused by ${refusedBy})`)}`,
   ]
 }
 
@@ -1521,7 +1518,7 @@ export function formatRefusalRows(
  * `tint` paints the `╰` glyph (default `c.dimCyan`).
  */
 export function formatModeCloseRow(labelDisplay: string, tint: AnsiWrapper = c.dimCyan): string {
-  return `  ${tint("╰")} ${c.dim(`active mode: ${labelDisplay}`)}`
+  return ` ${tint("╰")} ${c.dim(`active mode: ${labelDisplay}`)}`
 }
 
 /**
@@ -1532,7 +1529,7 @@ export function formatModeCloseRow(labelDisplay: string, tint: AnsiWrapper = c.d
  * `tint` paints the `│` glyph (default `c.dimCyan`).
  */
 export function formatStreamBodyRow(line: string, tint: AnsiWrapper = c.dimCyan): string {
-  return `  ${tint("│")} ${c.dim(line)}`
+  return ` ${tint("│")} ${c.dim(line)}`
 }
 
 /**
@@ -1593,18 +1590,18 @@ export function renderStreamedTail(opts: {
   // `bufferedLastLine` was already width-clamped in `flushLineToBuffer`.
   const writeLastLine = (connector: string) => {
     if (bufferedLastLine === null) {
-      writeTranscript(`  ${tint(connector)}`)
+      writeTranscript(` ${tint(connector)}`)
       return
     }
     writeTranscript(
       bufferedLastLine.length === 0
-        ? `  ${tint(connector)}`
-        : `  ${tint(connector)} ${color(bufferedLastLine)}`,
+        ? ` ${tint(connector)}`
+        : ` ${tint(connector)} ${color(bufferedLastLine)}`,
     )
   }
 
   if (bufferedLastLine === null) {
-    writeTranscript(`  ${tint("╰")} ${c.dim(footer ?? "(no output)")}`)
+    writeTranscript(` ${tint("╰")} ${c.dim(footer ?? "(no output)")}`)
     return
   }
 
@@ -1614,8 +1611,8 @@ export function renderStreamedTail(opts: {
   }
 
   writeLastLine("\u2502")
-  writeTranscript(`  ${tint("┊")}`)
-  writeTranscript(`  ${tint("╰")} ${c.dim(footer)}`)
+  writeTranscript(` ${tint("┊")}`)
+  writeTranscript(` ${tint("╰")} ${c.dim(footer)}`)
 }
 
 /**

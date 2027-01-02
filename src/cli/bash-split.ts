@@ -67,18 +67,11 @@ import { displayWidth } from "@minimal-agent/core/plugin-api/utils/term-width"
  * Default cell budget consumed by the bordered Bash tool header before
  * the command body starts. Mirrors the shape
  *
- *     `  ╭ » Bash  $ `
- *      ↑↑↑↑↑↑↑↑↑↑↑↑↑↑
- *      14 cells
+ *     ` ╭ » Bash  $ `
  *
- * (2 leading spaces, `╭`, space, `»`, space, `Bash`, two spaces, `$`,
- * space). Callers can override the value if their prefix differs.
- *
- * Keeping this here rather than baking the literal 14 into
- * {@link shouldSoftSplit} means the splitter can be reused by other
- * renderers (different prefixes) without duplicating the predicate.
+ * Callers can override the value if their prefix differs.
  */
-export const BASH_HEADER_PREFIX_CELLS_DEFAULT = 14
+export const BASH_HEADER_PREFIX_CELLS_DEFAULT = 13
 
 /**
  * Top-level shell operators we split on, in **longest-prefix-first**

@@ -618,7 +618,7 @@ export async function replayToScrollback(
             sink.write(`${line}\n`)
           }
         } else {
-          sink.write(`  ${tint("╰")} ${c.dim("(no result on disk)")}\n`)
+          sink.write(` ${tint("╰")} ${c.dim("(no result on disk)")}\n`)
         }
         tail = "card"
       }

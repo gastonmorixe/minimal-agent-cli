@@ -35,7 +35,7 @@ const violet = frameTint({ color: "violet" })
 
 /** The SGR open of the frame glyph at the start of a row, or null. */
 function frameOpen(row: string): string | null {
-  return /^\n? {2}(\x1b\[[\d;]*m)[╭│┊╰]/.exec(row)?.[1] ?? null
+  return /^\n? (\x1b\[[\d;]*m)[╭│┊╰]/.exec(row)?.[1] ?? null
 }
 
 const editTool: ToolUseBlock = {
@@ -84,7 +84,7 @@ describe("frameTint", () => {
         key,
         known: true,
       })
-      const open = frameOpen(`  ${frameTint(pres)("│")}`)
+      const open = frameOpen(` ${frameTint(pres)("│")}`)
       expect(open).toBe(`\x1b[2;${PALETTE[key as keyof typeof PALETTE].slice(2)}`)
     }
   })
@@ -98,8 +98,8 @@ describe("formatToolHeaderRows frame tint", () => {
       cols: 100,
     })
     expect(rows.length).toBeGreaterThanOrEqual(2)
-    expect(rows[0]!.startsWith(`  ${ANSI_CODES.DIM_GOLD}╭${CLOSE} `)).toBe(true)
-    expect(rows.at(-1)).toBe(`  ${ANSI_CODES.DIM_GOLD}│${CLOSE}`)
+    expect(rows[0]!.startsWith(` ${ANSI_CODES.DIM_GOLD}╭${CLOSE} `)).toBe(true)
+    expect(rows.at(-1)).toBe(` ${ANSI_CODES.DIM_GOLD}│${CLOSE}`)
     for (const row of rows) expect(row).not.toContain(DIM_CYAN_OPEN)
   })
 
@@ -115,8 +115,8 @@ describe("formatToolHeaderRows frame tint", () => {
   it("keeps dimCyan for a tool with no presentation", () => {
     for (const presentation of [undefined, null, { icon: "x" }]) {
       const rows = formatToolHeaderRows({ tool: editTool, presentation, cols: 100 })
-      expect(rows[0]!.startsWith(`  ${DIM_CYAN_OPEN}╭${CLOSE} `)).toBe(true)
-      expect(rows.at(-1)).toBe(`  ${DIM_CYAN_OPEN}│${CLOSE}`)
+      expect(rows[0]!.startsWith(` ${DIM_CYAN_OPEN}╭${CLOSE} `)).toBe(true)
+      expect(rows.at(-1)).toBe(` ${DIM_CYAN_OPEN}│${CLOSE}`)
     }
   })
 })
@@ -150,8 +150,8 @@ describe("frame renderers take the tint", () => {
     expect(out.length).toBe(3)
     for (const row of out) expect(frameOpen(row)).toBe(ANSI_CODES.DIM_GOLD)
     // The defaults keep the old bytes.
-    expect(formatModeCloseRow("ASK")).toBe(`  ${c.dimCyan("╰")} ${c.dim("active mode: ASK")}`)
-    expect(formatStreamBodyRow("x")).toBe(`  ${c.dimCyan("│")} ${c.dim("x")}`)
+    expect(formatModeCloseRow("ASK")).toBe(` ${c.dimCyan("╰")} ${c.dim("active mode: ASK")}`)
+    expect(formatStreamBodyRow("x")).toBe(` ${c.dimCyan("│")} ${c.dim("x")}`)
   })
 
   it("the diagnostics panel takes the tint of its tool block", () => {
@@ -189,7 +189,7 @@ describe("frame rows that only some inputs reach take the tint", () => {
 
   it("the empty display closer (G3)", () => {
     expect(formatToolPreview("", false, "", { tool: "Task", tint: gold })).toEqual([
-      `  ${gold("╰")}`,
+      ` ${gold("╰")}`,
     ])
   })
 
@@ -200,7 +200,7 @@ describe("frame rows that only some inputs reach take the tint", () => {
       footer: c.dim("shown 10/12 L"),
       tint: gold,
     })
-    expect(rows.some((r) => r === `  ${gold("┊")}`)).toBe(true)
+    expect(rows.some((r) => r === ` ${gold("┊")}`)).toBe(true)
     for (const row of rows) expect(frameOpen(row)).toBe(ANSI_CODES.DIM_GOLD)
   })
 
@@ -213,7 +213,7 @@ describe("frame rows that only some inputs reach take the tint", () => {
       writeTranscript: (line) => out.push(line),
       tint: gold,
     })
-    expect(out).toEqual([`  ${gold("╰")} ${c.dim("(no output)")}`])
+    expect(out).toEqual([` ${gold("╰")} ${c.dim("(no output)")}`])
   })
 
   it("the +N more row of the diagnostics panel (G8)", () => {
@@ -225,7 +225,7 @@ describe("frame rows that only some inputs reach take the tint", () => {
     }))
     const rows = renderFindingsPanel(findings, { maxRows: 2, tint: gold })
     const more = rows.find((r) => r.includes("+2 more"))
-    expect(more?.startsWith(`  ${gold("┊")} `)).toBe(true)
+    expect(more?.startsWith(` ${gold("┊")} `)).toBe(true)
     for (const row of rows) expect(frameOpen(row)).toBe(ANSI_CODES.DIM_GOLD)
   })
 })
@@ -236,11 +236,11 @@ describe("outer frame closer with a tint", () => {
     expect(isOuterFrameClose(frameCloseRow("shown 2/9 L", gold))).toBe(true)
     expect(isOuterFrameClose(frameCloseRow("", violet))).toBe(true)
     expect(isOuterFrameClose(frameCloseRow("x", violet))).toBe(true)
-    expect(isOuterFrameClose(`  ${violet("│")} ╰ in the body`)).toBe(false)
+    expect(isOuterFrameClose(` ${violet("│")} ╰ in the body`)).toBe(false)
   })
 
   it("reopenFrameCloser keeps the tint", () => {
-    expect(reopenFrameCloser(frameCloseRow("x", gold))).toBe(`  ${gold("│")} x`)
+    expect(reopenFrameCloser(frameCloseRow("x", gold))).toBe(` ${gold("│")} x`)
   })
 })
 
@@ -257,7 +257,7 @@ describe("replay frame rows that only some sessions reach", () => {
       { toolPresentation: toolPresentationMap() },
     )
     const closer = replay.split("\n").find((l) => l.includes("(no result on disk)"))
-    expect(closer).toBe(`  ${gold("╰")} ${c.dim("(no result on disk)")}`)
+    expect(closer).toBe(` ${gold("╰")} ${c.dim("(no result on disk)")}`)
   })
 })
 
@@ -296,7 +296,7 @@ describe("live and replay frame parity", () => {
     )
     const sky = frameTint(TOOL_PRESENTATION.get("Read"))
     expect(live[0]).toContain(sky("╭"))
-    expect(live.at(-1)!.startsWith(`  ${sky("╰")}`)).toBe(true)
+    expect(live.at(-1)!.startsWith(` ${sky("╰")}`)).toBe(true)
     expect(replay).toContain(`${live.join("\n")}\n`)
   })
 
