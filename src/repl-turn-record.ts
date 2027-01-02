@@ -86,6 +86,8 @@ export class HistoryEditGuard {
   private kept: { text: string | null; inFile: boolean } | null = null
   /** True when the act of now changed the chat. */
   private done = false
+  /** True when the turn did not stop before the limit of the act of now. */
+  private late = false
 
   /**
    * Make the guard.
@@ -107,6 +109,7 @@ export class HistoryEditGuard {
     // The guard is set before the stop, so the loop takes no queued prompt after it.
     this.committing = true
     this.done = false
+    this.late = false
     try {
       if (this.deps && STOP_TURN_WORD.test(command.argv)) await this.stopTurn(this.deps)
       await run()
@@ -133,14 +136,15 @@ export class HistoryEditGuard {
     if (!deps.turnOwnsHistory()) return
     const settled = deps.settled.wait(REWIND_STOP_LIMIT_MS)
     deps.requestAbort()
-    await settled
+    this.late = !(await settled)
   }
 
   /**
    * The abort path of a turn with `rewindStop` calls it in place of the move
    * to the editor. The guard keeps the text of the stopped prompt until the
    * act ends. A turn that ends after its act ended (the limit came first)
-   * gives its text back at once, as for a failed act.
+   * gives its text back at once, as for a failed act, but it holds no row: the
+   * hold started at the end of the act.
    *
    * @param item - The stopped queue row.
    * @param inFile - True when `agent.run` started, so the prompt is in the session file.
@@ -149,7 +153,7 @@ export class HistoryEditGuard {
     const draft = item.retryDraft ?? item.text
     const text = goesToEditor(item) && draft.trim().length > 0 ? draft : null
     if (this.committing) this.kept = { text, inFile }
-    else this.deps?.stoppedBack?.({ text, failed: true })
+    else this.deps?.stoppedBack?.({ text, failed: true, only: "mark" })
   }
 
   /** The rewind host calls it after the write: the act of now changed the chat. */
@@ -159,10 +163,13 @@ export class HistoryEditGuard {
 
   /** Report the stopped prompt at the end of the act. The text never goes to a later act. */
   private release(): void {
-    const { kept, done } = this
+    const { kept, done, late } = this
     this.kept = null
     this.done = false
-    if (!kept) return
+    if (!kept) {
+      if (late && !done) this.deps?.stoppedBack?.({ text: null, failed: true, only: "hold" })
+      return
+    }
     // The text goes back when the act failed, or when the prompt is in no file.
     const back = !done || !kept.inFile
     this.deps?.stoppedBack?.({ text: back ? kept.text : null, failed: !done })

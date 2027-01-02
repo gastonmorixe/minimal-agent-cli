@@ -1364,6 +1364,7 @@ export async function runReplLiveArea(
         rewind.finishStopped(abortDeps, { turn, item, rollback, stale })
       } else if (turnError) {
         const original = retryOrigins.get(item) ?? item
+        const restoreNotes = rewind.keepNotes()
         await handleTurnFailure(turnError, item, {
           agent,
           original,
@@ -1376,6 +1377,8 @@ export async function runReplLiveArea(
           retry: (text) =>
             enqueuePrompt(text, [], undefined, "recovery", { ownTurn: true }, 0, original),
         })
+        // Both rollback and compaction can drop notes. Retry text excludes sideband blocks.
+        restoreNotes()
       } else if (wroteOutput && !lastChunkEndedWithNewline) {
         // Terminate the partial response line so the next stream write (or
         // the editor's submit flush) starts at column 0. No extra blank

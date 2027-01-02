@@ -144,7 +144,11 @@ export async function startRepl(o: StartOptions = {}) {
   const fake: ReplAgentLike = {
     pluginLoader: () => loader,
     agentCore: () =>
-      ({ replaceMessages: () => log.push("replace"), addSessionContext: () => {} }) as never,
+      ({
+        replaceMessages: () => log.push("replace"),
+        addSessionContext: () => {},
+        history: () => [],
+      }) as never,
     rollbackPendingTurn: () => false,
     notePreviousTurnAborted: () => void log.push("noteAborted"),
     isSessionStale: () => {

@@ -126,6 +126,17 @@ describe("--resume after a rewind", () => {
     expect(record.indexOf("next")).toBeLessThan(record.indexOf(NOTE))
   }, 60000)
 
+  it.each(["json", "stream-json"])(
+    "the %s output route carries the note too",
+    async (format) => {
+      const { home, sessions } = makeHome(`rewound-${format}`, true)
+      const sent = await runCli(home, ["--resume", SID, "-p", "next", "--output-format", format])
+      expect(sent.exitCode).toBe(0)
+      expect(sentRecord(sessions).split(NOTE)).toHaveLength(2)
+    },
+    60000,
+  )
+
   it("a record of the old flow prints a row only with the switch on", async () => {
     const { home, sessions } = makeHome("old", false)
     const old = { kind: "history_edit", ts: AT, targetUserId: "gone" }

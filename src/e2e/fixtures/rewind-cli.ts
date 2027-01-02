@@ -39,6 +39,14 @@ export const REWIND_PLUGINS = [
 /** The prompts of the saved session, oldest first. */
 export const PROMPTS = ["first question", "second question", "third question", "fourth question"]
 
+/**
+ * The wait before an `Enter` that runs an act. The plugin (`GUARD_MS` of
+ * `ma-history-edit-plugin`, 250 ms) ignores an `Enter` that runs an act or
+ * answers a question when it comes too fast after the last `Enter`, after the
+ * command, or after the first view of the list. So a reflex key never cuts.
+ */
+export const ACT_ENTER_WAIT_MS = 350
+
 /** One record of a session file. */
 export type SessionRecord = Record<string, unknown> & { kind: string }
 
@@ -316,6 +324,12 @@ export class RewindCli {
 
   key(bytes: string): void {
     this.proc.terminal?.write(bytes)
+  }
+
+  /** Press the `Enter` that runs an act, after {@link ACT_ENTER_WAIT_MS}. */
+  async act(): Promise<void> {
+    await Bun.sleep(ACT_ENTER_WAIT_MS)
+    this.key("\r")
   }
 
   /** Type a text and wait until the editor ends with it. */

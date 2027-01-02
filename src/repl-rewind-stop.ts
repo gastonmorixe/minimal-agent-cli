@@ -37,10 +37,15 @@ export interface HistorySettled {
  * the act worked and the prompt was in the session file, or nobody typed the
  * prompt. `failed` is true when the act removed nothing. Then the model must
  * get the stop mark, and the typed queue rows must wait for the user.
+ *
+ * `only` splits the failed case when the turn did not stop before the limit.
+ * At the end of the act only the hold starts. At the end of the turn the model
+ * only gets the mark: a prompt that the user sent in between must run.
  */
 export interface StoppedBack {
   text: string | null
   failed: boolean
+  only?: "hold" | "mark"
 }
 
 /** What {@link putStoppedBack} needs from the live REPL. */
@@ -87,8 +92,8 @@ export function editorDraft(editor: DraftEditor): string {
  */
 export function putStoppedBack(deps: StoppedBackDeps, back: StoppedBack): void {
   if (back.failed) {
-    deps.noteAborted()
-    deps.hold.start(deps.queue)
+    if (back.only !== "hold") deps.noteAborted()
+    if (back.only !== "mark") deps.hold.start(deps.queue)
   }
   if (back.text !== null && deps.editor.prependToSavedDraft?.(back.text) !== true) {
     const parts = [back.text, editorDraft(deps.editor)]

@@ -40,6 +40,8 @@ import {
 
 import { recordedAgentVersion } from "../cli/build-info.ts"
 import { redactArgv } from "../cli/redact-argv.ts"
+import { pendingRewindNote } from "../repl-rewind.ts"
+import { rewindUxWish } from "../repl-rewind-flag.ts"
 import type { CommandOutput } from "../ui/command-output.ts"
 import { openFileTracking } from "./file-tracking-boot.ts"
 
@@ -55,6 +57,8 @@ export interface HostResume {
   readonly deps: BuildAgentCoreDeps
   /** Messages in the resumed model history. */
   readonly messageCount: number
+  /** The note of a rewind that the model did not answer yet, or null. */
+  readonly rewindNote: string | null
 }
 
 /** An Error with a `code`, so a host-mode entry can map it to a protocol error. */
@@ -69,6 +73,7 @@ function codedError(code: string, message: string): Error & { code: string } {
  * @param base - the boot session deps.
  * @param dir - the sessions directory. Defaults to the configured one.
  * @param output - the warning stream. Defaults to stderr.
+ * @param env - the environment with the rewind switch. Defaults to `process.env`.
  * @returns the deps for `openAgentCoreSession`, with `sessionId` not set.
  * @throws Error with `code` {@link SESSION_NOT_FOUND} when the id is not a
  *   UUID or no session file has it. Other read errors throw unchanged.
@@ -78,6 +83,7 @@ export function prepareHostResume(
   base: BuildAgentCoreDeps,
   dir: string = defaultSessionsDir(),
   output: CommandOutput = process.stderr,
+  env: Record<string, string | undefined> = process.env,
 ): HostResume {
   if (!UUID_RE.test(sid) || !existsSync(sessionFilePath(sid, dir))) {
     throw codedError(SESSION_NOT_FOUND, `no saved session ${JSON.stringify(sid)} to resume`)
@@ -90,6 +96,9 @@ export function prepareHostResume(
   const loaded = loadSession(sid, dir, { sideband })
   const checkpoint: RoundCheckpoint | null = lastTurnRoundCheckpoint(loaded.records)
   const initialThinkingPolicy = lastThinkingPolicy(loaded.records)
+  // As in `session-store-boot.ts`: refuse an append after another process
+  // rewound the session, and sweep what a crashed rewind left behind.
+  const on = rewindUxWish(env)
   const store = SessionStore.open({
     sid,
     dir,
@@ -103,6 +112,8 @@ export function prepareHostResume(
     ...(base.providerId ? { provider: base.providerId } : {}),
     ...(base.credentialName ? { credentialName: base.credentialName } : {}),
     existsOk: true,
+    staleCheck: on,
+    rewindSweep: on,
   })
   store.setSideband(sideband)
   try {
@@ -132,5 +143,6 @@ export function prepareHostResume(
       ...(initialThinkingPolicy ? { initialThinkingPolicy } : {}),
     },
     messageCount: loaded.messages.length,
+    rewindNote: on ? pendingRewindNote(loaded.records) : null,
   }
 }

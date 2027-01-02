@@ -11,6 +11,7 @@
  * @module repl-rewind-wiring
  */
 
+import type { SidebandReader } from "@minimal-agent/core/host/sideband"
 import type { UserRecordOrigin } from "@minimal-agent/core/host-kit/session-store"
 import type { PromptSource } from "@minimal-agent/core/plugin-api/types/plugin"
 import type { AbortBus } from "./bus/abort-bus.ts"
@@ -19,7 +20,7 @@ import type { ReplAgentLike, ReplEditor } from "./repl.ts"
 import type { ReplQueueItem } from "./repl-compact-wiring.ts"
 import type { EditorHooksLoader } from "./repl-editor-hooks.ts"
 import { originOfItem, originOfItems } from "./repl-origin.ts"
-import { createRewindHost, type RewindHost } from "./repl-rewind.ts"
+import { createRewindHost, keepNotes, type RewindHost } from "./repl-rewind.ts"
 import { rewindUxWish } from "./repl-rewind-flag.ts"
 import {
   createQueueHold,
@@ -69,7 +70,10 @@ type WiringEditor = Pick<
 >
 
 /** The loader methods that the wiring uses. */
-type WiringLoader = EditorHooksLoader & { setRewindHandler?(handler: RewindHost): void }
+type WiringLoader = EditorHooksLoader & {
+  setRewindHandler?(handler: RewindHost): void
+  sideband?(): Pick<SidebandReader, "find">
+}
 
 /** Collaborators from the live-area closure. */
 export interface RewindWiringDeps {
@@ -135,6 +139,11 @@ export interface RewindWiring {
   band(columns: number): string | null
   /** True when `err` says that another process replaced the session file. */
   isStaleError(err: unknown): boolean
+  /**
+   * Call it before the rollback or the recovery of a failed turn, and call the
+   * result after it: a rewind note that the model did not answer stays.
+   */
+  keepNotes(): () => void
   /** Finish a stopped turn: the echo, the rollback, and where its prompt goes. */
   finishStopped(deps: AbortDeps, stopped: StoppedTurn): void
   dispose(): void
@@ -227,6 +236,11 @@ export function createRewindWiring(deps: RewindWiringDeps): RewindWiring {
       },
       setMarker: (data) => host.setMarker(data),
     })
+  }
+
+  const keep = (): (() => void) => {
+    const core = on ? agent.agentCore?.() : undefined
+    return core ? keepNotes(core, loader?.sideband?.()) : () => {}
   }
 
   const paintHint = (): void => {
@@ -333,7 +347,15 @@ export function createRewindWiring(deps: RewindWiringDeps): RewindWiring {
       return hold.bandText(queue, columns)
     },
     isStaleError: (err) => on && stale.isStaleError(err),
-    finishStopped(abort, { turn, item, rollback, stale: staleStop }) {
+    keepNotes: keep,
+    finishStopped(abort, { turn, item, rollback: undo, stale: staleStop }) {
+      const rollback =
+        undo &&
+        (() => {
+          const restore = keep()
+          undo()
+          restore()
+        })
       if (turn.rewindStop) {
         abortTurn(abort, item, rollback, { keepQueue: true })
         historyEdit.stopped(item, rollback !== undefined)

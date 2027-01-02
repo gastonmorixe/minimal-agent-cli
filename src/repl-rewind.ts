@@ -10,6 +10,7 @@
  * @module repl-rewind
  */
 
+import type { SidebandReader } from "@minimal-agent/core/host/sideband"
 import { parseCommandLine } from "@minimal-agent/core/host-kit/command-registry"
 import type { AgentCore } from "@minimal-agent/core/sdk/agent-core"
 import type { Message } from "@minimal-agent/core/sdk/messages"
@@ -52,6 +53,9 @@ const REFUSED = {
   "no-core": { code: "busy", text: "The session is not ready. Nothing was removed." },
 } as const
 
+/** The end of each note: the act and its time. See {@link withTime}. */
+const NOTE_END = /\((?:rewind|undo) at \d{1,2}:\d\d(?::\d\d)?\)$/
+
 const two = (value: number): string => String(value).padStart(2, "0")
 
 /**
@@ -59,7 +63,7 @@ const two = (value: number): string => String(value).padStart(2, "0")
  * already in the history, so 2 acts on one prompt need 2 different texts.
  */
 function withTime(note: string, kind: "rewind" | "undo", at: Date): string {
-  if (/\((?:rewind|undo) at \d{1,2}:\d\d(?::\d\d)?\)$/.test(note)) return note
+  if (NOTE_END.test(note)) return note
   const time = [at.getHours(), at.getMinutes(), at.getSeconds()].map(two).join(":")
   return `${note} (${kind} at ${time})`
 }
@@ -131,6 +135,53 @@ export function createRewindHost(deps: RewindHostDeps): RewindHost {
   }
 }
 
+/** The notes in the user messages of `messages`. */
+function notesIn(sideband: NoteReader | undefined, messages: readonly Message[]): string[] {
+  const notes: string[] = []
+  for (const { role, content } of messages) {
+    if (role !== "user" || typeof content === "string") continue
+    for (const block of content) {
+      if (block.type !== "text") continue
+      // The retry after a context overflow has the note in its prompt, with no block mark.
+      const nodes = sideband?.find(block.text, { kinds: ["policy"] }) ?? []
+      let texts = nodes.map((node) => node.body ?? "")
+      // With no codec, core writes each text on its own line with no tag.
+      if (nodes.length === 0 && block.sideband?.kind === "policy") texts = block.text.split("\n")
+      notes.push(...texts.filter((text) => NOTE_END.test(text)))
+    }
+  }
+  return notes
+}
+
+/** The sideband call that reads the text of a note. */
+type NoteReader = Pick<SidebandReader, "find">
+
+/**
+ * Keep the notes that the model did not answer yet. Call it before a rollback
+ * or a recovery of the turn, and call the result after it. Core gives a note to
+ * one message, so a rollback of that message drops the note. The result queues
+ * each dropped note again. A note that still waits in the queue of core is not
+ * in the history, so it is never queued 2 times.
+ *
+ * @param core - The live core.
+ * @param sideband - The codec of the loader. Omit it when no codec is loaded.
+ * @returns The step to run after the rollback.
+ */
+export function keepNotes(
+  core: Pick<AgentCore, "history" | "addSessionContext">,
+  sideband?: NoteReader,
+): () => void {
+  const before = core.history()
+  const answered = before.findLastIndex((message) => message.role === "assistant")
+  const sent = notesIn(sideband, before.slice(answered + 1))
+  return () => {
+    if (sent.length === 0) return
+    const left = new Set(notesIn(sideband, core.history()))
+    const lost = sent.filter((text) => !left.has(text))
+    core.addSessionContext(lost.map((text) => ({ text, position: "after" })))
+  }
+}
+
 /** The fields of a raw record that the note needs. Each one can be absent. */
 interface NoteRecord {
   kind?: unknown
@@ -139,8 +190,10 @@ interface NoteRecord {
 }
 
 /**
- * Find the note of an act that has no user record after it, for example after
- * a "Rewind and stop". A resumed session gives this note to the model.
+ * Find the note of an act that has no reply after it, for example after a
+ * "Rewind and stop". A user record is no proof that the model got the note: its
+ * turn can be rolled back. A resumed session gives this note to the model. Core
+ * drops it when the history already has it.
  *
  * @param records - The raw session records.
  * @returns The full note, or null.
@@ -148,7 +201,7 @@ interface NoteRecord {
 export function pendingRewindNote(records: readonly unknown[]): string | null {
   for (let i = records.length - 1; i >= 0; i--) {
     const record = records[i] as NoteRecord | null | undefined
-    if (record?.kind === "user") return null
+    if (record?.kind === "assistant") return null
     if (record?.kind !== "history_edit" && record?.kind !== "history_restore") continue
     const text = record.notePending?.text
     if (typeof text !== "string" || !text.trim()) return null

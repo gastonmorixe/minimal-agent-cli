@@ -8,7 +8,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
 import { siblingPluginOrSkip } from "../test-utils/sibling-repo.ts"
-import { PROMPTS, REWIND_PLUGINS, type RewindCli, RewindWorld } from "./fixtures/rewind-cli.ts"
+import {
+  ACT_ENTER_WAIT_MS,
+  PROMPTS,
+  REWIND_PLUGINS,
+  type RewindCli,
+  RewindWorld,
+} from "./fixtures/rewind-cli.ts"
 
 const TIMEOUT = 60_000
 const DOWN = "\x1b[B"
@@ -38,18 +44,22 @@ async function stageSecond(cli: RewindCli): Promise<void> {
 async function rewindToSecond(cli: RewindCli): Promise<void> {
   await stageSecond(cli)
   await cli.type(" again")
-  cli.key(ENTER)
+  await cli.act()
   await cli.printed("reply to: second question again")
 }
 
-/** `/undo` from the slash menu, then `Enter` in the list. */
-async function undo(cli: RewindCli, title: string): Promise<void> {
+/** `/undo` from the slash menu: the list opens with the undo row. */
+async function openUndo(cli: RewindCli): Promise<void> {
   cli.key("/undo")
   await cli.sees("Bring back the chat that the last rewind removed")
   cli.key(ENTER)
   await cli.sees("Enter undo")
-  await Bun.sleep(300)
-  cli.key(ENTER)
+}
+
+/** `/undo`, then `Enter` in the list. */
+async function undo(cli: RewindCli, title: string): Promise<void> {
+  await openUndo(cli)
+  await cli.act()
   await cli.printed(title)
 }
 
@@ -67,7 +77,7 @@ describe.skipIf(!HAVE_PLUGINS)("the new rewind in the real CLI", () => {
 
       await cli.type(" again")
       await cli.sees("· edited")
-      cli.key(ENTER)
+      await cli.act()
       await cli.printed("reply to: second question again")
       await cli.until("the draft", () => cli.editor() === "my draft")
 
@@ -134,6 +144,27 @@ describe.skipIf(!HAVE_PLUGINS)("the new rewind in the real CLI", () => {
   )
 
   test(
+    "an Enter that comes at once after the Enter of /undo runs no undo",
+    async () => {
+      const cli = await world.start()
+      await rewindToSecond(cli)
+      const before = world.raw()
+      await openUndo(cli)
+      cli.key(ENTER)
+      await Bun.sleep(ACT_ENTER_WAIT_MS)
+      expect(world.raw()).toBe(before)
+      expect(cli.text()).not.toContain("↶ Undo ·")
+      await cli.sees("Enter undo")
+
+      // The wait is over: the same key runs the undo.
+      cli.key(ENTER)
+      await cli.printed("↶ Undo · the chat of")
+      expect(world.prompts()).toEqual(PROMPTS)
+    },
+    TIMEOUT,
+  )
+
+  test(
     "a rewind while a turn runs: one question, the turn stops, the queue runs after the new prompt",
     async () => {
       const cli = await world.start()
@@ -156,7 +187,7 @@ describe.skipIf(!HAVE_PLUGINS)("the new rewind in the real CLI", () => {
       cli.key(ENTER)
       await cli.sees("Stop the running turn?")
       expect(world.copies()).toEqual([])
-      cli.key(ENTER)
+      await cli.act()
 
       await cli.printed("reply to: queued two")
       expect(cli.text()).toContain("↶ Rewound to prompt 5 of 5")
@@ -185,7 +216,7 @@ describe.skipIf(!HAVE_PLUGINS)("the new rewind in the real CLI", () => {
       await cli.sees("Enter rewind, send nothing")
       cli.key(ENTER)
       await cli.sees("Stop the running turn?")
-      cli.key(ENTER)
+      await cli.act()
       await cli.printed("· nothing sent")
       await cli.sees("1 typed prompt held until your next prompt")
       await cli.until("the old prompt", () => cli.editor() === "a slow question")
@@ -212,7 +243,7 @@ describe.skipIf(!HAVE_PLUGINS)("the new rewind in the real CLI", () => {
       await first.sees("Rewind and stop")
       first.key(DOWN)
       await first.sees("Enter rewind, send nothing")
-      first.key(ENTER)
+      await first.act()
       await first.printed("· nothing sent")
       expect(await first.quit()).toBe(0)
 

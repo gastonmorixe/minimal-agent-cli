@@ -221,7 +221,9 @@ describe("pendingRewindNote", () => {
   const edit = { kind: "history_edit", ts, mode: "stop", notePending: note }
   const user = { kind: "user", ts, content: "x" }
 
-  test("gives the note when no user record comes after it", () => {
+  test("gives the note when no reply comes after it, also after a user record", () => {
+    expect(pendingRewindNote([edit, user])).toBe(NOTE)
+    expect(pendingRewindNote([edit, user, { kind: "user_rollback", ts }])).toBe(NOTE)
     expect(pendingRewindNote([user, edit])).toBe(NOTE)
     expect(pendingRewindNote([user, edit, { kind: "attach", ts }, { kind: "meta" }])).toBe(NOTE)
     expect(pendingRewindNote([{ ...edit, kind: "history_restore" }])).toBe(NOTE)
@@ -232,8 +234,8 @@ describe("pendingRewindNote", () => {
     expect(pendingRewindNote([old])).toBe("The user went back. (rewind at 11:20:07)")
   })
 
-  test("gives null after a user record, with no note, and for bad data", () => {
-    expect(pendingRewindNote([edit, user])).toBeNull()
+  test("gives null after a reply, with no note, and for bad data", () => {
+    expect(pendingRewindNote([edit, user, { kind: "assistant", ts }])).toBeNull()
     expect(pendingRewindNote([{ kind: "history_edit", ts }])).toBeNull()
     expect(pendingRewindNote([{ ...edit, notePending: { firstRemoved: 1 } }])).toBeNull()
     expect(pendingRewindNote([edit, { kind: "history_edit", ts }])).toBeNull()

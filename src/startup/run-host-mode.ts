@@ -46,6 +46,8 @@ import type { ModelInfoSnapshot } from "@minimal-agent/core/plugin-api/types/plu
 import { AgentCore, type TurnResult } from "@minimal-agent/core/sdk/agent-core"
 import type { PromptSource } from "../cli/extract-prompt.ts"
 import { applyTurnWillStart } from "../repl-editor-hooks.ts"
+import { rewindUxWish } from "../repl-rewind-flag.ts"
+import { createStaleGate, type StaleGate } from "../repl-rewind-hold.ts"
 import { errorText } from "./core-text.ts"
 
 import { withHostPorts } from "./host-ports.ts"
@@ -122,6 +124,8 @@ export interface RunHostModeInput {
   readonly resolveTargetAuth?: ResolveTargetAuth
   /** Where `resumeSession` reads saved sessions. Injectable for tests. Defaults to the configured dir. */
   readonly sessionsDir?: string
+  /** The environment with the rewind switch. Injectable for tests. Defaults to `process.env`. */
+  readonly env?: Record<string, string | undefined>
 }
 
 /**
@@ -437,7 +441,7 @@ function buildHostRuntime(
     const resume =
       resumeSid === undefined
         ? undefined
-        : prepareHostResume(resumeSid, sessionDeps, input.sessionsDir, stderr)
+        : prepareHostResume(resumeSid, sessionDeps, input.sessionsDir, stderr, input.env)
     opened = true
     const sid = resumeSid ?? input.sessionId
     const deps = resume?.deps ?? sessionDeps
@@ -454,6 +458,9 @@ function buildHostRuntime(
       sessionId: sid,
     })
     liveAgentCore = session.agentCore()
+    if (resume?.rewindNote) {
+      liveAgentCore.addSessionContext([{ text: resume.rewindNote, position: "after" }])
+    }
     // The same side effects as the TUI: the env and the `target.didSwitch` bus event.
     followLiveTarget(liveAgentCore, { loader: input.loader })
     void input.hostLifecycle.sessionStart?.({ sid, cwd: process.cwd(), model: sessionDeps.model })
@@ -476,6 +483,7 @@ function buildHostRuntime(
       stderr,
       () => closed,
       () => sessionDeps.modeManager?.activeId() ?? null,
+      rewindUxWish(input.env) ? createStaleGate(() => deps.store?.isStale() === true) : null,
     )
     return {
       sessionId: sid,
@@ -595,14 +603,25 @@ interface OneShotSetters {
   setNextRunTemperature(temperature: number | undefined): void
 }
 
+/** The text of a run that stops because another process rewound the session. */
+const REWOUND_ELSEWHERE_TEXT =
+  "Another process rewound this session. The run stopped and nothing more is saved. Resume the session to go on."
+
 function hostSessionRun(
   session: Session,
   loader: PluginLoader,
   stderr: Pick<NodeJS.WriteStream, "write">,
   isClosed: () => boolean,
   activeMode: () => string | null = () => null,
+  stale: StaleGate | null = null,
 ): HostSession["run"] {
   let busy = false
+  /** The clear error for a session that another process rewound. One line on stderr for each session. */
+  const rewound = (): Error => {
+    if (stale?.notice()) stderr.write(`[host-mode] error: ${REWOUND_ELSEWHERE_TEXT}\n`)
+    return Object.assign(new Error(REWOUND_ELSEWHERE_TEXT), { code: "rewound_elsewhere" })
+  }
+  const clear = (err: unknown): unknown => (stale?.isStaleError(err) ? rewound() : err)
   // One warning per session per unsupported option.
   const warned = new Set<string>()
   const armSetter = <K extends keyof OneShotSetters>(
@@ -634,6 +653,8 @@ function hostSessionRun(
     const started = (async (): Promise<
       AsyncIterable<SessionEntry> & { readonly result: Promise<TurnResult> }
     > => {
+      // Before the hooks and the request: a later append can only fail.
+      if (stale?.blocked()) throw rewound()
       const turn = await applyTurnWillStart(loader, text, {
         sid: session.id,
         agentMode: activeMode(),
@@ -681,7 +702,11 @@ function hostSessionRun(
       return inner
     })()
     started.catch(idle)
-    const result = started.then((inner) => inner.result)
+    const result = started
+      .then((inner) => inner.result)
+      .catch((err: unknown) => {
+        throw clear(err)
+      })
     // Same rule as `Session.run`: a caller that only reads the entries
     // must not see an unhandled rejection of `result`.
     result.catch(() => {})
@@ -689,7 +714,11 @@ function hostSessionRun(
       result,
       [Symbol.asyncIterator](): AsyncIterator<SessionEntry> {
         return (async function* drain(): AsyncGenerator<SessionEntry, void, undefined> {
-          yield* await started
+          try {
+            yield* await started
+          } catch (err) {
+            throw clear(err)
+          }
         })()
       },
     }

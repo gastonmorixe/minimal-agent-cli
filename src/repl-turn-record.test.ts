@@ -379,7 +379,22 @@ describe("the stopped prompt is kept until the act ends (spec 5.8 item 5)", () =
   test("a turn that ends after the act ended (the 10 s limit): the text goes back at once", () => {
     const { guard, back } = guardWith({ value: false })
     guard.stopped(row("typed", { source: "user" }), true)
-    expect(back).toEqual([{ text: "typed", failed: true }])
+    expect(back).toEqual([{ text: "typed", failed: true, only: "mark" }])
+  })
+
+  test("the limit came first: the hold starts at the end of the act, not at the end of the turn", async () => {
+    const { guard, settled, back } = guardWith({ value: true })
+    const done = guard.dispatch(
+      "/history-edit commit 17 stop-turn",
+      async () => {},
+      () => {},
+    )
+    await Bun.sleep(5)
+    settled.end(false)
+    await done
+    expect(back).toEqual([{ text: null, failed: true, only: "hold" }])
+    guard.stopped(row("typed", { source: "user" }), true)
+    expect(back.slice(1)).toEqual([{ text: "typed", failed: true, only: "mark" }])
   })
 
   test("an act with no stopped turn reports nothing", async () => {
@@ -458,6 +473,30 @@ describe("the stopped prompt is kept until the act ends (spec 5.8 item 5)", () =
       () => {},
     )
     expect(back).toEqual([{ text: "typed", failed: true }])
+  })
+
+  test("putStoppedBack: a late turn does not hold a prompt that came after the act", () => {
+    const hold = createQueueHold()
+    const queue = [row("old", { source: "user" })]
+    const log: string[] = []
+    const deps = {
+      queue,
+      hold,
+      editor: { setBuffer: (text: string) => log.push(`buffer:${text}`) },
+      noteAborted: () => log.push("note"),
+      persistQueue: () => {},
+      renderDecoration: () => {},
+    }
+    putStoppedBack(deps, { text: null, failed: true, only: "hold" })
+    expect(queue[0]?.held).toBe(true)
+    expect(log).toEqual([])
+    // The user sends a prompt: it ends the hold and goes first.
+    hold.end(queue)
+    queue.unshift(row("new", { source: "user" }))
+    putStoppedBack(deps, { text: "stopped", failed: true, only: "mark" })
+    expect(log).toEqual(["note", "buffer:stopped"])
+    expect(hold.nextIndex(queue)).toBe(0)
+    expect(queue.map((item) => item.text)).toEqual(["new", "old"])
   })
 
   test("putStoppedBack: a failed act holds the typed rows and tells the model", () => {

@@ -1271,7 +1271,7 @@ async function runEntrypoint(io: EntrypointIo, failure: StreamFailureState): Pro
         // session.willStart context too (the agent above never runs there).
         openEventStreamSession: () =>
           openWorkerSession(
-            sessionContext,
+            [...(resumed?.pendingRewindNote ?? []), ...sessionContext],
             openAgentCoreSession(
               // S23/S28: status rows and plugin-bus telemetry, like the REPL.
               withHostPorts({
