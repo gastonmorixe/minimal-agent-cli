@@ -286,13 +286,13 @@ describe("global flags", () => {
 })
 
 describe("env", () => {
-  test("58 visible rows, as in root help", () => {
-    expect(reg.env.filter((e) => e.hidden !== true).length).toBe(58)
+  test("70 visible rows, as in root help", () => {
+    expect(reg.env.filter((e) => e.hidden !== true).length).toBe(70)
   })
 
-  test("21 visible rows carry a value hint (NAME=1 or NAME=0)", () => {
+  test("23 visible rows carry a value hint (NAME=1 or NAME=0)", () => {
     const set = reg.env.filter((e) => e.set !== undefined)
-    expect(set.length).toBe(21)
+    expect(set.length).toBe(23)
     expect(set.every((e) => e.set === "1" || e.set === "0")).toBe(true)
   })
 
@@ -306,12 +306,9 @@ describe("env", () => {
     // Variables a global flag names but root help does not list as an env
     // row today. M-8d decides whether they get their own row.
     const unlisted = new Set([
-      "MINIMAL_AGENT_CACHE_TTL",
       "MINIMAL_AGENT_CACHE_ANCHOR",
       "MINIMAL_AGENT_THINKING_HISTORY",
-      "MINIMAL_AGENT_SERVICE_TIER",
       "MINIMAL_AGENT_CREDENTIAL_NAME",
-      "MINIMAL_AGENT_PLATFORM",
       "MINIMAL_AGENT_SESSION_ID",
       "VERBOSE",
       // SPEC-ONESHOT, hidden until wired. The env row comes with the wiring.

@@ -12,7 +12,12 @@
 import { describe, expect, test } from "bun:test"
 import type { CatalogCliEntry, HelpModel } from "@minimal-agent/core/plugin-api/types/cli-contract"
 import { builtinRegistry } from "../cli/registry/index.ts"
-import { findHostMode, hostModeRows, pluginNoteGroups } from "../cli/registry/plugins.ts"
+import {
+  findHostMode,
+  hostModeRows,
+  pluginNoteGroups,
+  pluginStateRows,
+} from "../cli/registry/plugins.ts"
 import { resolveHelpRequest } from "../cli/registry/resolve.ts"
 import { prepareEntrypointArgs } from "./entry-args.ts"
 import { fixtureHelpCatalog } from "./fixtures/help-catalog.ts"
@@ -145,7 +150,8 @@ describe("PLUGIN NOTES (8.4 row 9, R-11)", () => {
     expect(lines[1]).toBe("    Enable and disable precedence: CLI → env → config → manifest.")
     const notes = text.indexOf("    Alpha notes (from plugin alpha)")
     const limits = text.indexOf("    Alpha limits (from plugin alpha)")
-    expect(text.indexOf("    Disabled          interleave-thinking")).toBeLessThan(notes)
+    expect(text).toContain("    Disabled          delta")
+    expect(text.indexOf("    Disabled          delta")).toBeLessThan(notes)
     expect(notes).toBeLessThan(limits)
     expect(text).toContain("      Alpha runs as an ACP agent for editors.")
     expect(text).toContain("      Zed  Set the agent command to minimal-agent --host-mode acp")
@@ -165,6 +171,61 @@ describe("PLUGIN NOTES (8.4 row 9, R-11)", () => {
       "Delta notes (from plugin delta; disabled: manifest)",
       "Disabled plugins",
     ])
+  })
+})
+
+describe("PLUGIN NOTES: the Enabled and Disabled rows come from the catalog", () => {
+  const idsOf = (catalog: readonly CatalogCliEntry[]): string[][] =>
+    pluginStateRows(catalog, { enabledNames: true }).map((r) => [r.term, r.summary])
+
+  test("each plugin of the catalog is in one row, by its real state", () => {
+    expect(idsOf(CATALOG)).toEqual([
+      ["Enabled", "alpha, beta, gamma"],
+      ["Disabled", "delta (--help --all shows each reason)"],
+    ])
+  })
+
+  test("--help shows the number of enabled plugins and the names of the disabled ones", () => {
+    const lines = sectionOf(run(["--help"]).stdout, "PLUGIN NOTES")
+    expect(lines).toContain("    Enabled           3 plugins (--help --all shows the names)")
+    expect(lines).toContain("    Disabled          delta (--help --all shows each reason)")
+  })
+
+  test("--help --all shows the names of the enabled plugins", () => {
+    const lines = sectionOf(run(["--help", "--all"]).stdout, "PLUGIN NOTES")
+    expect(lines).toContain("    Enabled           alpha, beta, gamma")
+  })
+
+  test("--help --json has the names with and without --all", () => {
+    for (const argv of [
+      ["--help", "--json"],
+      ["--help", "--all", "--json"],
+    ]) {
+      const model = JSON.parse(run(argv).stdout) as HelpModel
+      const rows = model.sections.find((s) => s.id === "plugin-notes")?.rows ?? []
+      expect(rows.find((r) => r.term === "Enabled")?.summary).toBe("alpha, beta, gamma")
+    }
+  })
+
+  test("one enabled plugin is `1 plugin`, and none gives no Enabled row", () => {
+    const one = fixtureHelpCatalog({ cli: { disable: ["alpha", "beta"] } })
+    expect(pluginStateRows(one)[0]?.summary).toBe("1 plugin (--help --all shows the names)")
+    const none = fixtureHelpCatalog({ cli: { disable: ["alpha", "beta", "gamma"] } })
+    expect(pluginStateRows(none).map((r) => r.term)).toEqual(["Disabled"])
+  })
+
+  test("an override moves a plugin to the other row", () => {
+    const catalog = fixtureHelpCatalog({ cli: { disable: ["alpha"], enable: ["delta"] } })
+    expect(idsOf(catalog)).toEqual([
+      ["Enabled", "beta, delta, gamma"],
+      ["Disabled", "alpha (--help --all shows each reason)"],
+    ])
+  })
+
+  test("an empty catalog gives no row", () => {
+    expect(idsOf([])).toEqual([])
+    const lines = sectionOf(run(["--help"], []).stdout, "PLUGIN NOTES").join("\n")
+    expect(lines).not.toMatch(/^ {4}(Built-in|Enabled|Disabled) /mu)
   })
 })
 

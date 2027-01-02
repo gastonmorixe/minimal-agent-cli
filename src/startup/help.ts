@@ -152,10 +152,12 @@ export function printHostModeHelp(
 /**
  * The help model for `path` as JSON (SPEC-HELP R-30, plan M-11): root help
  * when `path` is empty or absent, with the plugin sections from
- * `opts.catalog` (M-10). No color, no wrap.
+ * `opts.catalog` (M-10). No color, no wrap. It always has the names of the
+ * enabled plugins, because a program reads it.
  */
 export function renderHelpJson(path: readonly string[] = [], opts: HelpPluginOptions = {}): string {
-  return helpModelJson(buildHelpModel(builtinRegistry(), { path, ...pluginModelOptions(opts) }))
+  const plugins = { ...pluginModelOptions(opts), enabledNames: true }
+  return helpModelJson(buildHelpModel(builtinRegistry(), { path, ...plugins }))
 }
 
 /** The host-mode help model (R-19) as JSON. */

@@ -47,6 +47,13 @@ terminal client is being moved out of `minimal-agent-core` into this repo
   `MINIMAL_AGENT_FILES_API_THRESHOLD_BYTES`. The Anthropic plugin also reads the last one.
   The README has the same settings, and says that `MINIMAL_AGENT_TRANSPORT=fetch` turns the
   WebSocket off. Needs the plugins of the same release.
+- 2027-01-01: **`--help` lists the real plugins and 12 more variables.** PLUGIN NOTES had a
+  fixed list with 15 of the plugins that are on, and 3 of the 6 that ship disabled. Now the
+  `Enabled` and `Disabled` rows come from the plugins that help finds, with your config,
+  env and flags. `Enabled` shows the number of plugins, and `--help --all` and
+  `--help --json` show the names. ENVIRONMENT has new rows, for example `MINIMAL_AGENT_HOME`,
+  `MINIMAL_AGENT_AUTH_FILE` and `MINIMAL_AGENT_MAX_CONCURRENT_TOOL_CALLS`. No setting
+  changed.
 
 ### Fixed
 

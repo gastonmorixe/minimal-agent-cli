@@ -34,7 +34,12 @@ import {
 } from "@minimal-agent/core/plugin-api/types/cli-contract"
 
 import { type BuiltinEnvSpec, type BuiltinRegistry, childrenOf } from "../../cli/registry/index.ts"
-import { type FoundHostMode, hostModeRows, pluginNoteGroups } from "../../cli/registry/plugins.ts"
+import {
+  type FoundHostMode,
+  hostModeRows,
+  pluginNoteGroups,
+  pluginStateRows,
+} from "../../cli/registry/plugins.ts"
 
 /** Inputs of {@link buildHelpModel}. */
 export interface BuildHelpModelOptions {
@@ -47,6 +52,8 @@ export interface BuildHelpModelOptions {
   readonly catalog?: readonly CatalogCliEntry[]
   /** `--help --all`: also show disabled plugin entries with their reason (R-12). */
   readonly all?: boolean
+  /** Show the names of the enabled plugins, not only their number. `all` does this too. */
+  readonly enabledNames?: boolean
   /** Command path. Empty or absent: root help. Else command help (M-9b). */
   readonly path?: readonly string[]
 }
@@ -274,13 +281,6 @@ const PLUGIN_NOTES: {
     ["One-shot enable", "minimal-agent --enable-plugin interleave-thinking"],
     ["Persistent", '{ "plugins": { "<id>": { "enabled": false } } }'],
     ["Opt in", '{ "plugins": { "<id>": { "enabled": true } } } (for plugins shipped disabled)'],
-    ["Built-in", "ask-mode, config, diff-view, env-info, file-lock,"],
-    ["", "history, memory, model-info, quota-status, schedule,"],
-    ["", "session-info, sub-agents, tasks, usage, web-search"],
-    [
-      "Disabled",
-      "interleave-thinking, security, minimal-agent-cloud (opt in to use, see Opt in above)",
-    ],
   ],
 }
 
@@ -362,6 +362,7 @@ function rootFlagsSection(reg: BuiltinRegistry): HelpModelSection {
 interface RootPluginInput {
   readonly catalog: readonly CatalogCliEntry[]
   readonly all: boolean
+  readonly enabledNames: boolean
 }
 
 /**
@@ -377,8 +378,9 @@ function hostModesSection(plugins: RootPluginInput): HelpModelSection {
 }
 
 /**
- * PLUGIN NOTES (8.4 row 9, R-11): the static block first, then one group
- * per plugin help section, by plugin id, then declared order.
+ * PLUGIN NOTES (8.4 row 9, R-11): the static block first, then the enabled
+ * and disabled plugins of the catalog, then one group per plugin help
+ * section, by plugin id, then declared order.
  */
 function pluginNotesSection(plugins: RootPluginInput): HelpModelSection {
   const groups = pluginNoteGroups(plugins.catalog, { all: plugins.all })
@@ -386,7 +388,10 @@ function pluginNotesSection(plugins: RootPluginInput): HelpModelSection {
     id: "plugin-notes",
     title: ROOT_TITLES["plugin-notes"],
     text: [PLUGIN_NOTES.text],
-    rows: PLUGIN_NOTES.rows.map(([term, summary]) => row(term, summary)),
+    rows: [
+      ...PLUGIN_NOTES.rows.map(([term, summary]) => row(term, summary)),
+      ...pluginStateRows(plugins.catalog, { enabledNames: plugins.enabledNames }),
+    ],
     ...(groups.length > 0 ? { groups } : {}),
   }
 }
@@ -449,7 +454,12 @@ export function buildHelpModel(reg: BuiltinRegistry, opts: BuildHelpModelOptions
   if (opts.path !== undefined && opts.path.length > 0) {
     return buildCommandHelpModel(reg, opts.path, program)
   }
-  return buildRootModel(reg, program, { catalog: opts.catalog ?? [], all: opts.all === true })
+  const all = opts.all === true
+  return buildRootModel(reg, program, {
+    catalog: opts.catalog ?? [],
+    all,
+    enabledNames: all || opts.enabledNames === true,
+  })
 }
 
 // ---------------------------------------------------------------------------

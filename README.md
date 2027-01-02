@@ -184,8 +184,10 @@ The CLI sends a failed request again by itself:
   stops the run with code 1.
 - **Permanent error (for example a refused request):** not sent again, code 1.
 
-Known gap: when the provider marks a reply as complete, but it has no text and no tool
-call, the run ends with code 0 and an empty result. It is not sent again.
+If a normal reply ends without an answer, the CLI can ask once more. It skips this step
+after a tool call or when continuing an unfinished turn from a checkpoint. If the reply
+stays empty, one-shot text warns on stderr. Structured output reports `reply_empty`. The
+notice does not change the exit code.
 
 No option or variable limits the retries or the time of a run. To stop a run, press
 Ctrl+C or send SIGTERM.
@@ -491,7 +493,7 @@ Common environment variables:
 - **`MINIMAL_AGENT_SKIP_QUOTA=1`:** Skip the startup quota check.
 - **`MINIMAL_AGENT_NO_PLUGIN_SYNC=1`:** Skip the first-run plugin clone.
 - **`MINIMAL_AGENT_TRUST_PROJECT_PLUGINS=1`:** Load project plugins with no question in **every** project. For one project, use `--trust-project-plugins`. See "Trust for project plugins".
-- **`MINIMAL_AGENT_NO_BINARY_SETUP=1`:** Skip the `mdstream` download.
+- **`MINIMAL_AGENT_NO_BINARY_SETUP=1`:** Skip the download of `mdstream` and of plugin binaries.
 - **`MINIMAL_AGENT_PLUGIN_SIBLINGS`:** Plugin checkout dirs for dev mode, colon separated.
 - **`MINIMAL_AGENT_PLUGINS_REPO`:** Git URL for the extended plugins repo (fork/mirror).
 - **`MINIMAL_AGENT_GITHUB_TOKEN`:** Token for cloning a private plugins repo (falls back to `GITHUB_TOKEN` / `GH_TOKEN` / `gh auth token`).

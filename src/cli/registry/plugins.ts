@@ -217,6 +217,39 @@ export function pluginNoteGroups(
   return groups
 }
 
+/**
+ * The `Enabled` and `Disabled` rows of PLUGIN NOTES: the plugin ids of the
+ * catalog, by their state in this run. Help has no fixed plugin list, so the
+ * rows cannot differ from the plugins. A row with no id is left out.
+ * `Enabled` is a long list, so it has only the number of plugins unless
+ * `enabledNames` is true (`--all` and JSON help). `--all` also shows the
+ * reason of each disabled plugin ({@link pluginNoteGroups}).
+ */
+export function pluginStateRows(
+  catalog: readonly CatalogCliEntry[],
+  opts: { readonly enabledNames?: boolean } = {},
+): HelpModelRow[] {
+  const ids = (on: boolean): string[] =>
+    catalog
+      .filter((e) => e.effectiveOn === on)
+      .map((e) => e.pluginId)
+      .toSorted()
+  const rows: HelpModelRow[] = []
+  const enabled = ids(true)
+  const disabled = ids(false)
+  if (enabled.length > 0) {
+    const count = `${enabled.length} ${enabled.length === 1 ? "plugin" : "plugins"}`
+    const summary =
+      opts.enabledNames === true ? enabled.join(", ") : `${count} (--help --all shows the names)`
+    rows.push({ term: "Enabled", summary, source: "builtin" })
+  }
+  if (disabled.length > 0) {
+    const summary = `${disabled.join(", ")} (--help --all shows each reason)`
+    rows.push({ term: "Disabled", summary, source: "builtin" })
+  }
+  return rows
+}
+
 /** One host mode found by id, with its plugin and the disabled reason. */
 export interface FoundHostMode {
   readonly entry: CatalogCliEntry

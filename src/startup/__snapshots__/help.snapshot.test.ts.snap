@@ -201,6 +201,12 @@ exports[`root help snapshot COLUMNS=80, NO_COLOR=1: wrapped to 80, no color 1`] 
                                         auto-route (set to 1)
     MINIMAL_AGENT_ALLOW_FETCH_FALLBACK  Allow fetch fallback after HTTP/2
                                         failure (set to 1)
+    MINIMAL_AGENT_HTTP3                 HTTP/3, experimental: off, opt, or force
+                                        (default: off)
+    MINIMAL_AGENT_DNS_RESULT_ORDER      DNS order: ipv4first, ipv6first, or
+                                        verbatim (default: ipv4first)
+    MINIMAL_AGENT_NO_REQUEST_GZIP       Send Anthropic requests without gzip
+                                        (set to 1)
     MINIMAL_AGENT_NET_DBG               Mirror raw HTTP traffic to
                                         ~/.minimal-agent/net-dbg/ (set to 1)
     MINIMAL_AGENT_OPENAI_WEBSOCKET      Use a WebSocket for OpenAI Responses,
@@ -222,8 +228,16 @@ exports[`root help snapshot COLUMNS=80, NO_COLOR=1: wrapped to 80, no color 1`] 
                                         flag: --fast)
     MINIMAL_AGENT_THINKING_DISPLAY      Force the thinking display mode (flag:
                                         --thinking-display)
+    MINIMAL_AGENT_CACHE_TTL             Prompt-cache breakpoint TTL: 5m or 1h
+                                        (default: 1h; flag: --cache-ttl)
+    MINIMAL_AGENT_SERVICE_TIER          Provider service tier (flag:
+                                        --service-tier)
     MINIMAL_AGENT_FORMATTER_ARGS        Extra formatter args, shell-style (flag:
                                         --formatter-args)
+    MINIMAL_AGENT_HOME                  Folder for config, sessions, and plugins
+                                        (default: ~/.minimal-agent)
+    MINIMAL_AGENT_AUTH_FILE             Credential file (default:
+                                        ~/.minimal-agent/auth.jsonc)
     MINIMAL_AGENT_CONFIG                Override the config path (default:
                                         ~/.minimal-agent/config.jsonc)
     MINIMAL_AGENT_MODEL                 Default model id (flag: --model)
@@ -245,6 +259,10 @@ exports[`root help snapshot COLUMNS=80, NO_COLOR=1: wrapped to 80, no color 1`] 
                                         tokens (flag: --context-window)
     MINIMAL_AGENT_MAX_OUTPUT_TOKENS     Generic endpoint max output tokens per
                                         response (flag: --max-output-tokens)
+    MINIMAL_AGENT_IMAGE_INPUT           Generic endpoint image input: 1 or 0.
+                                        Unset: the surface decides
+    MINIMAL_AGENT_TOKENIZER             Generic endpoint tokenizer family for
+                                        token estimates, for example qwen
     MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT
                                         Delta proxy endpoint URL (flag:
                                         --proxy-speedup-endpoint)
@@ -274,6 +292,11 @@ exports[`root help snapshot COLUMNS=80, NO_COLOR=1: wrapped to 80, no color 1`] 
                                         --show-hidden-chars)
     MINIMAL_AGENT_SKIP_QUOTA            Skip the startup quota check (set to 1;
                                         flag: --skip-quota)
+    MINIMAL_AGENT_MAX_CONCURRENT_TOOL_CALLS
+                                        Most tool calls that run at the same
+                                        time, 1 or more (default: 10)
+    MINIMAL_AGENT_NO_BINARY_SETUP       Skip the download of mdstream and plugin
+                                        binaries (set to 1)
     MINIMAL_AGENT_NO_PLUGIN_SYNC        Skip the first-run extended-plugins
                                         clone (set to 1)
     MINIMAL_AGENT_PLUGIN_SIBLINGS       Dev plugin checkout dirs,
@@ -286,6 +309,9 @@ exports[`root help snapshot COLUMNS=80, NO_COLOR=1: wrapped to 80, no color 1`] 
                                         run (flag: --disable-plugin)
     MINIMAL_AGENT_ENABLE_PLUGINS        Comma-separated plugin ids to force on
                                         this run (flag: --enable-plugin)
+    MINIMAL_AGENT_PLATFORM              Platform for plugin and tool gating:
+                                        macos, linux, windows, or all (flag:
+                                        --platform)
     MINIMAL_AGENT_TRUST_PROJECT_PLUGINS
                                         Load project plugins without a question
                                         in every project.
@@ -323,11 +349,8 @@ exports[`root help snapshot COLUMNS=80, NO_COLOR=1: wrapped to 80, no color 1`] 
     Persistent        { "plugins": { "<id>": { "enabled": false } } }
     Opt in            { "plugins": { "<id>": { "enabled": true } } } (for
                       plugins shipped disabled)
-    Built-in          ask-mode, config, diff-view, env-info, file-lock,
-                      history, memory, model-info, quota-status, schedule,
-                      session-info, sub-agents, tasks, usage, web-search
-    Disabled          interleave-thinking, security, minimal-agent-cloud (opt in
-                      to use, see Opt in above)
+    Enabled           3 plugins (--help --all shows the names)
+    Disabled          delta (--help --all shows each reason)
     Alpha notes (from plugin alpha)
       Alpha runs as an ACP agent for editors.
       Zed  Set the agent command to minimal-agent --host-mode acp
@@ -502,6 +525,9 @@ exports[`root help snapshot COLUMNS=120, NO_COLOR=1: wrapped to 120, no color 1`
     MINIMAL_AGENT_TRANSPORT                  Transport: http2 or fetch (default: http2)
     MINIMAL_AGENT_NO_PLAINTEXT_HTTP1         Keep http:// on HTTP/2, no plaintext auto-route (set to 1)
     MINIMAL_AGENT_ALLOW_FETCH_FALLBACK       Allow fetch fallback after HTTP/2 failure (set to 1)
+    MINIMAL_AGENT_HTTP3                      HTTP/3, experimental: off, opt, or force (default: off)
+    MINIMAL_AGENT_DNS_RESULT_ORDER           DNS order: ipv4first, ipv6first, or verbatim (default: ipv4first)
+    MINIMAL_AGENT_NO_REQUEST_GZIP            Send Anthropic requests without gzip (set to 1)
     MINIMAL_AGENT_NET_DBG                    Mirror raw HTTP traffic to ~/.minimal-agent/net-dbg/ (set to 1)
     MINIMAL_AGENT_OPENAI_WEBSOCKET           Use a WebSocket for OpenAI Responses, not with
                                              MINIMAL_AGENT_TRANSPORT=fetch (set to 1)
@@ -514,7 +540,11 @@ exports[`root help snapshot COLUMNS=120, NO_COLOR=1: wrapped to 120, no color 1`
     MINIMAL_AGENT_EFFORT                     Reasoning effort (flag: --effort)
     MINIMAL_AGENT_FAST                       Opt into fast-mode dispatch (set to 1; flag: --fast)
     MINIMAL_AGENT_THINKING_DISPLAY           Force the thinking display mode (flag: --thinking-display)
+    MINIMAL_AGENT_CACHE_TTL                  Prompt-cache breakpoint TTL: 5m or 1h (default: 1h; flag: --cache-ttl)
+    MINIMAL_AGENT_SERVICE_TIER               Provider service tier (flag: --service-tier)
     MINIMAL_AGENT_FORMATTER_ARGS             Extra formatter args, shell-style (flag: --formatter-args)
+    MINIMAL_AGENT_HOME                       Folder for config, sessions, and plugins (default: ~/.minimal-agent)
+    MINIMAL_AGENT_AUTH_FILE                  Credential file (default: ~/.minimal-agent/auth.jsonc)
     MINIMAL_AGENT_CONFIG                     Override the config path (default: ~/.minimal-agent/config.jsonc)
     MINIMAL_AGENT_MODEL                      Default model id (flag: --model)
     MINIMAL_AGENT_PROVIDER                   Default provider id (flag: --provider)
@@ -527,6 +557,8 @@ exports[`root help snapshot COLUMNS=120, NO_COLOR=1: wrapped to 120, no color 1`
     MINIMAL_AGENT_EFFORT_LEVELS              Generic endpoint effort ladder, comma-separated (flag: --effort-levels)
     MINIMAL_AGENT_CONTEXT_WINDOW             Generic endpoint context window in tokens (flag: --context-window)
     MINIMAL_AGENT_MAX_OUTPUT_TOKENS          Generic endpoint max output tokens per response (flag: --max-output-tokens)
+    MINIMAL_AGENT_IMAGE_INPUT                Generic endpoint image input: 1 or 0. Unset: the surface decides
+    MINIMAL_AGENT_TOKENIZER                  Generic endpoint tokenizer family for token estimates, for example qwen
     MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT     Delta proxy endpoint URL (flag: --proxy-speedup-endpoint)
     MINIMAL_AGENT_PROXY_SPEEDUP_KEY          Delta proxy key, sent as X-Delta-Proxy-Key (flag: --proxy-speedup-key)
     MINIMAL_AGENT_PROXY_SPEEDUP_UPSTREAM     Delta proxy upstream URL, sent as X-Delta-Upstream (flag:
@@ -542,12 +574,16 @@ exports[`root help snapshot COLUMNS=120, NO_COLOR=1: wrapped to 120, no color 1`
     MINIMAL_AGENT_SHOW_HIDDEN_CHARS          Show spaces, tabs, and newlines as faint glyphs (set to 1; flag:
                                              --show-hidden-chars)
     MINIMAL_AGENT_SKIP_QUOTA                 Skip the startup quota check (set to 1; flag: --skip-quota)
+    MINIMAL_AGENT_MAX_CONCURRENT_TOOL_CALLS  Most tool calls that run at the same time, 1 or more (default: 10)
+    MINIMAL_AGENT_NO_BINARY_SETUP            Skip the download of mdstream and plugin binaries (set to 1)
     MINIMAL_AGENT_NO_PLUGIN_SYNC             Skip the first-run extended-plugins clone (set to 1)
     MINIMAL_AGENT_PLUGIN_SIBLINGS            Dev plugin checkout dirs, colon-separated
     MINIMAL_AGENT_AUTO_ASK                   Turn off automatic ASK mode in the REPL (set to 0)
     MINIMAL_AGENT_AUTO_COMPACT               Turn off auto compact on a context overflow (set to 0)
     MINIMAL_AGENT_DISABLE_PLUGINS            Comma-separated plugin ids to skip this run (flag: --disable-plugin)
     MINIMAL_AGENT_ENABLE_PLUGINS             Comma-separated plugin ids to force on this run (flag: --enable-plugin)
+    MINIMAL_AGENT_PLATFORM                   Platform for plugin and tool gating: macos, linux, windows, or all (flag:
+                                             --platform)
     MINIMAL_AGENT_TRUST_PROJECT_PLUGINS      Load project plugins without a question in every project.
                                              --trust-project-plugins trusts only this one (set to 1)
     MINIMAL_AGENT_NO_AGENTS_MD               Skip AGENTS.md system-prompt injection (set to 1; flag: --no-agents-md)
@@ -571,10 +607,8 @@ exports[`root help snapshot COLUMNS=120, NO_COLOR=1: wrapped to 120, no color 1`
     One-shot enable   minimal-agent --enable-plugin interleave-thinking
     Persistent        { "plugins": { "<id>": { "enabled": false } } }
     Opt in            { "plugins": { "<id>": { "enabled": true } } } (for plugins shipped disabled)
-    Built-in          ask-mode, config, diff-view, env-info, file-lock,
-                      history, memory, model-info, quota-status, schedule,
-                      session-info, sub-agents, tasks, usage, web-search
-    Disabled          interleave-thinking, security, minimal-agent-cloud (opt in to use, see Opt in above)
+    Enabled           3 plugins (--help --all shows the names)
+    Disabled          delta (--help --all shows each reason)
     Alpha notes (from plugin alpha)
       Alpha runs as an ACP agent for editors.
       Zed  Set the agent command to minimal-agent --host-mode acp

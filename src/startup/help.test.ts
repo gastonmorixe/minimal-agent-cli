@@ -91,6 +91,26 @@ describe("renderHelp", () => {
     expect(text).toContain("Enable debug logging (env: DEBUG)")
   })
 
+  test("documents the paths, limits, and switches that had no ENVIRONMENT row", () => {
+    const text = rootText().replaceAll(/\s+/gu, " ")
+    for (const row of [
+      "MINIMAL_AGENT_HOME Folder for config, sessions, and plugins (default: ~/.minimal-agent)",
+      "MINIMAL_AGENT_AUTH_FILE Credential file (default: ~/.minimal-agent/auth.jsonc)",
+      "MINIMAL_AGENT_HTTP3 HTTP/3, experimental: off, opt, or force (default: off)",
+      "MINIMAL_AGENT_DNS_RESULT_ORDER DNS order: ipv4first, ipv6first, or verbatim (default: ipv4first)",
+      "MINIMAL_AGENT_NO_REQUEST_GZIP Send Anthropic requests without gzip (set to 1)",
+      "MINIMAL_AGENT_CACHE_TTL Prompt-cache breakpoint TTL: 5m or 1h (default: 1h; flag: --cache-ttl)",
+      "MINIMAL_AGENT_SERVICE_TIER Provider service tier (flag: --service-tier)",
+      "MINIMAL_AGENT_IMAGE_INPUT Generic endpoint image input: 1 or 0. Unset: the surface decides",
+      "MINIMAL_AGENT_TOKENIZER Generic endpoint tokenizer family for token estimates, for example qwen",
+      "MINIMAL_AGENT_MAX_CONCURRENT_TOOL_CALLS Most tool calls that run at the same time, 1 or more (default: 10)",
+      "MINIMAL_AGENT_NO_BINARY_SETUP Skip the download of mdstream and plugin binaries (set to 1)",
+      "MINIMAL_AGENT_PLATFORM Platform for plugin and tool gating: macos, linux, windows, or all (flag: --platform)",
+    ]) {
+      expect(text).toContain(row)
+    }
+  })
+
   test("documents the file upload and WebSocket settings of the provider plugins", () => {
     const text = rootText().replaceAll(/\s+/gu, " ")
     expect(text).toContain(

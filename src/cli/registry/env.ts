@@ -48,6 +48,23 @@ const VISIBLE_ENV: readonly BuiltinEnvSpec[] = [
     summary: "Allow fetch fallback after HTTP/2 failure",
   },
   {
+    name: "MINIMAL_AGENT_HTTP3",
+    default: "off",
+    summary: "HTTP/3, experimental: off, opt, or force",
+    description: ["opt uses it only when the server offers it. force tries it first."],
+  },
+  {
+    name: "MINIMAL_AGENT_DNS_RESULT_ORDER",
+    default: "ipv4first",
+    summary: "DNS order: ipv4first, ipv6first, or verbatim",
+  },
+  {
+    name: "MINIMAL_AGENT_NO_REQUEST_GZIP",
+    set: "1",
+    summary: "Send Anthropic requests without gzip",
+    description: ["Read by the Anthropic provider plugin."],
+  },
+  {
     name: "MINIMAL_AGENT_NET_DBG",
     set: "1",
     summary: "Mirror raw HTTP traffic to ~/.minimal-agent/net-dbg/",
@@ -97,9 +114,30 @@ const VISIBLE_ENV: readonly BuiltinEnvSpec[] = [
     summary: "Force the thinking display mode",
   },
   {
+    name: "MINIMAL_AGENT_CACHE_TTL",
+    default: "1h",
+    flag: "cache-ttl",
+    summary: "Prompt-cache breakpoint TTL: 5m or 1h",
+  },
+  {
+    name: "MINIMAL_AGENT_SERVICE_TIER",
+    flag: "service-tier",
+    summary: "Provider service tier",
+  },
+  {
     name: "MINIMAL_AGENT_FORMATTER_ARGS",
     flag: "formatter-args",
     summary: "Extra formatter args, shell-style",
+  },
+  {
+    name: "MINIMAL_AGENT_HOME",
+    default: "~/.minimal-agent",
+    summary: "Folder for config, sessions, and plugins",
+  },
+  {
+    name: "MINIMAL_AGENT_AUTH_FILE",
+    default: "~/.minimal-agent/auth.jsonc",
+    summary: "Credential file",
   },
   {
     name: "MINIMAL_AGENT_CONFIG",
@@ -160,6 +198,15 @@ const VISIBLE_ENV: readonly BuiltinEnvSpec[] = [
     name: "MINIMAL_AGENT_MAX_OUTPUT_TOKENS",
     flag: "max-output-tokens",
     summary: "Generic endpoint max output tokens per response",
+  },
+  {
+    name: "MINIMAL_AGENT_IMAGE_INPUT",
+    summary: "Generic endpoint image input: 1 or 0. Unset: the surface decides",
+  },
+  {
+    name: "MINIMAL_AGENT_TOKENIZER",
+    summary: "Generic endpoint tokenizer family for token estimates, for example qwen",
+    description: ["An unknown name stops the start with an error that lists the names."],
   },
   {
     name: "MINIMAL_AGENT_PROXY_SPEEDUP_ENDPOINT",
@@ -230,6 +277,17 @@ const VISIBLE_ENV: readonly BuiltinEnvSpec[] = [
     summary: "Skip the startup quota check",
   },
   {
+    name: "MINIMAL_AGENT_MAX_CONCURRENT_TOOL_CALLS",
+    default: "10",
+    summary: "Most tool calls that run at the same time, 1 or more",
+    description: ["Else the config key maxConcurrentToolCalls."],
+  },
+  {
+    name: "MINIMAL_AGENT_NO_BINARY_SETUP",
+    set: "1",
+    summary: "Skip the download of mdstream and plugin binaries",
+  },
+  {
     name: "MINIMAL_AGENT_NO_PLUGIN_SYNC",
     set: "1",
     summary: "Skip the first-run extended-plugins clone",
@@ -259,6 +317,11 @@ const VISIBLE_ENV: readonly BuiltinEnvSpec[] = [
     name: "MINIMAL_AGENT_ENABLE_PLUGINS",
     flag: "enable-plugin",
     summary: "Comma-separated plugin ids to force on this run",
+  },
+  {
+    name: "MINIMAL_AGENT_PLATFORM",
+    flag: "platform",
+    summary: "Platform for plugin and tool gating: macos, linux, windows, or all",
   },
   {
     name: "MINIMAL_AGENT_TRUST_PROJECT_PLUGINS",
