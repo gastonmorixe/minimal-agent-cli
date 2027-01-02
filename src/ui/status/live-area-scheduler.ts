@@ -702,6 +702,7 @@ export class LiveAreaScheduler {
           const source: unknown = fields.source?.value
           const sessionId: unknown = fields.sessionId?.value
           const ownTurn: unknown = fields.ownTurn?.value
+          const key: unknown = fields.coalesceKey?.value
           if (typeof text !== "string") return
           if (source !== undefined && typeof source !== "string") return
           if (sessionId !== undefined && typeof sessionId !== "string") return
@@ -711,6 +712,9 @@ export class LiveAreaScheduler {
             ...(source !== undefined && { source }),
             ...(sessionId !== undefined && { sessionId }),
             ...(ownTurn !== undefined && { ownTurn }),
+            ...(source?.trim() && typeof key === "string" && key.length <= 128 && key.trim()
+              ? { coalesceKey: key }
+              : {}),
           })
           return
         }

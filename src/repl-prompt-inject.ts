@@ -7,6 +7,7 @@ type Payload = {
   text?: unknown
   source?: unknown
   ownTurn?: unknown
+  coalesceKey?: unknown
   sessionId?: unknown
   schedule?: unknown
 }
@@ -54,6 +55,21 @@ export function admitPrompt(
   at = queue.length,
 ): boolean {
   const tick = item.schedule
+  if (!tick && !item.kind && item.source === "inject" && item.injectSource && item.coalesceKey) {
+    const index = queue.findIndex(
+      (row) =>
+        !row.schedule &&
+        !row.kind &&
+        row.source === "inject" &&
+        row.injectSource === item.injectSource &&
+        row.coalesceKey === item.coalesceKey &&
+        Boolean(row.ownTurn) === Boolean(item.ownTurn),
+    )
+    if (index >= 0) {
+      queue[index] = item
+      return false
+    }
+  }
   if (tick?.delivery === "latest") {
     const index = queue.findIndex((row) => pending(row, tick))
     const previous = queue[index]
@@ -93,6 +109,16 @@ export function installPromptInject(
       if (!sessionId || payload.sessionId !== sessionId || !validTick(payload.schedule)) return
       if (canceled.has(key(payload.schedule))) return
       meta.schedule = payload.schedule
+    } else {
+      const value = payload.coalesceKey
+      if (
+        meta.injectSource?.trim() &&
+        typeof value === "string" &&
+        value.length <= 128 &&
+        value.trim()
+      ) {
+        meta.coalesceKey = value
+      }
     }
     onSubmit(payload.text, [], undefined, "inject", meta)
   })

@@ -158,6 +158,12 @@ function draftOf(editor: { buffer?: () => unknown }): string {
   return buffer.toString?.() ?? ""
 }
 
+/** Restore only the failed submission. Other queued prompts still have their own turns. */
+export function restoreFailedPrompt(editor: AbortDeps["editor"], item: ReplQueueItem): void {
+  if (!isTyped(item) || !item.text) return
+  editor.setBuffer?.([item.text, draftOf(editor)].filter(Boolean).join("\n"))
+}
+
 /** What an abort needs: the queue, the editor, and what the echo of the aborted text needs. */
 export interface AbortDeps {
   queue: ReplQueueItem[]
@@ -213,8 +219,6 @@ function restoreTyped(deps: AbortDeps, first: string[]): void {
  */
 export class RecoveryGuard {
   private progress = false
-  /** The prompt as the user typed it, before the first recovery. */
-  private prompt = ""
 
   /** Watch the events of a new turn for progress, and pass them to `next`. */
   watch<A extends unknown[], R>(
@@ -230,15 +234,16 @@ export class RecoveryGuard {
   /**
    * Call it when the turn of `item` ended with a context overflow.
    *
-   * @returns True when the REPL can recover. False: it stopped. Then the
-   *   prompt and the typed prompts of the queue are in the editor, not sent,
-   *   and the ways out are on the screen.
+   * @returns True when the REPL can recover. On a stop, only typed input
+   *   goes back to the editor. The caller reports failed injections.
    */
-  canRecover(deps: AbortDeps, item: ReplQueueItem): boolean {
-    if (item.source !== "recovery") this.prompt = item.text
+  canRecover(deps: AbortDeps, item: ReplQueueItem, original: ReplQueueItem): boolean {
     if (item.source !== "recovery" || this.progress) return true
+    const restoredRetry =
+      original.source === "recovery" && original.injectSource === undefined && !original.schedule
+    if (!isTyped(original) && !restoredRetry) return false
+    restoreTyped(deps, [original.retryDraft ?? original.text])
     deps.compositor.writeStream(`  ${c.boldYellow("!")} ${c.yellow(CONTEXT_STILL_FULL_TEXT)}\n`)
-    restoreTyped(deps, [this.prompt])
     return false
   }
 }

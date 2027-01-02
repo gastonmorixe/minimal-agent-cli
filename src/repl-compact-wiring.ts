@@ -37,6 +37,9 @@ export interface ReplQueueItem {
   }
   /** The raw plugin source of a `prompt.inject` emit. The turn of this item carries it. */
   injectSource?: string
+  coalesceKey?: string
+  /** Original editor text if the host rewrote it before recovery. */
+  retryDraft?: string
   /** True when the inject must run in its own turn. Then a mid-turn drain stops before it. */
   ownTurn?: boolean
   /** Where the text came from. Only the typed prompts go back to the editor on an abort. */
@@ -73,6 +76,7 @@ export function promptQueueItem(
       : {}),
     ...(source ? { source } : {}),
     ...(inject?.injectSource ? { injectSource: inject.injectSource } : {}),
+    ...(inject?.coalesceKey && !schedule ? { coalesceKey: inject.coalesceKey } : {}),
     ...(inject?.ownTurn === true ? { ownTurn: true as const } : {}),
   }
 }

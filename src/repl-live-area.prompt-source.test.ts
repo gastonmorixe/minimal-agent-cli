@@ -53,7 +53,9 @@ class FakeOutput {
   isTTY = true
   columns = 80
   rows = 24
-  write(_chunk: string | Uint8Array): boolean {
+  text = ""
+  write(chunk: string | Uint8Array): boolean {
+    this.text += String(chunk)
     return true
   }
 }
@@ -193,13 +195,52 @@ async function submitOne(
   }
   if (done) await poll(done)
   else await new Promise((r) => setTimeout(r, 200))
+  const draft = editor.buffer().toString()
+  if (draft) editor.setBuffer("")
   stdin.send("\x03")
   stdin.send("\x03")
   await repl
-  return { seen, typed, wills, runs, runSources, sid }
+  return { seen, typed, wills, runs, runSources, sid, draft, output: output.text }
 }
 
 describe("runReplLiveArea prompt.submitted source", () => {
+  it("restores failed queued retries after a restart without another compact", async () => {
+    let calls = 0
+    let compacts = 0
+    const { draft, output } = await submitOne(
+      "",
+      {
+        async *run() {
+          calls++
+          throw new Error("context_length_exceeded")
+        },
+        compact: async () => {
+          compacts++
+          throw new Error("unwanted compact")
+        },
+      },
+      async () => {},
+      undefined,
+      async (_, sid) => {
+        const row = { text: "expanded", commitLines: [], source: "recovery", ownTurn: true }
+        await Bun.write(
+          queueFilePath(sid, sessionsDir),
+          JSON.stringify([
+            { ...row, retryDraft: "typed" },
+            { ...row, injectSource: "digest" },
+            { ...row, injectSource: "intercom" },
+          ]),
+        )
+      },
+    )
+    expect(calls).toBe(3)
+    expect(compacts).toBe(0)
+    expect(draft).toBe("typed")
+    expect(output.match(/The prompt is back in the editor/g)).toHaveLength(1)
+    expect(output).toContain("digest")
+    expect(output).toContain("IntercomInbox")
+  })
+
   it("typed text: source 'user', and the old fields stay", async () => {
     const { seen, sid } = await submitOne("hello")
     expect(seen).toEqual([
@@ -390,6 +431,56 @@ describe("runReplLiveArea prompt.submitted source", () => {
     return { runs, runSources, takes }
   }
 
+  it("replaces only matching pending wakes at their original queue position", async () => {
+    const runs: string[] = []
+    const wake = { source: "intercom", coalesceKey: "intercom-wake" }
+    await submitOne(
+      "",
+      {
+        async *run(text: string) {
+          runs.push(text)
+          yield "ok\n"
+          return { blocks: [], text: "ok\n", stopReason: "end_turn" } as never
+        },
+      },
+      async ({ loader }) => {
+        const emit = (text: string, extra: Record<string, unknown> = {}) =>
+          loader.bus().emit("prompt.inject", { ...wake, text, ...extra })
+        emit("active")
+        await poll(() => runs.includes("active"))
+        emit("old")
+        emit("other", { source: "other" })
+        emit("separate", { ownTurn: true })
+        emit("different", { coalesceKey: "other" })
+        emit("latest")
+        for (const extra of [
+          { source: " " },
+          { coalesceKey: " " },
+          { coalesceKey: "x".repeat(129) },
+        ]) {
+          emit("a", extra)
+          emit("b", extra)
+        }
+        emit("done", { source: "sentinel" })
+      },
+      () => runs.includes("done"),
+    )
+    expect(runs).toEqual([
+      "active",
+      "latest",
+      "other",
+      "separate",
+      "different",
+      "a",
+      "b",
+      "a",
+      "b",
+      "a",
+      "b",
+      "done",
+    ])
+  })
+
   it("an ownTurn inject does not drain mid-turn: it gets its own turn and source", async () => {
     const { runs, runSources, takes } = await injectMidTurn(
       { text: "summarize", source: "memory-summary", ownTurn: true },
@@ -464,6 +555,147 @@ describe("runReplLiveArea prompt.submitted source", () => {
     expect(seen).toHaveLength(1)
     expect(seen[0]).toMatchObject({ text: "", exit: "submitted", source: "continue" })
   })
+
+  it("queues a new keyed wake after a tool boundary drains its predecessor", async () => {
+    const wake = { source: "intercom", coalesceKey: "mail" }
+    const runs: string[] = []
+    const takes: (string | null)[] = []
+    let ready = false
+    await submitOne(
+      "",
+      {
+        async *run(text, opts) {
+          runs.push(text)
+          if (text === "first") {
+            await poll(() => ready)
+            takes.push(opts?.inputQueue?.take() ?? null)
+          }
+          yield "ok\n"
+          return { blocks: [], text: "ok\n", stopReason: "end_turn" } as never
+        },
+      },
+      async ({ stdin, loader }) => {
+        stdin.send("first")
+        stdin.send("\r")
+        await poll(() => runs.length === 1)
+        loader.bus().emit("prompt.inject", { ...wake, text: "old" })
+        await new Promise((r) => setTimeout(r, 15))
+        ready = true
+        await poll(() => takes.length === 1)
+        loader.bus().emit("prompt.inject", { ...wake, text: "new" })
+      },
+      () => runs.includes("new"),
+    )
+    expect(takes).toEqual(["old"])
+    expect(runs).toEqual(["first", "new"])
+  })
+
+  it("context overflow: restoring typed text closes queue navigation", async () => {
+    const runs: string[] = []
+    let ready = false
+    let edited = false
+    let openQueue = () => {}
+    const { draft } = await submitOne(
+      "",
+      {
+        history: () => [{ role: "user", content: "original" }] as never,
+        compact: async () => {
+          openQueue()
+          throw new Error("cannot compact")
+        },
+        async *run(text) {
+          runs.push(text)
+          await poll(() => ready)
+          if (text === "original") throw new Error("context_length_exceeded: too long")
+          if (text === "next") await poll(() => edited)
+          yield "ok\n"
+          return { blocks: [], text: "ok\n", stopReason: "end_turn" } as never
+        },
+      },
+      async ({ stdin }) => {
+        stdin.send("original")
+        stdin.send("\r")
+        await poll(() => runs.length === 1)
+        for (const line of ["next", "last"]) {
+          stdin.send(line)
+          stdin.send("\r")
+        }
+        openQueue = () => stdin.send("\x1b[A")
+        ready = true
+        await poll(() => runs.length === 2)
+        stdin.send("d")
+        edited = true
+      },
+    )
+    expect(draft).toBe("originald")
+    expect(runs).toEqual(["original", "next", "last"])
+  })
+
+  for (const scenario of ["refused", "retry overflow", "retry error", "inject refused"]) {
+    it(`context overflow: ${scenario} preserves the draft and unrelated queue`, async () => {
+      const prev = process.env.MINIMAL_AGENT_AUTO_COMPACT
+      delete process.env.MINIMAL_AGENT_AUTO_COMPACT
+      const runs: string[] = []
+      let compacts = 0
+      let ready = false
+      const retry = scenario.startsWith("retry")
+      try {
+        const { draft, output } = await submitOne(
+          "",
+          {
+            async *run(text) {
+              runs.push(text)
+              await poll(() => ready)
+              if (text !== "next" && runs.length < 4) {
+                if (text === "expanded" && scenario === "retry error") throw new Error("offline")
+                throw new Error("context_length_exceeded: too long")
+              }
+              yield "ok\n"
+              return { blocks: [], text: "ok\n", stopReason: "end_turn" } as never
+            },
+            history: () => [{ role: "user", content: "expanded" }] as never,
+            compact: async () => {
+              compacts++
+              if (!retry) throw new Error("cannot compact")
+              return { reason: "exceeded", kind: "local", messagesBefore: 4, messagesAfter: 1 }
+            },
+          },
+          async ({ stdin, loader }) => {
+            if (scenario === "inject refused") {
+              loader.bus().emit("prompt.inject", { text: "mail", source: "intercom" })
+            } else {
+              stdin.send("original")
+              stdin.send("\r")
+            }
+            await poll(() => runs.length === 1)
+            stdin.send("next")
+            stdin.send("\r")
+            stdin.send("draft")
+            ready = true
+          },
+        )
+        expect(compacts).toBe(1)
+        // A retry goes first. A second overflow restores all waiting typed
+        // input instead of submitting it to a context known to be full.
+        expect(runs).toEqual([
+          scenario === "inject refused" ? "mail" : "original",
+          ...(retry ? ["expanded"] : []),
+          ...(scenario === "retry overflow" ? [] : ["next"]),
+        ])
+        if (scenario === "retry overflow") {
+          expect(draft).toContain("original")
+          expect(draft).toContain("next")
+          expect(draft.endsWith("draft")).toBe(true)
+        } else expect(draft).toBe(scenario === "inject refused" ? "draft" : "original\ndraft")
+        expect(output.includes("Intercom wake failed. Read the mail with IntercomInbox.")).toBe(
+          scenario === "inject refused",
+        )
+      } finally {
+        if (prev === undefined) delete process.env.MINIMAL_AGENT_AUTO_COMPACT
+        else process.env.MINIMAL_AGENT_AUTO_COMPACT = prev
+      }
+    })
+  }
 
   it("context-recovery retry: source 'recovery' after the user submit", async () => {
     const prev = process.env.MINIMAL_AGENT_AUTO_COMPACT

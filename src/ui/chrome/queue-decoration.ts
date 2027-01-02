@@ -113,11 +113,15 @@ const QUEUE_SELECTED_MARKER = "▌"
  * collapsed, then display-width-aware truncation with a `(+Nch)` hint.
  */
 function buildPreview(entry: string, display?: (text: string) => string): string {
-  // Display form first (a paste ref becomes its chip label), so the
-  // collapse and the width cut see the text that the user sees. The
-  // mapper must give plain text (no SGR): the cut counts cells.
-  const shown = display ? display(entry) : entry
+  // Bound chip lookup and width work on every repaint. Leave room for refs
+  // and whitespace, but never send half a surrogate pair to the mapper.
+  const limit = 4096
+  const clipped = entry.length > limit
+  const prefix = clipped ? entry.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "") : entry
+  const shown = display ? display(prefix) : prefix
   const oneLine = shown.replace(/\s+/g, " ").trim()
+  // The unseen tail can contain chips or whitespace. Its display count is unknown.
+  if (clipped) return `${truncateDisplayWidth(oneLine, QUEUE_PREVIEW_W, "")}...`
   if (displayWidth(oneLine) <= QUEUE_PREVIEW_W) return oneLine
   const truncated = truncateDisplayWidth(oneLine, QUEUE_PREVIEW_W, "")
   // Code-point count (matches user mental model of "characters", not cells).

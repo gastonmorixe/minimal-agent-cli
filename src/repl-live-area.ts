@@ -11,8 +11,6 @@
  */
 
 import type { AuthResult } from "@minimal-agent/core/host/auth"
-import { tryRecoverContextExceeded } from "@minimal-agent/core/host/context-exceeded-recovery"
-import { parseContextLengthExceededError } from "@minimal-agent/core/host/model-error"
 import { loadQueue, QueueStore } from "@minimal-agent/core/host/queue-store"
 import { GLOBAL_STATUS_BUS, StatusBus } from "@minimal-agent/core/host/status-bus"
 import { parseCommandLine } from "@minimal-agent/core/host-kit/command-registry"
@@ -24,11 +22,7 @@ import type { TurnNotice } from "@minimal-agent/core/sdk/turn-notice"
 import { type AskUserFn, type AskUserHostEditor, createAskUserHost } from "./ask-user-host.ts"
 import { abortBus } from "./bus/abort-bus.ts"
 import type { ProxyFlagForm } from "./cli/parse-argv.ts"
-import {
-  type CompactStreamDeps,
-  createCompactStream,
-  endQuietly,
-} from "./commands/compact-submit.ts"
+import { type CompactStreamDeps } from "./commands/compact-submit.ts"
 import {
   dispatchCommandAndApply as dispatchCommandSubmit,
   type EnqueuePrompt,
@@ -49,6 +43,7 @@ import type {
 } from "./repl.ts"
 import { createCompactWiring, promptQueueItem, type ReplQueueItem } from "./repl-compact-wiring.ts"
 import { applyTurnWillStart, registerEditorPluginHooks } from "./repl-editor-hooks.ts"
+import { handleTurnFailure } from "./repl-overflow.ts"
 import { admitPrompt, installPromptInject } from "./repl-prompt-inject.ts"
 import {
   abortTurn,
@@ -56,7 +51,6 @@ import {
   HistoryEditGuard,
   RecoveryGuard,
 } from "./repl-turn-record.ts"
-import { contextNoticeText, errorText } from "./startup/core-text.ts"
 import { turnEventRenderer } from "./turn-event-render.ts"
 import type { StepLive } from "./turn-render-pump.ts"
 import { printGoodbye } from "./ui/chrome/goodbye-banner.ts"
@@ -77,7 +71,6 @@ import type { StatusSpinnerTheme } from "./ui/status/line-renderer.ts"
 import { c, faintThinkingChunk } from "./ui/style/ansi.ts"
 import { modeLabelFgOpen, modePromptPrefix } from "./ui/style/mode-prompt.ts"
 import { isOuterFrameClose } from "./ui/tool-transcript/format.ts"
-import { formatTurnError } from "./ui/turn-error.ts"
 import { renderTurnNotice } from "./ui/turn-notice.ts"
 import { readViewport } from "./ui/viewport.ts"
 
@@ -394,7 +387,8 @@ export async function runReplLiveArea(
   // the prior session is gone too, so replaying them would be a no-op.
   if (queueStore) {
     for (const item of loadQueue(opts.sessionId as string, opts.sessionsDir)) {
-      queue.push(item.schedule ? { ...item, source: "inject" } : item)
+      if (item.source === "recovery") queue.push({ ...item, ownTurn: true })
+      else queue.push(item.schedule || item.injectSource ? { ...item, source: "inject" } : item)
     }
     // We do NOT persist here; the file we just loaded from already
     // contains exactly these items, so a re-save is wasted I/O.
@@ -708,9 +702,22 @@ export async function runReplLiveArea(
     },
   })
 
-  /** The normal "queue this text as a user prompt" path. */
-  const enqueuePrompt: EnqueuePrompt = (text, lines, submittedAt, source = "user", inj, at) => {
-    const added = admitPrompt(queue, promptQueueItem(text, lines, submittedAt, inj, source), at)
+  const retryOrigins = new WeakMap<QueueItem, QueueItem>()
+  const enqueuePrompt = (
+    ...[text, lines, submittedAt, source = "user", inj, at, origin]: [
+      ...Parameters<EnqueuePrompt>,
+      QueueItem?,
+    ]
+  ): void => {
+    const pending = promptQueueItem(text, lines, submittedAt, inj, source)
+    if (origin) {
+      retryOrigins.set(pending, origin)
+      if (origin.schedule) pending.schedule = origin.schedule
+      if (origin.source === "inject" || origin.injectSource !== undefined) {
+        pending.injectSource = origin.injectSource || "plugin"
+      } else if (origin.text !== text) pending.retryDraft = origin.text
+    }
+    const added = admitPrompt(queue, pending, at)
     persistQueue()
     renderDecoration()
     wakeWaiter()
@@ -1412,37 +1419,21 @@ export async function runReplLiveArea(
         // in the queue and runs next.
         abortTurn(abortDeps, item, () => agent.rollbackPendingTurn?.())
       } else if (turnError) {
-        const msg = errorText(turnError)
-        // The provider hint (duck-typed `hint` on the error) rides its own
-        // dim line under the error line.
-        compositor.writeStream(formatTurnError(turnError))
-        let recovered = false
-        if (parseContextLengthExceededError(msg) && recoveryGuard.canRecover(abortDeps, item)) {
-          // Same live stream as `/compact`: a local auto-summary streams into
-          // the live area instead of a silent pause.
-          const autoStream = createCompactStream(compactRenderDeps)
-          // The recovery compact runs through the gate: the loop waits for it.
-          const recovery = await compact.gate
-            .run(() =>
-              tryRecoverContextExceeded(agent, msg, {
-                ...(autoStream
-                  ? { writeStream: autoStream.write, onSummaryAttempt: autoStream.onAttempt }
-                  : {}),
-              }),
-            )
-            .finally(() => endQuietly(autoStream))
-          for (const line of recovery.notices) {
-            compositor.writeStream(`  ${c.boldYellow("!")} ${c.yellow(contextNoticeText(line))}\n`)
-          }
-          if (recovery.shouldRetry && recovery.retryText) {
-            recovered = true
-            // Re-queue as a user submit so the live-area path reuses the
-            // normal turn pipeline (abort bus, formatters, scrollback). It runs
-            // before the prompts that wait, as they came after it.
-            enqueuePrompt(recovery.retryText, [], undefined, "recovery", undefined, 0)
-          }
-        }
-        if (!recovered && agent.rollbackPendingTurn) agent.rollbackPendingTurn()
+        const original = retryOrigins.get(item) ?? item
+        await handleTurnFailure(turnError, item, {
+          agent,
+          original,
+          guard: recoveryGuard,
+          deps: abortDeps,
+          closeOverlay: () => {
+            queueNavIndex = null
+          },
+          gate: compact.gate,
+          stream: compactRenderDeps,
+          write: (line) => compositor.writeStream(line),
+          retry: (text) =>
+            enqueuePrompt(text, [], undefined, "recovery", { ownTurn: true }, 0, original),
+        })
       } else if (wroteOutput && !lastChunkEndedWithNewline) {
         // Terminate the partial response line so the next stream write (or
         // the editor's submit flush) starts at column 0. No extra blank

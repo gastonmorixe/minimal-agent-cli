@@ -139,6 +139,27 @@ describe("buildQueueDecorationLines", () => {
     expect(noAnsi(lines[2]).endsWith(" 2 ▸ apple")).toBe(true)
   })
 
+  it("bounds chip input without splitting a surrogate pair or changing the queue", () => {
+    const prefix = "x".repeat(4095)
+    const entry = `${prefix}\u{1f600}${"z".repeat(2 ** 21)}`
+    const queue = [entry]
+    for (const selectedIndex of [null, 0]) {
+      const lines = buildQueueDecorationLines(queue, {
+        selectedIndex,
+        display(text) {
+          expect(text.length).toBeLessThanOrEqual(4096)
+          expect(text).toBe(prefix)
+          return "chip"
+        },
+      })
+      expect(noAnsi(lines[1])).toContain("chip...")
+      expect(queue[0]).toBe(entry)
+    }
+    expect(noAnsi(buildQueueDecorationLines(queue)[1])).toEndWith(
+      `${"x".repeat(QUEUE_PREVIEW_W)}...`,
+    )
+  })
+
   it("collapses internal whitespace in preview", () => {
     const lines = buildQueueDecorationLines(["multi\n   line   text"])
     expect(noAnsi(lines[1])).toBe("╰ 1 ▸ multi line text")

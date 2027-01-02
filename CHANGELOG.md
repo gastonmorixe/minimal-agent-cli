@@ -19,6 +19,10 @@ terminal client is being moved out of `minimal-agent-core` into this repo
 
 ## [Unreleased]
 
+### Fixed: Intercom and context overflow
+
+2027-01-02: A busy session keeps one pending wake per source and key. Queue previews use a bounded prefix. If a retry overflows without progress, the CLI restores typed input and reports failed plugin prompts separately. A restart preserves retry and wake metadata.
+
 ### Added
 
 1. 2027-01-01: **Report a completed turn with no answer.** Text mode warns on stderr.

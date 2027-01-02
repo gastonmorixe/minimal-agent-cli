@@ -33,6 +33,8 @@ import {
 export interface InjectMeta {
   /** The raw plugin `source` (for example `memory-summary` or `cron:<id>`). */
   injectSource?: string
+  /** Only for replaceable pending prompts from the same source. */
+  coalesceKey?: string
   /** True when the inject must run in its own turn. Then it never drains into a running turn. */
   ownTurn?: true
   schedule?: { id: string; instanceKey: string; delivery: "latest" | "all"; triggeredAt: number }
