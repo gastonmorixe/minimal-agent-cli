@@ -344,14 +344,17 @@ describe.skipIf(!HAVE_PLUGINS)("the end of a turn", () => {
 })
 
 describe.skipIf(!HAVE_PLUGINS)("the end of the program", () => {
-  /** A run that works, with the title in the tab and in the pane. */
+  /**
+   * A run that showed `working`, with the title in the tab and in the pane. The
+   * turn can be over already, so do not wait for `working` as the last status.
+   */
   async function working(script = "hang"): Promise<CliRun> {
     const t = startCli({ terminal: "bar" })
     await t.ready()
     await t.submit(ask(script))
     await titled(t)
-    await t.status(WORKING)
-    await t.until("the bar", () => bars(t).at(-1) === "4;3;0")
+    await t.until("working", () => texts(t).includes(WORKING))
+    await t.until("the bar", () => bars(t).includes("4;3;0"))
     return t
   }
 
@@ -476,10 +479,10 @@ describe.skipIf(!HAVE_PLUGINS)("the probe", () => {
       await t.until("the probe", () => t.out().includes(PROBE))
       const probed = t.timeOf(t.out().indexOf(PROBE))
       await t.submit(ask("say"))
-      await t.status(WORKING)
-      // The limit for the answer is 2 s.
-      expect((t.statuses().at(-1)?.at ?? Number.NaN) - probed).toBeLessThan(1_500)
       await t.status(ENDED)
+      // The limit for the answer is 2 s.
+      const worked = t.statuses().find(({ text }) => text === WORKING)?.at ?? Number.NaN
+      expect(worked - probed).toBeLessThan(1_500)
       await Bun.sleep(Math.max(0, probed + 2_500 - Date.now()))
       expect(t.prompt()).toBe("")
       expect(texts(t)).toEqual([READY, WORKING, ENDED])
