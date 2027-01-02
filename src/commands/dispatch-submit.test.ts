@@ -19,7 +19,7 @@ interface Enqueued {
   at?: number
 }
 
-function harness(result: CommandResult | null) {
+function harness(result: CommandResult | null, ux: "0" | "1" = "1") {
   const enqueued: Enqueued[] = []
   const emitted: Array<{ event: string; payload: { prompt: string; token?: number } }> = []
   const notices: string[][] = []
@@ -42,6 +42,7 @@ function harness(result: CommandResult | null) {
     resolvePrompt: () => ({ prompt: "> ", continuationPrompt: "  " }),
     flushCommandLine: () => {},
     compactStream: {},
+    env: { MINIMAL_AGENT_REWIND_UX: ux },
   }
   return { deps, enqueued, emitted, notices }
 }
@@ -90,6 +91,14 @@ describe("dispatchCommandAndApply source tags", () => {
       },
     ])
     expect(h.emitted).toEqual([{ event: "history.edit.expanded", payload: { prompt, token: 17 } }])
+  })
+
+  it("with the switch off, queues the accepted edit as an expansion at the end", async () => {
+    const h = harness({ kind: "expand", prompt: "EDITED" }, "0")
+    const calls: unknown[][] = []
+    h.deps.enqueuePrompt = (...args) => void calls.push(args)
+    await dispatchCommandAndApply(h.deps, "/history-edit commit 17", [])
+    expect(calls).toStrictEqual([["EDITED", ["> EDITED"], undefined, "expand"]])
   })
 
   it.each(["commit 17 stop-turn", "commit  17 stop stop-turn"])(

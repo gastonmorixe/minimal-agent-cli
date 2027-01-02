@@ -19,6 +19,7 @@ import type {
   PromptSubmittedPayload,
 } from "@minimal-agent/core/plugin-api/types/plugin"
 import { isRewindCommandLine } from "../repl-rewind.ts"
+import { rewindUxWish } from "../repl-rewind-flag.ts"
 import { errorText } from "../startup/core-text.ts"
 import { renderCommandNoticeBlock } from "../ui/command-notice.ts"
 import { sanitizeScrollbackLines } from "../ui/sanitize-scrollback.ts"
@@ -29,6 +30,9 @@ import {
   endQuietly,
   renderCompactNotice,
 } from "./compact-submit.ts"
+
+/** The id of the built-in plugin that owns `/rewind`, `/undo` and `/history-edit`. */
+const HISTORY_EDIT_PLUGIN = "history-edit"
 
 /** The plugin fields of a `prompt.inject` emit. */
 export interface InjectMeta {
@@ -153,6 +157,8 @@ export interface DispatchSubmitHost {
   dispatchCommand(line: string, opts?: CommandDispatchOptions): Promise<CommandResult | null>
   /** Event bus used to announce an expanded `history-edit` prompt. */
   bus(): { emit(event: string, payload: { prompt: string; token?: number }): void }
+  /** The registered commands, to find the plugin that owns one. */
+  listCommandInfo?(): { name: string; pluginId: string }[]
 }
 
 /** Collaborators the submit path needs from the live-area closure. */
@@ -173,6 +179,20 @@ export interface DispatchSubmitDeps {
   flushCommandLine: (text: string, commitLines: string[], submittedAt: Date) => void
   /** Formatter geometry + raw sink for `/compact` live output. */
   compactStream: CompactStreamDeps
+  /** The environment with the rewind switch. The default is `process.env`. */
+  env?: Record<string, string | undefined>
+}
+
+/**
+ * True when `/undo` and `/rewind` run only as the whole text. With the switch
+ * off, the rule is only for the built-in plugin: a command of another plugin
+ * with the same name gets its arguments.
+ */
+function wholeTextRule(deps: DispatchSubmitDeps, loader: DispatchSubmitHost, text: string) {
+  if (rewindUxWish(deps.env)) return true
+  const name = parseCommandLine(text)?.name
+  const info = loader.listCommandInfo?.().find((command) => command.name === name)
+  return info?.pluginId === HISTORY_EDIT_PLUGIN
 }
 
 /**
@@ -191,7 +211,7 @@ export async function dispatchCommandAndApply(
 ): Promise<void> {
   const loader = deps.loader
   if (!loader) return
-  if (isRewindCommandLine(text) === "not-whole") {
+  if (isRewindCommandLine(text) === "not-whole" && wholeTextRule(deps, loader, text)) {
     // `/undo the last change` is a prompt, not the command. The queue prints it.
     deps.enqueuePrompt(text, commitLines, submittedAt, "user")
     return
@@ -246,8 +266,13 @@ async function applyCommandResult(
         const lines = sanitizeScrollbackLines(deps.displayText(prompt)).map(
           (line, i) => (i === 0 ? first : continuationPrompt) + Bun.stripANSI(line),
         )
-        // The user typed this text. It goes before each prompt that waits.
-        deps.enqueuePrompt(prompt, lines, undefined, "user", undefined, 0)
+        // The user typed this text. It goes before each prompt that waits. The
+        // old flow queues it as an expansion, at the end.
+        if (rewindUxWish(deps.env)) {
+          deps.enqueuePrompt(prompt, lines, undefined, "user", undefined, 0)
+        } else {
+          deps.enqueuePrompt(prompt, lines, undefined, "expand")
+        }
         const token = Number(/^commit\s+(\d+)\b/.exec(command.argv)?.[1])
         loader.bus().emit("history.edit.expanded", {
           prompt,

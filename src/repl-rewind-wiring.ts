@@ -34,7 +34,14 @@ import {
   putStoppedBack,
   REWIND_ABORT,
 } from "./repl-rewind-stop.ts"
-import { type AbortDeps, abortTurn, HistoryEditGuard, type TurnRecord } from "./repl-turn-record.ts"
+import {
+  type AbortDeps,
+  abortTurn,
+  HistoryEditGuard,
+  type HistoryEditGuardDeps,
+  markSavedRows,
+  type TurnRecord,
+} from "./repl-turn-record.ts"
 import { setFooterTail } from "./terminal-kit/footer-tail.ts"
 import type { RewindMarkerData } from "./ui/rewind-panel-types.ts"
 import { createEscHint } from "./ui/status/esc-hint.ts"
@@ -155,6 +162,10 @@ export function createRewindWiring(deps: RewindWiringDeps): RewindWiring {
 
   // The queue file can hold marks of a run with the switch on.
   if (!on) hold.end(queue)
+  // The text of a saved retry is only in its row, so a stop or a second overflow
+  // must give it back. With the switch off, each saved row counts as typed, as
+  // before the file kept the source.
+  markSavedRows(queue.filter((item) => !item.schedule && (!on || item.source === "recovery")))
 
   const setDraft = (text: string): void => {
     if (editor.overlayHidesPrompt?.() === true) parked = parked ? `${parked}\n${text}` : text
@@ -171,7 +182,7 @@ export function createRewindWiring(deps: RewindWiringDeps): RewindWiring {
     putBack(text)
   }
 
-  const historyEdit = new HistoryEditGuard({
+  const guardDeps: HistoryEditGuardDeps = {
     requestAbort: () => deps.abortBus.requestAbort(REWIND_ABORT),
     turnOwnsHistory: deps.turnOwnsHistory,
     settled,
@@ -191,7 +202,9 @@ export function createRewindWiring(deps: RewindWiringDeps): RewindWiring {
         },
         back,
       ),
-  })
+  }
+  // With the switch off, the guard stops no turn and holds no row.
+  const historyEdit = new HistoryEditGuard(on ? guardDeps : undefined)
 
   const host = createRewindHost({
     queue,

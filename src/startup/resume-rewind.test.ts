@@ -60,7 +60,8 @@ function makeHome(name: string, withRewind: boolean) {
   return { home, sessions }
 }
 
-async function runCli(home: string, args: string[]) {
+/** Run the CLI with the rewind switch on (`1`) or off (`0`). */
+async function runCli(home: string, args: string[], ux: "0" | "1" = "1") {
   const child = join(import.meta.dir, "fixtures", "resume-kill-child.ts")
   const p = Bun.spawn(["bun", "run", child, "--skip-quota", "--formatter", "cat", ...args], {
     cwd: CLI_ROOT,
@@ -71,6 +72,7 @@ async function runCli(home: string, args: string[]) {
     env: {
       ...cleanSpawnEnv(),
       ...tempHomeSpawnEnv(),
+      MINIMAL_AGENT_REWIND_UX: ux,
       NODE_ENV: "test",
       TZ: "UTC",
       MINIMAL_AGENT_TEST_AUTH: "1",
@@ -122,6 +124,27 @@ describe("--resume after a rewind", () => {
     const record = sentRecord(sessions)
     expect(record.split(NOTE)).toHaveLength(2)
     expect(record.indexOf("next")).toBeLessThan(record.indexOf(NOTE))
+  }, 60000)
+
+  it("a record of the old flow prints a row only with the switch on", async () => {
+    const { home, sessions } = makeHome("old", false)
+    const old = { kind: "history_edit", ts: AT, targetUserId: "gone" }
+    const line = JSON.stringify({ ...old, backupSid: `${SID}-backup-01`, droppedRecordCount: 2 })
+    writeFileSync(join(sessions, `${SID}.jsonl`), `${line}\n`, { flag: "a" })
+    for (const ux of ["0", "1"] as const) {
+      const idle = await runCli(home, ["--resume", SID], ux)
+      expect(idle.exitCode).toBe(0)
+      expect(idle.stdout).toContain("kept reply")
+      expect(idle.stdout.match(/^.*↶.*$/gm) ?? []).toHaveLength(ux === "1" ? 1 : 0)
+    }
+  }, 60000)
+
+  it("with the switch off, the next message carries no note", async () => {
+    const { home, sessions } = makeHome("off", true)
+    const sent = await runCli(home, ["--resume", SID, "-p", "next"], "0")
+    expect(sent.exitCode).toBe(0)
+    expect(sentRecord(sessions)).toContain("next")
+    expect(sentRecord(sessions)).not.toContain("(rewind at")
   }, 60000)
 
   it("a session with no rewind prints no marker and sends no note", async () => {

@@ -9,7 +9,7 @@
  * @module startup/session-store-boot.test
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
 
@@ -96,6 +96,21 @@ describe("bootSessionStores with no store", () => {
     expect(result.storeError).toContain(`${DST}.jsonl`)
     expect(rows.join("")).toContain("session store unavailable")
     expect(listenerCounts()).toEqual(before)
+  })
+
+  it("a cwd that is gone gives storeError and does not stop the startup", async () => {
+    const before = listenerCounts()
+    const cwd = spyOn(process, "cwd").mockImplementationOnce(() => {
+      throw new Error("the cwd is gone")
+    })
+    try {
+      const result = await boot({ sid: DST, resumeSid: DST, resumeSameSid: true })
+      expect(result.store).toBeNull()
+      expect(result.storeError).toBe("the cwd is gone")
+      expect(listenerCounts()).toEqual(before)
+    } finally {
+      cwd.mockRestore()
+    }
   })
 
   it("U6a: the same-sid guard (no resumeSameSid flag) also gives storeError", async () => {

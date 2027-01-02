@@ -150,27 +150,27 @@ export async function bootSessionStores(
   let store: SessionStore | null = null
   let storeError: string | undefined
   // With the rewind switch on, the store refuses an append after another
-  // process rewound the same session.
-  const staleCheck = rewindUxWish()
-  const target = {
-    model: selectedModel,
-    cwd: process.cwd(),
-    systemHash,
-    toolsHash,
-    agentVersion,
-    argv: redactArgv(process.argv),
-    provider: providerId,
-    ...(credentialName ? { credentialName } : {}),
-  }
+  // process rewound the same session, and an open sweeps what a crashed rewind
+  // left behind.
+  const on = rewindUxWish()
+  const rewindOpts = { staleCheck: on, rewindSweep: on }
   try {
+    const target = {
+      model: selectedModel,
+      cwd: process.cwd(),
+      systemHash,
+      toolsHash,
+      agentVersion,
+      argv: redactArgv(process.argv),
+      provider: providerId,
+      ...(credentialName ? { credentialName } : {}),
+    }
     if (resumeSid && !resumeSame) {
       const forked = SessionStore.fork({ srcSid: resumeSid, dstSid: sid, ...target })
       // A fork has no stale check of its own. An open of the new file has one.
-      store = staleCheck
-        ? SessionStore.open({ sid, ...target, existsOk: true, staleCheck })
-        : forked
+      store = on ? SessionStore.open({ sid, ...target, existsOk: true, ...rewindOpts }) : forked
     } else {
-      store = SessionStore.open({ sid, ...target, existsOk: resumeSame, staleCheck })
+      store = SessionStore.open({ sid, ...target, existsOk: resumeSame, ...rewindOpts })
     }
   } catch (err) {
     // Persistence is best-effort; never block startup on it. The agent

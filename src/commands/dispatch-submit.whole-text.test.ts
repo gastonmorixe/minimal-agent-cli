@@ -8,7 +8,8 @@
 import { describe, expect, it } from "bun:test"
 import { type DispatchSubmitDeps, dispatchCommandAndApply } from "./dispatch-submit.ts"
 
-function harness() {
+/** The loader has `/undo` and `/rewind` of `pluginId`, and the rewind switch is `ux`. */
+function harness(ux: "0" | "1" = "1", pluginId = "history-edit") {
   const ran: string[] = []
   const echoed: string[] = []
   const enqueued: unknown[][] = []
@@ -19,6 +20,7 @@ function harness() {
         return { kind: "none" }
       },
       bus: () => ({ emit: () => {} }),
+      listCommandInfo: () => ["undo", "rewind"].map((name) => ({ name, pluginId })),
     },
     writeNoticeLines: () => {},
     liveCols: () => 80,
@@ -27,6 +29,7 @@ function harness() {
     resolvePrompt: () => ({ prompt: "> " }),
     flushCommandLine: (text) => echoed.push(text),
     compactStream: {},
+    env: { MINIMAL_AGENT_REWIND_UX: ux },
   }
   return { deps, ran, echoed, enqueued }
 }
@@ -51,6 +54,21 @@ describe("/undo and /rewind as the whole text", () => {
       expect(h.enqueued).toEqual([[line, [`❯ ${line}`], at, "user"]])
     },
   )
+
+  it.each([
+    ["1", "history-edit", "prompt"],
+    ["0", "history-edit", "prompt"],
+    ["1", "my-plugin", "prompt"],
+    ["0", "my-plugin", "command"],
+  ] as const)("switch %s, plugin %s: a line with more text is a %s", async (ux, pluginId, want) => {
+    for (const line of ["/undo more text", "/rewind more text"]) {
+      const h = harness(ux, pluginId)
+      await dispatchCommandAndApply(h.deps, line)
+      expect(h.ran).toEqual(want === "command" ? [line] : [])
+      expect(h.echoed).toEqual(want === "command" ? [line] : [])
+      expect(h.enqueued).toEqual(want === "command" ? [] : [[line, [], undefined, "user"]])
+    }
+  })
 
   it("does not touch the other commands", async () => {
     const h = harness()

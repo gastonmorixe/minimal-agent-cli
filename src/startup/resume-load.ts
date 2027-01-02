@@ -25,6 +25,7 @@ import { lastAdvertisedModeFromHistory, type ModeManager } from "@minimal-agent/
 import { resolveSessionsDir } from "@minimal-agent/core/plugin-api/utils/agent-paths"
 import type { Message, ToolUseBlock } from "@minimal-agent/core/sdk/messages"
 import { pendingRewindNote } from "../repl-rewind.ts"
+import { rewindUxWish } from "../repl-rewind-flag.ts"
 import {
   type ReplayRewindMarker,
   rewindMarkersFromRecords,
@@ -137,7 +138,9 @@ export function loadResumeState(
   sideband?: SidebandReader,
 ): ResumeState {
   const loaded = loadSession(resumeSid, undefined, { sideband })
-  const rewindNote = pendingRewindNote(loaded.records)
+  // With the rewind switch off, a past rewind adds no row and no note.
+  const on = rewindUxWish(env)
+  const rewindNote = on ? pendingRewindNote(loaded.records) : null
   const initialMessages = loaded.messages
   const pendingDraft = loaded.pendingDraft
 
@@ -186,7 +189,7 @@ export function loadResumeState(
     initialMessages,
     displayMessages: loaded.displayMessages,
     compactBoundaries: compactDisplayBoundaries(loaded.records),
-    rewindMarkers: rewindMarkersFromRecords(loaded.records),
+    rewindMarkers: on ? rewindMarkersFromRecords(loaded.records) : [],
     pendingRewindNote: rewindNote === null ? [] : [{ text: rewindNote, position: "after" }],
     pendingDraft,
     toolStartTimes,

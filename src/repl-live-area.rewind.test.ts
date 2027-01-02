@@ -266,7 +266,47 @@ describe("the editor facts", () => {
   })
 })
 
+describe("a recovery row of the queue file", () => {
+  it.each([true, false])("goes back to the editor after a stop (switch on: %p)", async (on) => {
+    const t = await start({ on, saved: [{ text: "big", commitLines: [], source: "recovery" }] })
+    await until(() => t.runs.length === 1)
+    t.runs[0]?.fail(Object.assign(new Error("aborted"), { name: "AbortError" }))
+    await settle()
+    expect(t.buffer()).toBe("big")
+    expect(t.runs[0]?.origin).toEqual({ source: "recovery" })
+  })
+})
+
 describe("the switch off", () => {
+  it("a saved expansion goes back to the editor after a stop", async () => {
+    const saved: StartOptions["saved"] = [
+      { text: "first", commitLines: [], source: "user" },
+      { text: "template", commitLines: [], source: "expand" },
+    ]
+    const t = await start({ on: false, saved })
+    await until(() => t.runs.length === 1)
+    t.runs[0]?.fail(Object.assign(new Error("aborted"), { name: "AbortError" }))
+    await settle()
+    expect(t.buffer()).toBe("1. first\n2. template")
+    expect(texts(t)).toEqual(["first"])
+  })
+
+  it("a typed `stop-turn` line stops no turn and holds no row", async () => {
+    const t = await busy({ on: false })
+    t.command("/history-edit commit 1 stop-turn")
+    await until(() => t.log.includes("act"))
+    await settle()
+    expect(t.screen()).not.toContain("ABORTED")
+    expect(texts(t)).toEqual(["first"])
+    t.runs[0]?.finish()
+    await until(() => t.runs.length === 2)
+    t.runs[1]?.finish()
+    await until(() => t.runs.length === 3)
+    // The accepted text goes to the end of the queue, as before.
+    expect(texts(t)).toEqual(["first", "typed A", "replacement"])
+    expect(t.band()).not.toContain("held")
+  })
+
   it("installs no host, makes no stale check and holds no row", async () => {
     const t = await busy({ on: false, isStale: () => true })
     expect(t.handlers).toEqual([])

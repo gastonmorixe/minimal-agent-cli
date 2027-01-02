@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto"
 import { EventEmitter } from "node:events"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import { type QueueItem, queueFilePath } from "@minimal-agent/core/host/queue-store"
 import { StatusBus } from "@minimal-agent/core/host/status-bus"
 import { EditorController } from "./editor-controller.ts"
 import { type ReplAgentLike, runRepl } from "./repl.ts"
@@ -42,8 +43,16 @@ afterEach(() => {
 async function drive(
   lines: string[],
   overflows: (run: number) => boolean,
-  opts: { progress?: "turn_completed" | "tool_result"; gapMs?: number; slowMs?: number } = {},
+  opts: {
+    progress?: "turn_completed" | "tool_result"
+    gapMs?: number
+    slowMs?: number
+    /** The rows of the queue file at the start. */
+    saved?: QueueItem[]
+  } = {},
 ) {
+  const sessionId = `ma-loop-${randomUUID()}`
+  if (opts.saved) await Bun.write(queueFilePath(sessionId, sessionsDir), JSON.stringify(opts.saved))
   const runs: string[] = []
   const count = { compacts: 0, rollbacks: 0 }
   let screen = ""
@@ -98,7 +107,7 @@ async function drive(
     useLiveArea: true,
     compositor,
     editor,
-    sessionId: `ma-loop-${randomUUID()}`,
+    sessionId,
     sessionsDir,
   })
   await Bun.sleep(20)
@@ -145,6 +154,18 @@ describe("live REPL: context overflow recovery", () => {
     expect(r.runs).toEqual(["first", "first"])
     expect(r.compacts).toBe(1)
     for (const line of lines) expect(r.left).toContain(line)
+  }, 30_000)
+
+  it("a saved retry runs once without another compact and returns only the typed draft", async () => {
+    const saved: QueueItem[] = [
+      { text: "expanded", commitLines: [], source: "recovery", retryDraft: "too big" },
+      { text: "report", commitLines: [], source: "inject" },
+    ]
+    const r = await drive([], (run) => run === 1, { saved })
+    expect(r.runs).toEqual(["expanded", "report"])
+    expect(r.compacts).toBe(0)
+    expect(r.rollbacks).toBe(1)
+    expect(r.left).toBe("too big")
   }, 30_000)
 
   it("a new prompt after that can recover again", async () => {

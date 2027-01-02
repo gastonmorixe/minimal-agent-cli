@@ -27,6 +27,30 @@ import {
 import { CONTEXT_STILL_FULL_TEXT } from "./startup/core-text.ts"
 import { c, formatAbortedEcho } from "./ui/style/ansi.ts"
 
+/** The rows of {@link markSavedRows}. */
+const savedRows = new WeakSet<ReplQueueItem>()
+
+/**
+ * Mark rows from the queue file for draft restoration. Keep their record origin.
+ *
+ * @param items - The rows.
+ */
+export function markSavedRows(items: readonly ReplQueueItem[]): void {
+  for (const item of items) savedRows.add(item)
+}
+
+/** A saved retry owns its turn but can still carry a user draft. */
+function isUserRetry(item: ReplQueueItem): boolean {
+  return item.source === "recovery" && item.injectSource === undefined && !item.schedule
+}
+
+/** Never treat an injected report as typed, even without a source label. */
+function goesToEditor(item: ReplQueueItem): boolean {
+  if (!savedRows.has(item)) return isTypedItem(item)
+  if (item.source === "inject" || item.schedule) return false
+  return isUserRetry(item) || isTypedItem({ ...item, source: undefined })
+}
+
 /** A `history-edit` line that changes the chat: a rewind or an undo. */
 const GUARDED_LINE = /^(commit|undo)(?:\s|$)/
 
@@ -122,7 +146,8 @@ export class HistoryEditGuard {
    * @param inFile - True when `agent.run` started, so the prompt is in the session file.
    */
   stopped(item: ReplQueueItem, inFile: boolean): void {
-    const text = isTypedItem(item) && item.text.trim().length > 0 ? item.text : null
+    const draft = item.retryDraft ?? item.text
+    const text = goesToEditor(item) && draft.trim().length > 0 ? draft : null
     if (this.committing) this.kept = { text, inFile }
     else this.deps?.stoppedBack?.({ text, failed: true })
   }
@@ -294,18 +319,18 @@ export function abortTurn(
   deps.compositor.writeStream(`${echo}\n`)
   rollback?.()
   if (opts?.keepQueue === true) return
-  restoreTyped(deps, isTypedItem(item) ? [item.text] : [])
+  restoreTyped(deps, goesToEditor(item) ? [item.retryDraft ?? item.text] : [])
 }
 
 /** Put `first`, the typed prompts that wait in the queue, and the draft into the editor. */
 function restoreTyped(deps: AbortDeps, first: string[]): void {
   const { queue } = deps
-  const typed = queue.filter(isTypedItem)
+  const typed = queue.filter(goesToEditor)
   if (typed.length > 0) {
-    queue.splice(0, queue.length, ...queue.filter((q) => !isTypedItem(q)))
+    queue.splice(0, queue.length, ...queue.filter((q) => !goesToEditor(q)))
   }
   deps.persistQueue()
-  const texts = [...first, ...typed.map((q) => q.text)]
+  const texts = [...first, ...typed.map((q) => q.retryDraft ?? q.text)]
   const buffer = [formatRestoredMessages(texts), editorDraft(deps.editor)]
   deps.editor.setBuffer?.(buffer.filter((t) => t.length > 0).join("\n"))
 }
@@ -337,10 +362,9 @@ export class RecoveryGuard {
    *   goes back to the editor. The caller reports failed injections.
    */
   canRecover(deps: AbortDeps, item: ReplQueueItem, original: ReplQueueItem): boolean {
+    // A restart does not give a queued retry another automatic compaction.
     if (item.source !== "recovery" || this.progress) return true
-    const restoredRetry =
-      original.source === "recovery" && original.injectSource === undefined && !original.schedule
-    if (!isTypedItem(original) && !restoredRetry) return false
+    if (!isTypedItem(original) && !isUserRetry(original)) return false
     restoreTyped(deps, [original.retryDraft ?? original.text])
     deps.compositor.writeStream(`  ${c.boldYellow("!")} ${c.yellow(CONTEXT_STILL_FULL_TEXT)}\n`)
     return false

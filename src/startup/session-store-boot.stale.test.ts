@@ -57,6 +57,17 @@ async function opens(flag: string | undefined, resumeSid: string | null) {
   }
 }
 
+describe("the sweep of rewind leftovers", () => {
+  it("follows the switch on each open", async () => {
+    for (const resumeSid of [null, "dst"]) {
+      expect((await opens("0", resumeSid)).map((o) => o.rewindSweep)).toEqual([false])
+    }
+    for (const resumeSid of [null, "dst", "src"]) {
+      expect((await opens("1", resumeSid)).map((o) => o.rewindSweep)).toEqual([true])
+    }
+  })
+})
+
 describe("the stale check of the session store", () => {
   it("is off with the switch off", async () => {
     expect((await opens("0", null)).map((o) => o.staleCheck)).toEqual([false])
